@@ -9,7 +9,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import messagebox
-from typing import Callable
+from typing import Callable, TypeVar
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont, ImageTk
@@ -25,6 +25,7 @@ from downloads import output_name
 from file_picker import choose_files
 
 Handler = Callable[[tk.Tk], "Path | None"]
+T = TypeVar("T")
 Job = Callable[[tk.Tk], None]
 # label, handler, Font Awesome icon codepoint, tile color
 Operation = tuple[str, Handler, str, str]
@@ -407,6 +408,61 @@ def _ask_pages(root: tk.Tk, title: str) -> str | None:
     return _ask_text(root, title, "Páginas:", help_text=PAGES_HELP, allow_empty=True)
 
 
+def _busy(root: tk.Tk, job: Callable[..., T], *args: object) -> T:
+    """Run a slow operation in a worker thread while a progress window keeps animating."""
+    outcome: dict[str, object] = {}
+
+    def work() -> None:
+        try:
+            outcome["value"] = job(*args)
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    window = tk.Toplevel(root)
+    window.overrideredirect(True)
+    window.attributes("-topmost", True)
+    window.attributes("-alpha", 0.0)
+    window.configure(bg=PALETTE["border"])
+    card = tk.Frame(window, bg=PALETTE["panel"])
+    card.pack(padx=1, pady=1)
+    header = tk.Frame(card, bg=PALETTE["header"])
+    header.pack(fill="x")
+    tk.Label(
+        header, text="Processando", bg=PALETTE["header"], fg=PALETTE["text"],
+        font=(FONT_FAMILY, 12, "bold"), padx=16, pady=12,
+    ).pack(side="left")
+    tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
+    body = tk.Frame(card, bg=PALETTE["panel"])
+    body.pack(fill="x", padx=18, pady=(14, 16))
+    tk.Label(
+        body, text="Aguarde, o arquivo está sendo gerado…", bg=PALETTE["panel"],
+        fg=PALETTE["muted"], font=(FONT_FAMILY, 9), anchor="w",
+    ).pack(fill="x", pady=(0, 10))
+    track_width, block_width = 320, 80
+    track = tk.Canvas(body, width=track_width, height=6, bg=PALETTE["header"], highlightthickness=0)
+    track.pack(fill="x")
+    block = track.create_rectangle(0, 0, block_width, 6, fill=PALETTE["accent"], width=0)
+    _place_bottom_right(window, root)
+    _fade_in(window)
+    window.wait_visibility()
+    window.grab_set()
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    position, step = 0, 8
+    while thread.is_alive():
+        if not 0 <= position + step <= track_width - block_width:
+            step = -step
+        position += step
+        track.coords(block, position, 0, position + block_width, 6)
+        window.update()
+        thread.join(0.03)
+    window.destroy()
+    if "error" in outcome:
+        raise outcome["error"]  # type: ignore[misc]
+    return outcome["value"]  # type: ignore[return-value]
+
+
 def _on_single_pdf(
     root: tk.Tk, title: str, default_suffix: str, run: Callable[[Path, str, str], Path]
 ) -> Path | None:
@@ -418,7 +474,7 @@ def _on_single_pdf(
     if pages is None:
         return None
     name = _ask_output(root, title, f"{source.stem}_{default_suffix}")
-    return run(source, name, pages) if name else None
+    return _busy(root, run, source, name, pages) if name else None
 
 
 def merge(root: tk.Tk) -> Path | None:
@@ -426,7 +482,7 @@ def merge(root: tk.Tk) -> Path | None:
     if not files:
         return None
     name = _ask_output(root, "Juntar PDFs", "juntado.pdf")
-    return operations.merge_pdfs(files, name) if name else None
+    return _busy(root, operations.merge_pdfs, files, name) if name else None
 
 
 def split(root: tk.Tk) -> Path | None:
@@ -441,7 +497,7 @@ def split(root: tk.Tk) -> Path | None:
     if folder is None:
         return None
     output_name(folder)
-    return operations.split_pdf(source, folder, pages)
+    return _busy(root, operations.split_pdf, source, folder, pages)
 
 
 def rotate(root: tk.Tk) -> Path | None:
@@ -459,7 +515,7 @@ def rotate(root: tk.Tk) -> Path | None:
     if pages is None:
         return None
     name = _ask_output(root, "Girar páginas", f"{source.stem}_girado.pdf")
-    return operations.rotate_pdf(source, name, degrees, pages) if name else None
+    return _busy(root, operations.rotate_pdf, source, name, degrees, pages) if name else None
 
 
 def extract_text(root: tk.Tk) -> Path | None:
@@ -477,7 +533,7 @@ def protect(root: tk.Tk) -> Path | None:
         raise ValueError("as senhas não coincidem")
     source = files[0]
     name = _ask_output(root, "Proteger com senha", f"{source.stem}_protegido.pdf")
-    return operations.protect_pdf(source, name, password) if name else None
+    return _busy(root, operations.protect_pdf, source, name, password) if name else None
 
 
 def images_to_pdf(root: tk.Tk) -> Path | None:
@@ -485,7 +541,7 @@ def images_to_pdf(root: tk.Tk) -> Path | None:
     if not images:
         return None
     name = _ask_output(root, "Imagens para PDF", "imagens.pdf")
-    return conversions.images_to_pdf(images, name) if name else None
+    return _busy(root, conversions.images_to_pdf, images, name) if name else None
 
 
 def pdf_to_png(root: tk.Tk) -> Path | None:
@@ -494,7 +550,7 @@ def pdf_to_png(root: tk.Tk) -> Path | None:
         return None
     source = files[0]
     folder = _ask_text(root, "PDF para PNG", "Nome da pasta em Downloads:", f"{source.stem}_imagens")
-    return conversions.pdf_to_png(source, folder.strip()) if folder else None
+    return _busy(root, conversions.pdf_to_png, source, folder.strip()) if folder else None
 
 
 def pdf_to_word(root: tk.Tk) -> Path | None:
@@ -503,7 +559,7 @@ def pdf_to_word(root: tk.Tk) -> Path | None:
         return None
     source = files[0]
     name = _ask_output(root, "PDF para Word", f"{source.stem}.docx")
-    return conversions.pdf_to_word(source, name) if name else None
+    return _busy(root, conversions.pdf_to_word, source, name) if name else None
 
 
 def _office_to_pdf(root: tk.Tk, title: str, filetypes: list[tuple[str, str]]) -> Path | None:
@@ -512,7 +568,7 @@ def _office_to_pdf(root: tk.Tk, title: str, filetypes: list[tuple[str, str]]) ->
         return None
     source = files[0]
     name = _ask_output(root, title, f"{source.stem}.pdf")
-    return conversions.office_to_pdf(source, name) if name else None
+    return _busy(root, conversions.office_to_pdf, source, name) if name else None
 
 
 def word_to_pdf(root: tk.Tk) -> Path | None:
@@ -535,7 +591,7 @@ def watermark(root: tk.Tk) -> Path | None:
     if pages is None:
         return None
     name = _ask_output(root, "Marca d'água", f"{source.stem}_marca.pdf")
-    return operations.add_watermark(source, name, text, pages) if name else None
+    return _busy(root, operations.add_watermark, source, name, text, pages) if name else None
 
 
 def page_numbers(root: tk.Tk) -> Path | None:
