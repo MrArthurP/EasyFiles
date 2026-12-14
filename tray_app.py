@@ -5,6 +5,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
@@ -58,6 +59,7 @@ WINDOW_RADIUS = 12
 FADE_MS = 160
 OPEN_OFFSET = 24  # px the chooser rises from when it opens
 OPEN_MS = 220
+BUSY_MIN_MS = 800  # progress window stays on screen at least this long, even for quick jobs
 TYPE_MS = 22  # delay per character of the tooltip typing effect
 JUMP_STEP_MS = 35
 APPEAR_JUMP = (-8, 0, -3, 0)  # icon offsets when tiles appear
@@ -449,8 +451,9 @@ def _busy(root: tk.Tk, job: Callable[..., T], *args: object) -> T:
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
+    started = time.monotonic()
     position, step = 0, 8
-    while thread.is_alive():
+    while thread.is_alive() or time.monotonic() - started < BUSY_MIN_MS / 1000:
         if not 0 <= position + step <= track_width - block_width:
             step = -step
         position += step
