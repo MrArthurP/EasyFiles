@@ -60,6 +60,7 @@ JUMP_STEP_MS = 50
 APPEAR_JUMP = (-12, 0, -6, 0, -2, 0)  # icon offsets when tiles appear
 HOVER_JUMP = (-8, 0, -3, 0)  # icon offsets when the mouse enters a tile
 APPEAR_STAGGER_MS = 70
+HOVER_POLL_MS = 60  # how often a tile checks whether the mouse is over it
 TILE_PAD = 4
 GRID_PAD = 6
 CELL_SIZE = TILE_SIZE + 2 * TILE_PAD + 2 * GRID_PAD
@@ -138,11 +139,15 @@ class _Tooltip:
         self._label: tk.Label | None = None
         self._after_id: str | None = None
         widget.bind("<Enter>", self._schedule, add="+")
-        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<Leave>", self._on_leave, add="+")
         widget.bind("<Destroy>", self.hide, add="+")
 
     def _schedule(self, _event: object = None) -> None:
         self._after_id = self._widget.after(400, self._show)
+
+    def _on_leave(self, _event: object = None) -> None:
+        if not _pointer_inside(self._widget):
+            self.hide()
 
     def _show(self) -> None:
         self._after_id = None
@@ -199,35 +204,52 @@ def _jump(label: tk.Label, offsets: tuple[int, ...], delay: int = 0) -> None:
     label.after(delay, step, 0)
 
 
+def _pointer_inside(widget: tk.Widget) -> bool:
+    """True if the mouse pointer is over the widget's area (including its children)."""
+    px, py = widget.winfo_pointerxy()
+    x, y = widget.winfo_rootx(), widget.winfo_rooty()
+    return x <= px < x + widget.winfo_width() and y <= py < y + widget.winfo_height()
+
+
 def _icon_tile(
     parent: tk.Widget, color: str, icon: str, tooltip_text: str, command: Callable[[], None],
     delay: int = 0,
 ) -> tk.Widget:
     photo = _tile_image(color, icon)
+    # The icon label jumps, which moves it away from the pointer and makes Enter/Leave
+    # events fire again and again. So the hover state is polled from the static frame's
+    # area instead of being driven by those events.
     frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2", width=CELL_SIZE, height=CELL_SIZE)
     label = tk.Label(frame, image=photo, bg=PALETTE["panel"])
     label.image = photo  # keep a reference so Tkinter does not garbage-collect it
     label.place(relx=0.5, rely=0.5, anchor="center")
-    tooltip = _Tooltip(label, tooltip_text)
+    tooltip = _Tooltip(frame, tooltip_text)
+    hovering = False
 
-    def on_enter(_: object = None) -> None:
-        frame.config(bg=PALETTE["hover"])
-        label.config(bg=PALETTE["hover"])
+    def set_hover(active: bool) -> None:
+        color_bg = PALETTE["hover"] if active else PALETTE["panel"]
+        frame.config(bg=color_bg)
+        label.config(bg=color_bg)
 
-    def on_leave(_: object = None) -> None:
-        frame.config(bg=PALETTE["panel"])
-        label.config(bg=PALETTE["panel"])
+    def poll() -> None:
+        nonlocal hovering
+        if not frame.winfo_exists():
+            return
+        inside = _pointer_inside(frame)
+        if inside != hovering:
+            hovering = inside
+            set_hover(inside)
+            if inside:
+                _jump(label, HOVER_JUMP)
+        frame.after(HOVER_POLL_MS, poll)
 
     def on_click(_: object = None) -> None:
         tooltip.hide()
         command()
 
-    # add="+" keeps the tooltip's own <Enter>/<Leave> bindings on the label.
-    for widget in (frame, label):
-        widget.bind("<Enter>", on_enter, add="+")
-        widget.bind("<Leave>", on_leave, add="+")
-        widget.bind("<Button-1>", on_click, add="+")
-    label.bind("<Enter>", lambda _: _jump(label, HOVER_JUMP), add="+")
+    frame.bind("<Button-1>", on_click, add="+")
+    label.bind("<Button-1>", on_click, add="+")
+    poll()
     _jump(label, APPEAR_JUMP, delay)
     return frame
 
