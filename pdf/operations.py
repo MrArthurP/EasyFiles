@@ -1,16 +1,19 @@
-"""PDF operations shared by the command-line scripts and the tray app.
+"""PDF-only operations shared by the command-line scripts and the tray app.
 
 Every function writes its result to the Downloads folder and returns the path created.
+Conversions between file types (e.g. images <-> PDF) live in convert/conversions.py.
 """
 
+import sys
 from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from PIL import Image
 from reportlab.pdfgen import canvas
 
-from downloads import output_directory, output_file
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
+
+from downloads import output_directory, output_file, with_extension
 
 
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
@@ -43,7 +46,7 @@ def rotate_pdf(source: Path, output_name: str, degrees: int) -> Path:
 
 def extract_text(source: Path, output_name: str) -> Path:
     text = "\n\f\n".join(page.extract_text() or "" for page in PdfReader(source).pages)
-    with output_file(output_name) as (output, file):
+    with output_file(with_extension(output_name, ".txt")) as (output, file):
         file.write(text.encode("utf-8"))
     return output
 
@@ -55,27 +58,6 @@ def protect_pdf(source: Path, output_name: str, password: str) -> Path:
     writer.append(PdfReader(source))
     writer.encrypt(password)
     return _write(writer, output_name)
-
-
-def images_to_pdf(sources: list[Path], output_name: str) -> Path:
-    pages = []
-    try:
-        for source in sources:
-            with Image.open(source) as image:
-                pages.append(image.convert("RGB"))
-        first_page, *remaining_pages = pages
-        with output_file(output_name) as (output, file):
-            first_page.save(
-                file,
-                format="PDF",
-                save_all=True,
-                append_images=remaining_pages,
-                resolution=150,
-            )
-    finally:
-        for page in pages:
-            page.close()
-    return output
 
 
 def add_watermark(source: Path, output_name: str, text: str) -> Path:
@@ -101,7 +83,7 @@ def add_page_numbers(source: Path, output_name: str) -> Path:
 
 
 def _write(writer: PdfWriter, output_name: str) -> Path:
-    with output_file(output_name) as (output, file):
+    with output_file(with_extension(output_name, ".pdf")) as (output, file):
         writer.write(file)
     return output
 

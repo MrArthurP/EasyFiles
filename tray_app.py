@@ -12,6 +12,11 @@ from typing import Callable
 import pystray
 from PIL import Image, ImageTk
 
+_ROOT = Path(__file__).resolve().parent
+for _folder in ("main", "pdf", "convert"):
+    sys.path.insert(0, str(_ROOT / _folder))
+
+import conversions
 import operations
 from downloads import output_name
 from file_picker import choose_files
@@ -41,8 +46,11 @@ def make_icon() -> Image.Image:
     return Image.open(base / "assets" / "EF.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
 
 
-def _pick(root: tk.Tk, *, images: bool = False, multiple: bool = False) -> list[Path] | None:
-    return choose_files(images=images, multiple=multiple, parent=root) or None
+def _pick(
+    root: tk.Tk, *, images: bool = False, multiple: bool = False,
+    filetypes: list[tuple[str, str]] | None = None,
+) -> list[Path] | None:
+    return choose_files(images=images, multiple=multiple, parent=root, filetypes=filetypes) or None
 
 
 def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str | None = None) -> str | None:
@@ -122,7 +130,7 @@ def _on_single_pdf(
     if not files:
         return None
     source = files[0]
-    name = _ask_output(root, title, f"{source.stem}_{default_suffix}.pdf")
+    name = _ask_output(root, title, f"{source.stem}_{default_suffix}")
     return run(source, name) if name else None
 
 
@@ -187,6 +195,41 @@ def images_to_pdf(root: tk.Tk) -> Path | None:
     return operations.images_to_pdf(images, name) if name else None
 
 
+def pdf_to_png(root: tk.Tk) -> Path | None:
+    files = _pick(root)
+    if not files:
+        return None
+    source = files[0]
+    folder = _ask_text(root, "PDF para PNG", "Nome da pasta em Downloads:", f"{source.stem}_imagens")
+    return conversions.pdf_to_png(source, folder.strip()) if folder else None
+
+
+def pdf_to_word(root: tk.Tk) -> Path | None:
+    files = _pick(root)
+    if not files:
+        return None
+    source = files[0]
+    name = _ask_output(root, "PDF para Word", f"{source.stem}.docx")
+    return conversions.pdf_to_word(source, name) if name else None
+
+
+def _office_to_pdf(root: tk.Tk, title: str, filetypes: list[tuple[str, str]]) -> Path | None:
+    files = _pick(root, filetypes=filetypes)
+    if not files:
+        return None
+    source = files[0]
+    name = _ask_output(root, title, f"{source.stem}.pdf")
+    return conversions.office_to_pdf(source, name) if name else None
+
+
+def word_to_pdf(root: tk.Tk) -> Path | None:
+    return _office_to_pdf(root, "Word para PDF", [("Documentos Word", "*.docx *.doc"), ("Todos os arquivos", "*.*")])
+
+
+def powerpoint_to_pdf(root: tk.Tk) -> Path | None:
+    return _office_to_pdf(root, "PowerPoint para PDF", [("Apresentações PowerPoint", "*.pptx *.ppt"), ("Todos os arquivos", "*.*")])
+
+
 def watermark(root: tk.Tk) -> Path | None:
     files = _pick(root)
     if not files:
@@ -203,15 +246,30 @@ def page_numbers(root: tk.Tk) -> Path | None:
     return _on_single_pdf(root, "Numerar páginas", "numerado.pdf", operations.add_page_numbers)
 
 
-OPERATIONS: list[tuple[str, Handler]] = [
+PDF_OPERATIONS: list[tuple[str, Handler]] = [
     ("Juntar PDFs", merge),
     ("Dividir em páginas", split),
     ("Girar páginas", rotate),
     ("Extrair texto", extract_text),
     ("Proteger com senha", protect),
-    ("Imagens para PDF", images_to_pdf),
     ("Marca d'água", watermark),
     ("Numerar páginas", page_numbers),
+]
+
+WORD_OPERATIONS: list[tuple[str, Handler]] = [("Word para PDF", word_to_pdf)]
+POWERPOINT_OPERATIONS: list[tuple[str, Handler]] = [("PowerPoint para PDF", powerpoint_to_pdf)]
+CONVERSIONS: list[tuple[str, Handler]] = [
+    ("PDF para PNG", pdf_to_png),
+    ("Imagens para PDF", images_to_pdf),
+    ("PDF para Word", pdf_to_word),
+    *WORD_OPERATIONS,
+    *POWERPOINT_OPERATIONS,
+]
+CATEGORIES: list[tuple[str, list[tuple[str, Handler]]]] = [
+    ("PDF", PDF_OPERATIONS),
+    ("Word", WORD_OPERATIONS),
+    ("PowerPoint", POWERPOINT_OPERATIONS),
+    ("Conversor", CONVERSIONS),
 ]
 
 
@@ -322,13 +380,30 @@ def _show_chooser(root: tk.Tk) -> None:
     close_button.bind("<Button-1>", lambda _: close())
 
     tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
-    tk.Label(
-        card, text="Escolha uma operação", bg=PALETTE["panel"], fg=PALETTE["muted"],
-        font=(FONT_FAMILY, 9), anchor="w", padx=18, pady=10,
-    ).pack(fill="x")
+    content = tk.Frame(card, bg=PALETTE["panel"])
+    content.pack(fill="x")
 
-    for label, handler in OPERATIONS:
-        _menu_row(card, label, lambda l=label, h=handler: choose(l, h))
+    def show_category(category: str | None = None) -> None:
+        for child in content.winfo_children():
+            child.destroy()
+        tk.Label(
+            content, text=f"Operações: {category}" if category else "Escolha o tipo de arquivo ou o conversor",
+            bg=PALETTE["panel"], fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 9), anchor="w", padx=18, pady=10,
+        ).pack(fill="x")
+        if category is None:
+            for label, _ in CATEGORIES:
+                _menu_row(content, label, lambda name=label: show_category(name))
+        else:
+            _menu_row(content, "‹ Voltar", show_category)
+            for name, handlers in CATEGORIES:
+                if name == category:
+                    for label, handler in handlers:
+                        _menu_row(content, label, lambda l=label, h=handler: choose(l, h))
+                    break
+        _place_bottom_right(window, root)
+
+    show_category()
 
     tk.Frame(card, bg=PALETTE["border"], height=1).pack(fill="x", pady=(8, 0))
     tk.Label(
@@ -374,14 +449,18 @@ def _poll(root: tk.Tk, icon: pystray.Icon) -> None:
 
 
 def build_menu() -> pystray.Menu:
-    operation_items = [
-        pystray.MenuItem(label, _menu_action(label, handler)) for label, handler in OPERATIONS
+    category_items = [
+        pystray.MenuItem(
+            category,
+            pystray.Menu(*(pystray.MenuItem(label, _menu_action(label, handler)) for label, handler in handlers)),
+        )
+        for category, handlers in CATEGORIES
     ]
     return pystray.Menu(
         # Clique esquerdo no ícone executa o item padrão; o clique direito abre o menu.
-        pystray.MenuItem("Abrir operações PDF", _open_chooser, default=True),
+        pystray.MenuItem("Abrir EasyFiles", _open_chooser, default=True),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("PDF", pystray.Menu(*operation_items)),
+        *category_items,
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Sair", _quit),
     )

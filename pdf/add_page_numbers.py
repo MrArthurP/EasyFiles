@@ -1,7 +1,10 @@
 """Add centered page numbers to every page in a PDF."""
 
 import argparse
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_name
 from file_picker import select_files

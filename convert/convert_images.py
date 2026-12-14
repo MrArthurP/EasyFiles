@@ -1,11 +1,14 @@
 """Convert one or more images into a single PDF."""
 
 import argparse
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_name
 from file_picker import select_files
-from operations import images_to_pdf
+from conversions import images_to_pdf
 
 
 def main() -> None:

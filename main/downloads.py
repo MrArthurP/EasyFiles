@@ -15,6 +15,13 @@ def output_name(value: str) -> str:
     return value
 
 
+def with_extension(name: str, extension: str) -> str:
+    output_name(name)
+    if not name.lower().endswith(extension.lower()):
+        return name + extension
+    return name
+
+
 def downloads_dir() -> Path:
     if os.name != "nt":
         return Path.home() / "Downloads"
