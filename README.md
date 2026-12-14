@@ -83,7 +83,8 @@ da categoria; cinza para operações que combinam vários arquivos, como
 abre com uma animação de transição e tem cantos arredondados. Ao passar o mouse
 sobre um ícone, ele sobe e o nome da função aparece digitado. Nas operações de PDF
 que aceitam páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas);
-o **?** ao lado mostra essa dica. A engrenagem no
+o **?** ao lado mostra essa dica. Enquanto um arquivo é processado, uma janela
+**Processando** mostra uma barra animada até o fim da operação. A engrenagem no
 topo da janela abre as **configurações**, onde é possível desligar cada animação
 (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e texto
 digitando). Cada configuração mostra a descrição à esquerda e "ligada" ou
