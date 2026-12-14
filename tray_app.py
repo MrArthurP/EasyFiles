@@ -6,6 +6,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import messagebox
 from typing import Callable
@@ -52,6 +53,13 @@ TILE_SIZE = 32
 TILE_COLUMNS = 2
 WINDOW_RADIUS = 12
 FADE_MS = 160
+OPEN_OFFSET = 24  # px the chooser rises from when it opens
+OPEN_MS = 220
+TYPE_MS = 22  # delay per character of the tooltip typing effect
+JUMP_STEP_MS = 50
+APPEAR_JUMP = (-12, 0, -6, 0, -2, 0)  # icon offsets when tiles appear
+HOVER_JUMP = (-8, 0, -3, 0)  # icon offsets when the mouse enters a tile
+APPEAR_STAGGER_MS = 70
 TILE_PAD = 4
 GRID_PAD = 6
 CELL_SIZE = TILE_SIZE + 2 * TILE_PAD + 2 * GRID_PAD
@@ -147,14 +155,28 @@ class _Tooltip:
             highlightthickness=1, highlightbackground=PALETTE["border"],
         )
         self._label = label
+        # Measure the full text to center the label over the tile, then clear it
+        # so the text can be typed in.
         label.update_idletasks()
+        width, height = label.winfo_reqwidth(), label.winfo_reqheight()
+        label.config(text="")
         x = self._widget.winfo_rootx() - window.winfo_rootx()
-        x += (self._widget.winfo_width() - label.winfo_reqwidth()) // 2
-        y = self._widget.winfo_rooty() - window.winfo_rooty() - label.winfo_reqheight() - 6
+        x += (self._widget.winfo_width() - width) // 2
+        x = min(max(x, 0), max(window.winfo_width() - width, 0))
+        y = self._widget.winfo_rooty() - window.winfo_rooty() - height - 6
         if y < 0:  # no room above the tile (top row): show it below instead
             y = self._widget.winfo_rooty() - window.winfo_rooty() + self._widget.winfo_height() + 6
-        label.place(x=max(x, 0), y=y)
+        label.place(x=x, y=y)
         label.lift()
+        self._type(1)
+
+    def _type(self, count: int) -> None:
+        label = self._label
+        if label is None or not label.winfo_exists():
+            return
+        label.config(text=self._text[:count])
+        if count < len(self._text):
+            label.after(TYPE_MS, self._type, count + 1)
 
     def hide(self, _event: object = None) -> None:
         if self._after_id is not None:
@@ -165,14 +187,27 @@ class _Tooltip:
             self._label = None
 
 
+def _jump(label: tk.Label, offsets: tuple[int, ...], delay: int = 0) -> None:
+    """Bounce an icon by moving it through the given vertical offsets."""
+    def step(index: int) -> None:
+        if not label.winfo_exists():
+            return
+        label.place_configure(y=offsets[index])
+        if index + 1 < len(offsets):
+            label.after(JUMP_STEP_MS, step, index + 1)
+
+    label.after(delay, step, 0)
+
+
 def _icon_tile(
     parent: tk.Widget, color: str, icon: str, tooltip_text: str, command: Callable[[], None],
+    delay: int = 0,
 ) -> tk.Widget:
     photo = _tile_image(color, icon)
-    frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2")
+    frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2", width=CELL_SIZE, height=CELL_SIZE)
     label = tk.Label(frame, image=photo, bg=PALETTE["panel"])
     label.image = photo  # keep a reference so Tkinter does not garbage-collect it
-    label.pack(padx=TILE_PAD, pady=TILE_PAD)
+    label.place(relx=0.5, rely=0.5, anchor="center")
     tooltip = _Tooltip(label, tooltip_text)
 
     def on_enter(_: object = None) -> None:
@@ -187,10 +222,13 @@ def _icon_tile(
         tooltip.hide()
         command()
 
+    # add="+" keeps the tooltip's own <Enter>/<Leave> bindings on the label.
     for widget in (frame, label):
-        widget.bind("<Enter>", on_enter)
-        widget.bind("<Leave>", on_leave)
-        widget.bind("<Button-1>", on_click)
+        widget.bind("<Enter>", on_enter, add="+")
+        widget.bind("<Leave>", on_leave, add="+")
+        widget.bind("<Button-1>", on_click, add="+")
+    label.bind("<Enter>", lambda _: _jump(label, HOVER_JUMP), add="+")
+    _jump(label, APPEAR_JUMP, delay)
     return frame
 
 
@@ -201,7 +239,9 @@ def _tile_grid(
     grid = tk.Frame(parent, bg=PALETTE["panel"])
     grid.pack(padx=GRID_PAD + 6, pady=(4, GRID_PAD + 6))
     for index, (icon, color, tooltip_text, command) in enumerate(items):
-        tile = _icon_tile(grid, color, icon, tooltip_text, command)
+        tile = _icon_tile(
+            grid, color, icon, tooltip_text, command, delay=index * APPEAR_STAGGER_MS,
+        )
         tile.grid(row=index // TILE_COLUMNS, column=index % TILE_COLUMNS, padx=GRID_PAD, pady=GRID_PAD)
 
 
@@ -486,6 +526,24 @@ def _fade_in(window: tk.Toplevel, steps: int = 8) -> None:
     step(1)
 
 
+def _slide_in(window: tk.Toplevel, steps: int = 10) -> None:
+    """Make the window rise into place while fading in (ease-out)."""
+    window.update_idletasks()
+    x, y = window.winfo_x(), window.winfo_y()
+
+    def step(index: int) -> None:
+        if not window.winfo_exists():
+            return
+        progress = index / steps
+        eased = 1 - (1 - progress) ** 3
+        window.attributes("-alpha", progress)
+        window.geometry(f"+{x}+{round(y + OPEN_OFFSET * (1 - eased))}")
+        if index < steps:
+            window.after(OPEN_MS // steps, step, index + 1)
+
+    step(0)
+
+
 def _place_bottom_right(window: tk.Toplevel, root: tk.Tk) -> None:
     """Canto inferior direito, logo acima da barra de tarefas, onde fica a bandeja."""
     window.update_idletasks()
@@ -613,7 +671,7 @@ def _show_chooser(root: tk.Tk) -> None:
     window.bind("<FocusOut>", lambda _: window.after(150, close_if_unfocused))
 
     _place_bottom_right(window, root)
-    _fade_in(window)
+    _slide_in(window)
     window.focus_force()
 
 
