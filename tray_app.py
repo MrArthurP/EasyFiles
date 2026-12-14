@@ -48,8 +48,11 @@ COLORS = {
 }
 FONT_FAMILY = "Segoe UI"
 WINDOW_MARGIN = 12
-TILE_SIZE = 64
-TILE_COLUMNS = 4
+TILE_SIZE = 32
+TILE_COLUMNS = 2
+WINDOW_RADIUS = 12
+TOOLTIP_RADIUS = 8
+FADE_MS = 160
 _chooser: tk.Toplevel | None = None
 _FONT_CANDIDATES = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf", "arial.ttf")
 _font_cache: dict[int, "ImageFont.ImageFont"] = {}
@@ -104,14 +107,14 @@ def _tile_image(color: str, text: str, size: int = TILE_SIZE) -> ImageTk.PhotoIm
 class _Tooltip:
     """Small popup showing a name when the mouse hovers over an icon tile."""
 
-    def __init__(self, widget: tk.Widget, text: str, root: tk.Tk) -> None:
+    def __init__(self, widget: tk.Widget, text: str) -> None:
         self._widget = widget
         self._text = text
-        self._root = root
         self._window: tk.Toplevel | None = None
         self._after_id: str | None = None
         widget.bind("<Enter>", self._schedule, add="+")
-        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<Destroy>", self.hide, add="+")
 
     def _schedule(self, _event: object = None) -> None:
         self._after_id = self._widget.after(400, self._show)
@@ -119,7 +122,8 @@ class _Tooltip:
     def _show(self) -> None:
         if self._window is not None or not self._widget.winfo_exists():
             return
-        window = tk.Toplevel(self._root)
+        # Owned by the chooser window, so it is destroyed together with it.
+        window = tk.Toplevel(self._widget.winfo_toplevel())
         self._window = window
         window.overrideredirect(True)
         window.attributes("-topmost", True)
@@ -131,8 +135,9 @@ class _Tooltip:
         x = self._widget.winfo_rootx() + (self._widget.winfo_width() - window.winfo_width()) // 2
         y = self._widget.winfo_rooty() - window.winfo_height() - 6
         window.geometry(f"+{x}+{y}")
+        _round_corners(window, TOOLTIP_RADIUS)
 
-    def _hide(self, _event: object = None) -> None:
+    def hide(self, _event: object = None) -> None:
         if self._after_id is not None:
             self._widget.after_cancel(self._after_id)
             self._after_id = None
@@ -142,13 +147,14 @@ class _Tooltip:
 
 
 def _icon_tile(
-    parent: tk.Widget, root: tk.Tk, color: str, glyph: str, tooltip: str, command: Callable[[], None],
+    parent: tk.Widget, color: str, glyph: str, tooltip_text: str, command: Callable[[], None],
 ) -> tk.Widget:
     photo = _tile_image(color, glyph)
     frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2")
     label = tk.Label(frame, image=photo, bg=PALETTE["panel"])
     label.image = photo  # keep a reference so Tkinter does not garbage-collect it
     label.pack(padx=4, pady=4)
+    tooltip = _Tooltip(label, tooltip_text)
 
     def on_enter(_: object = None) -> None:
         frame.config(bg=PALETTE["hover"])
@@ -158,23 +164,25 @@ def _icon_tile(
         frame.config(bg=PALETTE["panel"])
         label.config(bg=PALETTE["panel"])
 
+    def on_click(_: object = None) -> None:
+        tooltip.hide()
+        command()
+
     for widget in (frame, label):
         widget.bind("<Enter>", on_enter)
         widget.bind("<Leave>", on_leave)
-        widget.bind("<Button-1>", lambda _: command())
-
-    _Tooltip(label, tooltip, root)
+        widget.bind("<Button-1>", on_click)
     return frame
 
 
 def _tile_grid(
-    parent: tk.Widget, root: tk.Tk, items: list[tuple[str, str, str, Callable[[], None]]],
+    parent: tk.Widget, items: list[tuple[str, str, str, Callable[[], None]]],
 ) -> None:
-    """Lay out icon tiles (glyph, color, tooltip, command) in a grid."""
+    """Lay out icon tiles (glyph, color, tooltip, command) in a two-column grid."""
     grid = tk.Frame(parent, bg=PALETTE["panel"])
     grid.pack(padx=14, pady=(4, 14))
-    for index, (glyph, color, tooltip, command) in enumerate(items):
-        tile = _icon_tile(grid, root, color, glyph, tooltip, command)
+    for index, (glyph, color, tooltip_text, command) in enumerate(items):
+        tile = _icon_tile(grid, color, glyph, tooltip_text, command)
         tile.grid(row=index // TILE_COLUMNS, column=index % TILE_COLUMNS, padx=6, pady=6)
 
 
@@ -189,6 +197,7 @@ def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str
     window = tk.Toplevel(root)
     window.overrideredirect(True)
     window.attributes("-topmost", True)
+    window.attributes("-alpha", 0.0)
     window.configure(bg=PALETTE["border"])
     result: dict[str, str | None] = {"value": None}
 
@@ -239,6 +248,7 @@ def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str
 
     window.bind("<Escape>", cancel)
     _place_bottom_right(window, root)
+    _fade_in(window)
     window.wait_visibility()
     window.grab_set()
     entry.focus_force()
@@ -429,12 +439,39 @@ def _work_area(root: tk.Tk) -> tuple[int, int, int, int]:
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
 
+def _round_corners(window: tk.Toplevel, radius: int) -> None:
+    """Clip an overrideredirect window to rounded corners (Windows only)."""
+    try:
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+    except AttributeError:
+        return
+    window.update_idletasks()
+    hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
+    width, height = window.winfo_width(), window.winfo_height()
+    region = gdi32.CreateRoundRectRgn(0, 0, width, height, radius * 2, radius * 2)
+    user32.SetWindowRgn(hwnd, region, True)  # the system owns the region after this call
+
+
+def _fade_in(window: tk.Toplevel, steps: int = 8) -> None:
+    """Animate the window from transparent to opaque."""
+    def step(index: int) -> None:
+        if not window.winfo_exists():
+            return
+        window.attributes("-alpha", index / steps)
+        if index < steps:
+            window.after(FADE_MS // steps, step, index + 1)
+
+    step(1)
+
+
 def _place_bottom_right(window: tk.Toplevel, root: tk.Tk) -> None:
     """Canto inferior direito, logo acima da barra de tarefas, onde fica a bandeja."""
     window.update_idletasks()
     width, height = window.winfo_reqwidth(), window.winfo_reqheight()
     _, _, right, bottom = _work_area(root)
     window.geometry(f"+{right - width - WINDOW_MARGIN}+{bottom - height - WINDOW_MARGIN}")
+    _round_corners(window, WINDOW_RADIUS)
 
 
 def _hover_label(
@@ -529,7 +566,7 @@ def _show_chooser(root: tk.Tk) -> None:
                 (glyph, color, name, (lambda n=name: show_category(n)))
                 for name, color, glyph, _operations in CATEGORIES
             ]
-            _tile_grid(content, root, items)
+            _tile_grid(content, items)
         else:
             _menu_row(content, "‹ Voltar", show_category)
             for name, _color, _glyph, category_operations in CATEGORIES:
@@ -538,7 +575,7 @@ def _show_chooser(root: tk.Tk) -> None:
                         (glyph, color, label, (lambda l=label, h=handler: choose(l, h)))
                         for label, handler, glyph, color in category_operations
                     ]
-                    _tile_grid(content, root, items)
+                    _tile_grid(content, items)
                     break
         _place_bottom_right(window, root)
 
@@ -554,6 +591,7 @@ def _show_chooser(root: tk.Tk) -> None:
     window.bind("<FocusOut>", lambda _: window.after(150, close_if_unfocused))
 
     _place_bottom_right(window, root)
+    _fade_in(window)
     window.focus_force()
 
 

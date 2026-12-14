@@ -74,7 +74,8 @@ Word, PowerPoint e Conversor; passe o mouse sobre um ícone para ver o nome
 ("pdf", "word", etc.) e clique para entrar na categoria. Dentro dela, cada
 operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
 da categoria; cinza para operações que combinam vários arquivos, como
-"Juntar PDFs" e "Imagens para PDF"). O botão **direito** do ícone na bandeja
+"Juntar PDFs" e "Imagens para PDF"). Os ícones ficam em duas colunas, a janela
+abre com uma animação de transição e tem cantos arredondados. O botão **direito** do ícone na bandeja
 oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
 a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
 app é encerrado.
