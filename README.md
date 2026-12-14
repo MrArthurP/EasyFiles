@@ -11,7 +11,7 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
 - `convert/` — scripts de conversão entre tipos de arquivo (imagens ↔ PDF,
   PDF → Word, Word/PowerPoint → PDF).
 - `tray_app.py` — aplicativo de bandeja que reúne todas as operações acima.
-- `assets/` — ícones do aplicativo.
+- `assets/` — ícones do aplicativo; `assets/fonts/` tem a fonte de ícones Font Awesome (Free, licença incluída).
 
 ## Instalação
 
@@ -71,7 +71,7 @@ py -3.10 tray_app.py
 O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Clique
 com o botão **esquerdo** para abrir uma janela com ícones coloridos de PDF,
 Word, PowerPoint e Conversor; passe o mouse sobre um ícone para ver o nome
-("pdf", "word", etc.) e clique para entrar na categoria. Dentro dela, cada
+("PDF", "Word", etc.) e clique para entrar na categoria. Dentro dela, cada
 operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
 da categoria; cinza para operações que combinam vários arquivos, como
 "Juntar PDFs" e "Imagens para PDF"). Os ícones ficam em duas colunas, a janela

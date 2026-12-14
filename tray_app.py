@@ -24,7 +24,7 @@ from file_picker import choose_files
 
 Handler = Callable[[tk.Tk], "Path | None"]
 Job = Callable[[tk.Tk], None]
-# label, handler, 2-4 letter glyph shown on the icon tile, tile color
+# label, handler, Font Awesome icon codepoint, tile color
 Operation = tuple[str, Handler, str, str]
 jobs: "queue.Queue[Job | None]" = queue.Queue()
 
@@ -51,11 +51,31 @@ WINDOW_MARGIN = 12
 TILE_SIZE = 32
 TILE_COLUMNS = 2
 WINDOW_RADIUS = 12
-TOOLTIP_RADIUS = 8
 FADE_MS = 160
+TILE_PAD = 4
+GRID_PAD = 6
+CELL_SIZE = TILE_SIZE + 2 * TILE_PAD + 2 * GRID_PAD
+# Width that fits the two-column grid; header and footer text are limited to it.
+CHOOSER_WIDTH = TILE_COLUMNS * CELL_SIZE + 2 * (GRID_PAD + 6)
+# Font Awesome 6 Free Solid codepoints (font in assets/fonts)
+ICONS = {
+    "file-pdf": "\uf1c1",
+    "file-word": "\uf1c2",
+    "file-powerpoint": "\uf1c4",
+    "file-image": "\uf1c5",
+    "file-export": "\uf56e",
+    "file-lines": "\uf15c",
+    "arrow-right-arrow-left": "\uf0ec",
+    "object-group": "\uf247",
+    "scissors": "\uf0c4",
+    "rotate-right": "\uf2f9",
+    "lock": "\uf023",
+    "droplet": "\uf043",
+    "list-ol": "\uf0cb",
+    "images": "\uf302",
+}
 _chooser: tk.Toplevel | None = None
-_FONT_CANDIDATES = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf", "arial.ttf")
-_font_cache: dict[int, "ImageFont.ImageFont"] = {}
+_icon_font_cache: dict[int, "ImageFont.ImageFont"] = {}
 _tile_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
 
 
@@ -64,26 +84,19 @@ def make_icon() -> Image.Image:
     return Image.open(base / "assets" / "EF.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
 
 
-def _tile_font(pixel_size: int) -> ImageFont.ImageFont:
-    """Bold font used on icon tiles, falling back through common Windows fonts."""
-    cached = _font_cache.get(pixel_size)
-    if cached is not None:
-        return cached
-    fonts_dir = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-    for name in _FONT_CANDIDATES:
-        path = fonts_dir / name
-        if path.is_file():
-            font = ImageFont.truetype(str(path), pixel_size)
-            _font_cache[pixel_size] = font
-            return font
-    font = ImageFont.load_default()
-    _font_cache[pixel_size] = font
-    return font
+def _icon_font(pixel_size: int) -> ImageFont.ImageFont:
+    """Font Awesome Solid font, bundled in assets/fonts."""
+    cached = _icon_font_cache.get(pixel_size)
+    if cached is None:
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+        cached = ImageFont.truetype(str(base / "assets" / "fonts" / "fa-solid-900.ttf"), pixel_size)
+        _icon_font_cache[pixel_size] = cached
+    return cached
 
 
-def _tile_image(color: str, text: str, size: int = TILE_SIZE) -> ImageTk.PhotoImage:
-    """Render (and cache) a rounded, colored square with a short white label."""
-    key = (color, text, size)
+def _tile_image(color: str, icon: str, size: int = TILE_SIZE) -> ImageTk.PhotoImage:
+    """Render (and cache) a rounded, colored square with a white icon."""
+    key = (color, icon, size)
     cached = _tile_cache.get(key)
     if cached is not None:
         return cached
@@ -92,12 +105,12 @@ def _tile_image(color: str, text: str, size: int = TILE_SIZE) -> ImageTk.PhotoIm
     image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((0, 0, big - 1, big - 1), radius=big // 5, fill=color)
-    font = _tile_font(big // 3)
-    bbox = draw.textbbox((0, 0), text, font=font)
+    font = _icon_font(big // 2)
+    bbox = draw.textbbox((0, 0), icon, font=font)
     width, height = bbox[2] - bbox[0], bbox[3] - bbox[1]
     draw.text(
         ((big - width) / 2 - bbox[0], (big - height) / 2 - bbox[1]),
-        text, font=font, fill="#FFFFFF",
+        icon, font=font, fill="#FFFFFF",
     )
     photo = ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS))
     _tile_cache[key] = photo
@@ -105,12 +118,16 @@ def _tile_image(color: str, text: str, size: int = TILE_SIZE) -> ImageTk.PhotoIm
 
 
 class _Tooltip:
-    """Small popup showing a name when the mouse hovers over an icon tile."""
+    """Name shown above an icon tile while the mouse hovers over it.
+
+    The label is placed inside the chooser window itself instead of in its own
+    popup window, so it is not affected by focus changes or window clipping.
+    """
 
     def __init__(self, widget: tk.Widget, text: str) -> None:
         self._widget = widget
         self._text = text
-        self._window: tk.Toplevel | None = None
+        self._label: tk.Label | None = None
         self._after_id: str | None = None
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self.hide, add="+")
@@ -120,40 +137,42 @@ class _Tooltip:
         self._after_id = self._widget.after(400, self._show)
 
     def _show(self) -> None:
-        if self._window is not None or not self._widget.winfo_exists():
+        self._after_id = None
+        if self._label is not None or not self._widget.winfo_exists():
             return
-        # Owned by the chooser window, so it is destroyed together with it.
-        window = tk.Toplevel(self._widget.winfo_toplevel())
-        self._window = window
-        window.overrideredirect(True)
-        window.attributes("-topmost", True)
-        tk.Label(
+        window = self._widget.winfo_toplevel()
+        label = tk.Label(
             window, text=self._text, bg=PALETTE["header"], fg=PALETTE["text"],
             font=(FONT_FAMILY, 9), padx=8, pady=4,
-        ).pack()
-        window.update_idletasks()
-        x = self._widget.winfo_rootx() + (self._widget.winfo_width() - window.winfo_width()) // 2
-        y = self._widget.winfo_rooty() - window.winfo_height() - 6
-        window.geometry(f"+{x}+{y}")
-        _round_corners(window, TOOLTIP_RADIUS)
+            highlightthickness=1, highlightbackground=PALETTE["border"],
+        )
+        self._label = label
+        label.update_idletasks()
+        x = self._widget.winfo_rootx() - window.winfo_rootx()
+        x += (self._widget.winfo_width() - label.winfo_reqwidth()) // 2
+        y = self._widget.winfo_rooty() - window.winfo_rooty() - label.winfo_reqheight() - 6
+        if y < 0:  # no room above the tile (top row): show it below instead
+            y = self._widget.winfo_rooty() - window.winfo_rooty() + self._widget.winfo_height() + 6
+        label.place(x=max(x, 0), y=y)
+        label.lift()
 
     def hide(self, _event: object = None) -> None:
         if self._after_id is not None:
             self._widget.after_cancel(self._after_id)
             self._after_id = None
-        if self._window is not None:
-            self._window.destroy()
-            self._window = None
+        if self._label is not None:
+            self._label.destroy()
+            self._label = None
 
 
 def _icon_tile(
-    parent: tk.Widget, color: str, glyph: str, tooltip_text: str, command: Callable[[], None],
+    parent: tk.Widget, color: str, icon: str, tooltip_text: str, command: Callable[[], None],
 ) -> tk.Widget:
-    photo = _tile_image(color, glyph)
+    photo = _tile_image(color, icon)
     frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2")
     label = tk.Label(frame, image=photo, bg=PALETTE["panel"])
     label.image = photo  # keep a reference so Tkinter does not garbage-collect it
-    label.pack(padx=4, pady=4)
+    label.pack(padx=TILE_PAD, pady=TILE_PAD)
     tooltip = _Tooltip(label, tooltip_text)
 
     def on_enter(_: object = None) -> None:
@@ -178,12 +197,12 @@ def _icon_tile(
 def _tile_grid(
     parent: tk.Widget, items: list[tuple[str, str, str, Callable[[], None]]],
 ) -> None:
-    """Lay out icon tiles (glyph, color, tooltip, command) in a two-column grid."""
+    """Lay out icon tiles (icon, color, tooltip, command) in a fixed-width grid."""
     grid = tk.Frame(parent, bg=PALETTE["panel"])
-    grid.pack(padx=14, pady=(4, 14))
-    for index, (glyph, color, tooltip_text, command) in enumerate(items):
-        tile = _icon_tile(grid, color, glyph, tooltip_text, command)
-        tile.grid(row=index // TILE_COLUMNS, column=index % TILE_COLUMNS, padx=6, pady=6)
+    grid.pack(padx=GRID_PAD + 6, pady=(4, GRID_PAD + 6))
+    for index, (icon, color, tooltip_text, command) in enumerate(items):
+        tile = _icon_tile(grid, color, icon, tooltip_text, command)
+        tile.grid(row=index // TILE_COLUMNS, column=index % TILE_COLUMNS, padx=GRID_PAD, pady=GRID_PAD)
 
 
 def _pick(
@@ -389,30 +408,32 @@ def page_numbers(root: tk.Tk) -> Path | None:
 
 
 PDF_OPERATIONS: list[Operation] = [
-    ("Juntar PDFs", merge, "JUN", COLORS["multi"]),  # combines several PDFs
-    ("Dividir em páginas", split, "DIV", COLORS["pdf"]),
-    ("Girar páginas", rotate, "GIR", COLORS["pdf"]),
-    ("Extrair texto", extract_text, "TXT", COLORS["pdf"]),
-    ("Proteger com senha", protect, "SEN", COLORS["pdf"]),
-    ("Marca d'água", watermark, "AGU", COLORS["pdf"]),
-    ("Numerar páginas", page_numbers, "NUM", COLORS["pdf"]),
+    ("Juntar PDFs", merge, ICONS["object-group"], COLORS["multi"]),  # combines several PDFs
+    ("Dividir em páginas", split, ICONS["scissors"], COLORS["pdf"]),
+    ("Girar páginas", rotate, ICONS["rotate-right"], COLORS["pdf"]),
+    ("Extrair texto", extract_text, ICONS["file-lines"], COLORS["pdf"]),
+    ("Proteger com senha", protect, ICONS["lock"], COLORS["pdf"]),
+    ("Marca d'água", watermark, ICONS["droplet"], COLORS["pdf"]),
+    ("Numerar páginas", page_numbers, ICONS["list-ol"], COLORS["pdf"]),
 ]
 
-WORD_OPERATIONS: list[Operation] = [("Word para PDF", word_to_pdf, "WPD", COLORS["word"])]
-POWERPOINT_OPERATIONS: list[Operation] = [("PowerPoint para PDF", powerpoint_to_pdf, "PPD", COLORS["powerpoint"])]
+WORD_OPERATIONS: list[Operation] = [("Word para PDF", word_to_pdf, ICONS["file-word"], COLORS["word"])]
+POWERPOINT_OPERATIONS: list[Operation] = [
+    ("PowerPoint para PDF", powerpoint_to_pdf, ICONS["file-powerpoint"], COLORS["powerpoint"]),
+]
 CONVERSIONS: list[Operation] = [
-    ("PDF para PNG", pdf_to_png, "PNG", COLORS["pdf"]),
-    ("Imagens para PDF", images_to_pdf, "IMG", COLORS["multi"]),  # combines several images
-    ("PDF para Word", pdf_to_word, "PWD", COLORS["pdf"]),
+    ("PDF para PNG", pdf_to_png, ICONS["file-image"], COLORS["pdf"]),
+    ("Imagens para PDF", images_to_pdf, ICONS["images"], COLORS["multi"]),  # combines several images
+    ("PDF para Word", pdf_to_word, ICONS["file-export"], COLORS["pdf"]),
     *WORD_OPERATIONS,
     *POWERPOINT_OPERATIONS,
 ]
-# name, tile color, tile glyph, operations
+# name, tile color, tile icon, operations
 CATEGORIES: list[tuple[str, str, str, list[Operation]]] = [
-    ("PDF", COLORS["pdf"], "PDF", PDF_OPERATIONS),
-    ("Word", COLORS["word"], "DOC", WORD_OPERATIONS),
-    ("PowerPoint", COLORS["powerpoint"], "PPT", POWERPOINT_OPERATIONS),
-    ("Conversor", COLORS["multi"], "CNV", CONVERSIONS),
+    ("PDF", COLORS["pdf"], ICONS["file-pdf"], PDF_OPERATIONS),
+    ("Word", COLORS["word"], ICONS["file-word"], WORD_OPERATIONS),
+    ("PowerPoint", COLORS["powerpoint"], ICONS["file-powerpoint"], POWERPOINT_OPERATIONS),
+    ("Conversor", COLORS["multi"], ICONS["arrow-right-arrow-left"], CONVERSIONS),
 ]
 
 
@@ -491,7 +512,7 @@ def _hover_label(
 def _menu_row(parent: tk.Frame, label: str, command: Callable[[], None]) -> None:
     row = tk.Label(
         parent, text=label, bg=PALETTE["panel"], fg=PALETTE["text"],
-        font=(FONT_FAMILY, 10), anchor="w", padx=18, pady=8, cursor="hand2",
+        font=(FONT_FAMILY, 10), anchor="w", padx=GRID_PAD + 6, pady=8, cursor="hand2",
     )
     row.pack(fill="x")
     row.bind("<Enter>", lambda _: row.config(bg=PALETTE["hover"]))
@@ -538,11 +559,11 @@ def _show_chooser(root: tk.Tk) -> None:
     header.pack(fill="x")
     tk.Label(
         header, text="EasyFiles", bg=PALETTE["header"], fg=PALETTE["text"],
-        font=(FONT_FAMILY, 12, "bold"), padx=16, pady=12,
+        font=(FONT_FAMILY, 12, "bold"), padx=12, pady=12,
     ).pack(side="left")
     close_button = tk.Label(
         header, text="×", bg=PALETTE["header"], fg=PALETTE["muted"],
-        font=(FONT_FAMILY, 14), padx=14, cursor="hand2",
+        font=(FONT_FAMILY, 14), padx=10, cursor="hand2",
     )
     close_button.pack(side="right")
     close_button.bind("<Enter>", lambda _: close_button.config(fg=PALETTE["text"]))
@@ -558,8 +579,8 @@ def _show_chooser(root: tk.Tk) -> None:
             child.destroy()
         tk.Label(
             content, text=f"Operações: {category}" if category else "Escolha o tipo de arquivo ou o conversor",
-            bg=PALETTE["panel"], fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 9), anchor="w", padx=18, pady=10,
+            bg=PALETTE["panel"], fg=PALETTE["muted"], wraplength=CHOOSER_WIDTH,
+            font=(FONT_FAMILY, 9), anchor="w", padx=GRID_PAD + 6, pady=10,
         ).pack(fill="x")
         if category is None:
             items = [
@@ -584,7 +605,8 @@ def _show_chooser(root: tk.Tk) -> None:
     tk.Frame(card, bg=PALETTE["border"], height=1).pack(fill="x", pady=(8, 0))
     tk.Label(
         card, text="Resultados são salvos em Downloads", bg=PALETTE["panel"],
-        fg=PALETTE["muted"], font=(FONT_FAMILY, 8), anchor="w", padx=18, pady=8,
+        fg=PALETTE["muted"], font=(FONT_FAMILY, 8), anchor="w", justify="left",
+        wraplength=CHOOSER_WIDTH, padx=GRID_PAD + 6, pady=8,
     ).pack(fill="x")
 
     window.bind("<Escape>", lambda _: close())
