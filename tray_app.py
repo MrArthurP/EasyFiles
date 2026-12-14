@@ -1,6 +1,7 @@
 """Tray icon app: pick a PDF operation from the menu, choose the files, and save the result in Downloads."""
 
 import ctypes
+import os
 import queue
 import sys
 import threading
@@ -10,7 +11,7 @@ from tkinter import messagebox
 from typing import Callable
 
 import pystray
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 _ROOT = Path(__file__).resolve().parent
 for _folder in ("main", "pdf", "convert"):
@@ -23,6 +24,8 @@ from file_picker import choose_files
 
 Handler = Callable[[tk.Tk], "Path | None"]
 Job = Callable[[tk.Tk], None]
+# label, handler, 2-4 letter glyph shown on the icon tile, tile color
+Operation = tuple[str, Handler, str, str]
 jobs: "queue.Queue[Job | None]" = queue.Queue()
 
 PALETTE = {
@@ -35,15 +38,144 @@ PALETTE = {
     "accent": "#C81E1E",
     "accent_hover": "#A81818",
 }
+# Tile colors by file type; operations that take multiple input files (merge,
+# images-to-pdf) use the neutral "multi" color instead of their type's color.
+COLORS = {
+    "pdf": "#C81E1E",
+    "word": "#2B579A",
+    "powerpoint": "#D24726",
+    "multi": "#6B6E76",
+}
 FONT_FAMILY = "Segoe UI"
 WINDOW_MARGIN = 12
+TILE_SIZE = 64
+TILE_COLUMNS = 4
 _chooser: tk.Toplevel | None = None
-
+_FONT_CANDIDATES = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf", "arial.ttf")
+_font_cache: dict[int, "ImageFont.ImageFont"] = {}
+_tile_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
 
 
 def make_icon() -> Image.Image:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
     return Image.open(base / "assets" / "EF.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
+
+
+def _tile_font(pixel_size: int) -> ImageFont.ImageFont:
+    """Bold font used on icon tiles, falling back through common Windows fonts."""
+    cached = _font_cache.get(pixel_size)
+    if cached is not None:
+        return cached
+    fonts_dir = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for name in _FONT_CANDIDATES:
+        path = fonts_dir / name
+        if path.is_file():
+            font = ImageFont.truetype(str(path), pixel_size)
+            _font_cache[pixel_size] = font
+            return font
+    font = ImageFont.load_default()
+    _font_cache[pixel_size] = font
+    return font
+
+
+def _tile_image(color: str, text: str, size: int = TILE_SIZE) -> ImageTk.PhotoImage:
+    """Render (and cache) a rounded, colored square with a short white label."""
+    key = (color, text, size)
+    cached = _tile_cache.get(key)
+    if cached is not None:
+        return cached
+    scale = 4
+    big = size * scale
+    image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((0, 0, big - 1, big - 1), radius=big // 5, fill=color)
+    font = _tile_font(big // 3)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    width, height = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(
+        ((big - width) / 2 - bbox[0], (big - height) / 2 - bbox[1]),
+        text, font=font, fill="#FFFFFF",
+    )
+    photo = ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS))
+    _tile_cache[key] = photo
+    return photo
+
+
+class _Tooltip:
+    """Small popup showing a name when the mouse hovers over an icon tile."""
+
+    def __init__(self, widget: tk.Widget, text: str, root: tk.Tk) -> None:
+        self._widget = widget
+        self._text = text
+        self._root = root
+        self._window: tk.Toplevel | None = None
+        self._after_id: str | None = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+
+    def _schedule(self, _event: object = None) -> None:
+        self._after_id = self._widget.after(400, self._show)
+
+    def _show(self) -> None:
+        if self._window is not None or not self._widget.winfo_exists():
+            return
+        window = tk.Toplevel(self._root)
+        self._window = window
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        tk.Label(
+            window, text=self._text, bg=PALETTE["header"], fg=PALETTE["text"],
+            font=(FONT_FAMILY, 9), padx=8, pady=4,
+        ).pack()
+        window.update_idletasks()
+        x = self._widget.winfo_rootx() + (self._widget.winfo_width() - window.winfo_width()) // 2
+        y = self._widget.winfo_rooty() - window.winfo_height() - 6
+        window.geometry(f"+{x}+{y}")
+
+    def _hide(self, _event: object = None) -> None:
+        if self._after_id is not None:
+            self._widget.after_cancel(self._after_id)
+            self._after_id = None
+        if self._window is not None:
+            self._window.destroy()
+            self._window = None
+
+
+def _icon_tile(
+    parent: tk.Widget, root: tk.Tk, color: str, glyph: str, tooltip: str, command: Callable[[], None],
+) -> tk.Widget:
+    photo = _tile_image(color, glyph)
+    frame = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2")
+    label = tk.Label(frame, image=photo, bg=PALETTE["panel"])
+    label.image = photo  # keep a reference so Tkinter does not garbage-collect it
+    label.pack(padx=4, pady=4)
+
+    def on_enter(_: object = None) -> None:
+        frame.config(bg=PALETTE["hover"])
+        label.config(bg=PALETTE["hover"])
+
+    def on_leave(_: object = None) -> None:
+        frame.config(bg=PALETTE["panel"])
+        label.config(bg=PALETTE["panel"])
+
+    for widget in (frame, label):
+        widget.bind("<Enter>", on_enter)
+        widget.bind("<Leave>", on_leave)
+        widget.bind("<Button-1>", lambda _: command())
+
+    _Tooltip(label, tooltip, root)
+    return frame
+
+
+def _tile_grid(
+    parent: tk.Widget, root: tk.Tk, items: list[tuple[str, str, str, Callable[[], None]]],
+) -> None:
+    """Lay out icon tiles (glyph, color, tooltip, command) in a grid."""
+    grid = tk.Frame(parent, bg=PALETTE["panel"])
+    grid.pack(padx=14, pady=(4, 14))
+    for index, (glyph, color, tooltip, command) in enumerate(items):
+        tile = _icon_tile(grid, root, color, glyph, tooltip, command)
+        tile.grid(row=index // TILE_COLUMNS, column=index % TILE_COLUMNS, padx=6, pady=6)
 
 
 def _pick(
@@ -192,7 +324,7 @@ def images_to_pdf(root: tk.Tk) -> Path | None:
     if not images:
         return None
     name = _ask_output(root, "Imagens para PDF", "imagens.pdf")
-    return operations.images_to_pdf(images, name) if name else None
+    return conversions.images_to_pdf(images, name) if name else None
 
 
 def pdf_to_png(root: tk.Tk) -> Path | None:
@@ -246,30 +378,31 @@ def page_numbers(root: tk.Tk) -> Path | None:
     return _on_single_pdf(root, "Numerar páginas", "numerado.pdf", operations.add_page_numbers)
 
 
-PDF_OPERATIONS: list[tuple[str, Handler]] = [
-    ("Juntar PDFs", merge),
-    ("Dividir em páginas", split),
-    ("Girar páginas", rotate),
-    ("Extrair texto", extract_text),
-    ("Proteger com senha", protect),
-    ("Marca d'água", watermark),
-    ("Numerar páginas", page_numbers),
+PDF_OPERATIONS: list[Operation] = [
+    ("Juntar PDFs", merge, "JUN", COLORS["multi"]),  # combines several PDFs
+    ("Dividir em páginas", split, "DIV", COLORS["pdf"]),
+    ("Girar páginas", rotate, "GIR", COLORS["pdf"]),
+    ("Extrair texto", extract_text, "TXT", COLORS["pdf"]),
+    ("Proteger com senha", protect, "SEN", COLORS["pdf"]),
+    ("Marca d'água", watermark, "AGU", COLORS["pdf"]),
+    ("Numerar páginas", page_numbers, "NUM", COLORS["pdf"]),
 ]
 
-WORD_OPERATIONS: list[tuple[str, Handler]] = [("Word para PDF", word_to_pdf)]
-POWERPOINT_OPERATIONS: list[tuple[str, Handler]] = [("PowerPoint para PDF", powerpoint_to_pdf)]
-CONVERSIONS: list[tuple[str, Handler]] = [
-    ("PDF para PNG", pdf_to_png),
-    ("Imagens para PDF", images_to_pdf),
-    ("PDF para Word", pdf_to_word),
+WORD_OPERATIONS: list[Operation] = [("Word para PDF", word_to_pdf, "WPD", COLORS["word"])]
+POWERPOINT_OPERATIONS: list[Operation] = [("PowerPoint para PDF", powerpoint_to_pdf, "PPD", COLORS["powerpoint"])]
+CONVERSIONS: list[Operation] = [
+    ("PDF para PNG", pdf_to_png, "PNG", COLORS["pdf"]),
+    ("Imagens para PDF", images_to_pdf, "IMG", COLORS["multi"]),  # combines several images
+    ("PDF para Word", pdf_to_word, "PWD", COLORS["pdf"]),
     *WORD_OPERATIONS,
     *POWERPOINT_OPERATIONS,
 ]
-CATEGORIES: list[tuple[str, list[tuple[str, Handler]]]] = [
-    ("PDF", PDF_OPERATIONS),
-    ("Word", WORD_OPERATIONS),
-    ("PowerPoint", POWERPOINT_OPERATIONS),
-    ("Conversor", CONVERSIONS),
+# name, tile color, tile glyph, operations
+CATEGORIES: list[tuple[str, str, str, list[Operation]]] = [
+    ("PDF", COLORS["pdf"], "PDF", PDF_OPERATIONS),
+    ("Word", COLORS["word"], "DOC", WORD_OPERATIONS),
+    ("PowerPoint", COLORS["powerpoint"], "PPT", POWERPOINT_OPERATIONS),
+    ("Conversor", COLORS["multi"], "CNV", CONVERSIONS),
 ]
 
 
@@ -392,14 +525,20 @@ def _show_chooser(root: tk.Tk) -> None:
             font=(FONT_FAMILY, 9), anchor="w", padx=18, pady=10,
         ).pack(fill="x")
         if category is None:
-            for label, _ in CATEGORIES:
-                _menu_row(content, label, lambda name=label: show_category(name))
+            items = [
+                (glyph, color, name, (lambda n=name: show_category(n)))
+                for name, color, glyph, _operations in CATEGORIES
+            ]
+            _tile_grid(content, root, items)
         else:
             _menu_row(content, "‹ Voltar", show_category)
-            for name, handlers in CATEGORIES:
+            for name, _color, _glyph, category_operations in CATEGORIES:
                 if name == category:
-                    for label, handler in handlers:
-                        _menu_row(content, label, lambda l=label, h=handler: choose(l, h))
+                    items = [
+                        (glyph, color, label, (lambda l=label, h=handler: choose(l, h)))
+                        for label, handler, glyph, color in category_operations
+                    ]
+                    _tile_grid(content, root, items)
                     break
         _place_bottom_right(window, root)
 
@@ -452,9 +591,11 @@ def build_menu() -> pystray.Menu:
     category_items = [
         pystray.MenuItem(
             category,
-            pystray.Menu(*(pystray.MenuItem(label, _menu_action(label, handler)) for label, handler in handlers)),
+            pystray.Menu(
+                *(pystray.MenuItem(label, _menu_action(label, handler)) for label, handler, _glyph, _color in operations_)
+            ),
         )
-        for category, handlers in CATEGORIES
+        for category, _color, _glyph, operations_ in CATEGORIES
     ]
     return pystray.Menu(
         # Clique esquerdo no ícone executa o item padrão; o clique direito abre o menu.
