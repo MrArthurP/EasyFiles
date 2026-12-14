@@ -48,7 +48,8 @@ requer uma instalação do Python com Tkinter e uma sessão gráfica.
 Também é possível informar os caminhos de entrada diretamente, como em
 `py -3.10 pdf\split.py documento.pdf paginas`.
 
-Todos os resultados são salvos na pasta Downloads do usuário. Informe somente
+Todos os resultados são salvos na pasta Downloads do usuário (ou na pasta escolhida
+em configurações). Informe somente
 o nome do arquivo ou da pasta de saída, sem caminho. Se o nome já existir,
 um número será acrescentado automaticamente, sem sobrescrever o original.
 As extensões esperadas, como `.pdf` e `.txt`, são adicionadas caso estejam
@@ -88,7 +89,12 @@ o **?** ao lado mostra essa dica. Enquanto um arquivo é processado, uma janela
 topo da janela abre as **configurações**, onde é possível desligar cada animação
 (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e texto
 digitando). Cada configuração mostra a descrição à esquerda e "ligada" ou
-"desligada" à direita, com "desligada" em cor mais apagada. As preferências ficam em `%APPDATA%\EasyFiles\settings.json`. O botão **direito** do ícone na bandeja
+"desligada" à direita, com "desligada" em cor mais apagada. Também é possível
+escolher a **Pasta de downloads** (o padrão é a pasta Downloads do Windows). As
+preferências ficam em `%APPDATA%\EasyFiles\settings.json`. A linha vermelha abaixo
+do título muda de cor conforme o tipo de arquivo escolhido (PDF vermelho, Word
+azul, PowerPoint laranja, conversões e operações com vários arquivos cinza). O botão
+**direito** do ícone na bandeja
 oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
 a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
 app é encerrado.

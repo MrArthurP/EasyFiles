@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from typing import Callable, TypeVar
 
 import pystray
@@ -22,7 +22,7 @@ for _folder in ("main", "pdf", "convert"):
 import app_settings
 import conversions
 import operations
-from downloads import output_name
+from downloads import downloads_dir, output_name
 from file_picker import choose_files
 
 Handler = Callable[[tk.Tk], "Path | None"]
@@ -99,9 +99,12 @@ ICONS = {
     "list-ol": "\uf0cb",
     "images": "\uf302",
     "gear": "\uf013",
+    "chevron-left": "\uf053",
     "circle-question": "\uf059",
 }
 _chooser: tk.Toplevel | None = None
+# Accent line color of the dialogs: follows the file type selected in the chooser.
+_accent_color = PALETTE["accent"]
 _icon_font_cache: dict[int, "ImageFont.ImageFont"] = {}
 _tile_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
 _glyph_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
@@ -353,7 +356,7 @@ def _ask_text(
     close_button = _hover_label(header, "×", cancel, PALETTE["header"], font=(FONT_FAMILY, 14), padx=14)
     close_button.pack(side="right")
 
-    tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
+    tk.Frame(card, bg=_accent_color, height=2).pack(fill="x")
     prompt_row = tk.Frame(card, bg=PALETTE["panel"])
     prompt_row.pack(fill="x", padx=18, pady=10)
     tk.Label(
@@ -433,17 +436,13 @@ def _busy(root: tk.Tk, job: Callable[..., T], *args: object) -> T:
         header, text="Processando", bg=PALETTE["header"], fg=PALETTE["text"],
         font=(FONT_FAMILY, 12, "bold"), padx=16, pady=12,
     ).pack(side="left")
-    tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
+    tk.Frame(card, bg=_accent_color, height=2).pack(fill="x")
     body = tk.Frame(card, bg=PALETTE["panel"])
     body.pack(fill="x", padx=18, pady=(14, 16))
-    tk.Label(
-        body, text="Aguarde, o arquivo está sendo gerado…", bg=PALETTE["panel"],
-        fg=PALETTE["muted"], font=(FONT_FAMILY, 9), anchor="w",
-    ).pack(fill="x", pady=(0, 10))
     track_width, block_width = 320, 80
     track = tk.Canvas(body, width=track_width, height=6, bg=PALETTE["header"], highlightthickness=0)
     track.pack(fill="x")
-    block = track.create_rectangle(0, 0, block_width, 6, fill=PALETTE["accent"], width=0)
+    block = track.create_rectangle(0, 0, block_width, 6, fill=_accent_color, width=0)
     _place_bottom_right(window, root)
     _fade_in(window)
     window.wait_visibility()
@@ -763,6 +762,14 @@ def _menu_row(
         widget.bind("<Button-1>", lambda _: command())
 
 
+def download_folder_label() -> str:
+    """Short name of the folder shown in settings; the full path is kept out of the narrow row."""
+    chosen = app_settings.download_dir()
+    if chosen is None:
+        return "Downloads"
+    return chosen.name or str(chosen)
+
+
 def _show_chooser(root: tk.Tk) -> None:
     global _chooser
     if _chooser is not None and _chooser.winfo_exists():
@@ -781,7 +788,9 @@ def _show_chooser(root: tk.Tk) -> None:
         _chooser = None
         window.destroy()
 
-    def choose(label: str, handler: Handler) -> None:
+    def choose(label: str, handler: Handler, color: str) -> None:
+        global _accent_color
+        _accent_color = color
         close()
         _execute(root, label, handler)
 
@@ -821,68 +830,91 @@ def _show_chooser(root: tk.Tk) -> None:
     gear_button.bind("<Enter>", lambda _: gear_button.config(image=gear_text))
     gear_button.bind("<Leave>", lambda _: gear_button.config(image=gear_muted))
 
-    tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
-    content = tk.Frame(card, bg=PALETTE["panel"])
-    content.pack(fill="x")
+    accent_line = tk.Frame(card, bg=PALETTE["accent"], height=2)
+    accent_line.pack(fill="x")
+    # The content is built in a new frame and only then the old one is removed, so the
+    # window never shows an empty intermediate state (that was the blink on the gear).
+    body = tk.Frame(card, bg=PALETTE["panel"])
+    body.pack(fill="x")
+    current: dict[str, tk.Frame | None] = {"frame": None}
+
+    def swap_content(build: Callable[[tk.Frame], None]) -> None:
+        new = tk.Frame(body, bg=PALETTE["panel"])
+        build(new)
+        new.pack(fill="x")
+        if current["frame"] is not None:
+            current["frame"].destroy()
+        current["frame"] = new
+        _place_bottom_right(window, root)
+
+    def back_row(parent: tk.Frame, command: Callable[[], None]) -> None:
+        """Arrow-only button that goes back to the previous screen."""
+        muted = _glyph_image(ICONS["chevron-left"], PALETTE["muted"], 16)
+        bright = _glyph_image(ICONS["chevron-left"], PALETTE["text"], 16)
+        button = tk.Label(parent, image=muted, bg=PALETTE["panel"], padx=GRID_PAD + 6, pady=8, cursor="hand2")
+        button.image = (muted, bright)
+        button.pack(anchor="w")
+        button.bind("<Enter>", lambda _: button.config(image=bright))
+        button.bind("<Leave>", lambda _: button.config(image=muted))
+        button.bind("<Button-1>", lambda _: command())
 
     def show_category(category: str | None = None) -> None:
-        for child in content.winfo_children():
-            child.destroy()
-        tk.Label(
-            content, text=f"Operações: {category}" if category else "Escolha o tipo de arquivo ou o conversor",
-            bg=PALETTE["panel"], fg=PALETTE["muted"], wraplength=CHOOSER_WIDTH,
-            font=(FONT_FAMILY, 9), anchor="w", padx=GRID_PAD + 6, pady=10,
-        ).pack(fill="x")
-        if category is None:
-            items = [
-                (glyph, color, name, (lambda n=name: show_category(n)))
-                for name, color, glyph, _operations in CATEGORIES
-            ]
-            _tile_grid(content, items)
-        else:
-            _menu_row(content, "‹ Voltar", show_category)
+        color = next((c for n, c, _g, _o in CATEGORIES if n == category), PALETTE["accent"])
+        accent_line.config(bg=color)
+
+        def build(frame: tk.Frame) -> None:
+            if category is None:
+                items = [
+                    (glyph, cat_color, name, (lambda n=name: show_category(n)))
+                    for name, cat_color, glyph, _operations in CATEGORIES
+                ]
+                _tile_grid(frame, items)
+                return
+            back_row(frame, show_category)
             for name, _color, _glyph, category_operations in CATEGORIES:
                 if name == category:
                     items = [
-                        (glyph, color, label, (lambda l=label, h=handler: choose(l, h)))
-                        for label, handler, glyph, color in category_operations
+                        (glyph, op_color, label, (lambda l=label, h=handler, c=op_color: choose(l, h, c)))
+                        for label, handler, glyph, op_color in category_operations
                     ]
-                    _tile_grid(content, items)
+                    _tile_grid(frame, items)
                     break
-        _place_bottom_right(window, root)
+
+        swap_content(build)
 
     def show_settings() -> None:
-        for child in content.winfo_children():
-            child.destroy()
-        tk.Label(
-            content, text="Configurações", bg=PALETTE["panel"], fg=PALETTE["muted"],
-            font=(FONT_FAMILY, 9), anchor="w", padx=GRID_PAD + 6, pady=10,
-        ).pack(fill="x")
-        _menu_row(content, "‹ Voltar", show_category)
-        for key, label in SETTING_LABELS:
-            on = SETTINGS[key]
-            _menu_row(
-                content, label, lambda k=key: toggle_setting(k),
-                state="ligada" if on else "desligada",
-                state_color=PALETTE["text"] if on else PALETTE["dim"],
-            )
-        _place_bottom_right(window, root)
+        accent_line.config(bg=PALETTE["accent"])
+
+        def build(frame: tk.Frame) -> None:
+            back_row(frame, show_category)
+            for key, label in SETTING_LABELS:
+                on = SETTINGS[key]
+                _menu_row(
+                    frame, label, lambda k=key: toggle_setting(k),
+                    state="ligada" if on else "desligada",
+                    state_color=PALETTE["text"] if on else PALETTE["dim"],
+                )
+            _menu_row(frame, "Pasta de downloads", pick_download_dir, state=download_folder_label())
+
+        swap_content(build)
 
     def toggle_setting(key: str) -> None:
         SETTINGS[key] = not SETTINGS[key]
         app_settings.save(SETTINGS)
         show_settings()
 
+    def pick_download_dir() -> None:
+        # The folder dialog takes focus, which would close this window; close it first.
+        close()
+        folder = filedialog.askdirectory(
+            parent=root, title="Pasta de downloads", initialdir=str(downloads_dir()),
+        )
+        if folder:
+            app_settings.set_download_dir(Path(folder))
+
     gear_button.bind("<Button-1>", lambda _: show_settings())
 
     show_category()
-
-    tk.Frame(card, bg=PALETTE["border"], height=1).pack(fill="x", pady=(8, 0))
-    tk.Label(
-        card, text="Resultados são salvos em Downloads", bg=PALETTE["panel"],
-        fg=PALETTE["muted"], font=(FONT_FAMILY, 8), anchor="w", justify="left",
-        wraplength=CHOOSER_WIDTH, padx=GRID_PAD + 6, pady=8,
-    ).pack(fill="x")
 
     window.bind("<Escape>", lambda _: close())
     window.bind("<FocusOut>", lambda _: window.after(150, close_if_unfocused))

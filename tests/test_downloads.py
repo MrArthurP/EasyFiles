@@ -251,6 +251,17 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(file_picker.choose_files(filetypes=types), [Path("entrada.docx")])
         self.assertEqual(dialog.call_args.kwargs["filetypes"], types)
 
+    def test_chosen_download_folder_is_used_and_kept_when_saving_settings(self):
+        import app_settings
+
+        with tempfile.TemporaryDirectory() as appdata, tempfile.TemporaryDirectory() as chosen:
+            with patch.dict("os.environ", {"APPDATA": appdata}):
+                app_settings.set_download_dir(Path(chosen))
+                app_settings.save({"window_animation": False})
+                self.assertEqual(downloads.downloads_dir(), Path(chosen))
+                self.assertEqual(app_settings.load()["window_animation"], False)
+                self.assertEqual(app_settings.download_dir(), Path(chosen))
+
 
 if __name__ == "__main__":
     unittest.main()

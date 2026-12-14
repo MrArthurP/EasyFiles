@@ -17,23 +17,46 @@ def settings_path() -> Path:
     return base / "EasyFiles" / "settings.json"
 
 
-def load() -> dict[str, bool]:
-    settings = dict(DEFAULTS)
+def _read_raw() -> dict:
     try:
         data = json.loads(settings_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return settings
-    if isinstance(data, dict):
-        for key in DEFAULTS:
-            if isinstance(data.get(key), bool):
-                settings[key] = data[key]
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load() -> dict[str, bool]:
+    settings = dict(DEFAULTS)
+    data = _read_raw()
+    for key in DEFAULTS:
+        if isinstance(data.get(key), bool):
+            settings[key] = data[key]
     return settings
 
 
-def save(settings: dict[str, bool]) -> None:
+def _write(data: dict) -> None:
     try:
         path = settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError:
         pass  # the app keeps working with the in-memory setting
+
+
+def save(settings: dict[str, bool]) -> None:
+    # Merge with the stored file so other keys (such as the download folder) are kept.
+    data = _read_raw()
+    data.update(settings)
+    _write(data)
+
+
+def download_dir() -> Path | None:
+    """Folder chosen in the settings screen, or None to use the system Downloads folder."""
+    value = _read_raw().get("downloads_dir")
+    return Path(value) if isinstance(value, str) and value else None
+
+
+def set_download_dir(folder: Path) -> None:
+    data = _read_raw()
+    data["downloads_dir"] = str(folder)
+    _write(data)
