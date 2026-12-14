@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 from uuid import UUID
 
+import app_settings
+
 
 def output_name(value: str) -> str:
     if not value or value in (".", "..") or any(char in value for char in "/\\:"):
@@ -23,6 +25,9 @@ def with_extension(name: str, extension: str) -> str:
 
 
 def downloads_dir() -> Path:
+    chosen = app_settings.download_dir()
+    if chosen is not None:
+        return chosen
     if os.name != "nt":
         return Path.home() / "Downloads"
 
