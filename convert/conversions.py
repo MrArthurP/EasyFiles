@@ -54,9 +54,35 @@ def pdf_to_png(source: Path, folder_name: str) -> Path:
     return destination
 
 
+def _keep_word_spaces() -> None:
+    # pdf2docx drops whitespace-only spans without style, so the space between
+    # words disappears and words are glued together ("Resolvingissues").
+    from pdf2docx.image.ImageSpan import ImageSpan
+    from pdf2docx.text.Spans import Spans
+    from pdf2docx.text.TextSpan import TextSpan
+
+    if getattr(Spans.restore, "keeps_spaces", False):
+        return
+
+    def restore(self, raws: list):
+        for raw_span in raws:
+            if "image" in raw_span:
+                span = ImageSpan(raw_span)
+            else:
+                span = TextSpan(raw_span)
+                if not span.text and not span.style:
+                    span = None
+            self.append(span)
+        return self
+
+    restore.keeps_spaces = True
+    Spans.restore = restore
+
+
 def pdf_to_word(source: Path, name: str) -> Path:
     from pdf2docx import Converter
 
+    _keep_word_spaces()
     name = with_extension(name, ".docx")
     with tempfile.TemporaryDirectory() as temp:
         converted = Path(temp) / "convertido.docx"

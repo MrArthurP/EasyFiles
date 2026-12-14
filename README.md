@@ -98,7 +98,8 @@ Word (`.doc` ou `.docx`) para PDF e PowerPoint (`.ppt` ou `.pptx`) para PDF.
 Na conversão de PDF para PNG, cada página gera uma imagem em uma nova pasta
 em Downloads. Imagens para PDF aceita múltiplos arquivos na ordem selecionada.
 A conversão de PDF para Word tenta preservar o conteúdo e a formatação, mas
-pode precisar de ajustes; PDFs digitalizados não passam por OCR.
+pode precisar de ajustes: PDFs em duas colunas, com tabelas complexas ou
+digitalizados (sem OCR) podem sair desorganizados.
 
 Para converter Word ou PowerPoint em PDF, instale o LibreOffice no Windows.
 Ele é executado localmente em segundo plano; as outras conversões não exigem

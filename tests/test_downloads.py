@@ -89,6 +89,25 @@ class DownloadTests(unittest.TestCase):
             self.assertIn("Primeira pagina", text)
             self.assertIn("Segunda pagina", text)
 
+    def test_pdf_to_word_keeps_spaces_between_separate_words(self):
+        import pymupdf
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "palavras.pdf"
+            pdf = pymupdf.open()
+            page = pdf.new_page(width=300, height=200)
+            x = 20
+            for word in ("Resolving", "issues", "of", "imprecise"):
+                page.insert_text((x, 100), word, fontsize=12, fontname="helv")
+                x += pymupdf.get_text_length(word, fontname="helv", fontsize=12) + 6
+            pdf.save(str(source))
+            pdf.close()
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"):
+                word = conversions.pdf_to_word(source, "palavras")
+            text = "\n".join(paragraph.text for paragraph in Document(word).paragraphs)
+            self.assertIn("Resolving issues of imprecise", text)
+
     def test_office_conversion_handles_success_and_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
