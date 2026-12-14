@@ -75,7 +75,11 @@ Word, PowerPoint e Conversor; passe o mouse sobre um ícone para ver o nome
 operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
 da categoria; cinza para operações que combinam vários arquivos, como
 "Juntar PDFs" e "Imagens para PDF"). Os ícones ficam em duas colunas, a janela
-abre com uma animação de transição e tem cantos arredondados. O botão **direito** do ícone na bandeja
+abre com uma animação de transição e tem cantos arredondados. Ao passar o mouse
+sobre um ícone, ele sobe e o nome da função aparece digitado. A engrenagem no
+topo da janela abre as **configurações**, onde é possível desligar cada animação
+(subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e texto
+digitando). As preferências ficam em `%APPDATA%\EasyFiles\settings.json`. O botão **direito** do ícone na bandeja
 oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
 a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
 app é encerrado.
