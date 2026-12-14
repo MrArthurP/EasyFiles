@@ -18,6 +18,7 @@ _ROOT = Path(__file__).resolve().parent
 for _folder in ("main", "pdf", "convert"):
     sys.path.insert(0, str(_ROOT / _folder))
 
+import app_settings
 import conversions
 import operations
 from downloads import output_name
@@ -56,11 +57,20 @@ FADE_MS = 160
 OPEN_OFFSET = 24  # px the chooser rises from when it opens
 OPEN_MS = 220
 TYPE_MS = 22  # delay per character of the tooltip typing effect
-JUMP_STEP_MS = 50
-APPEAR_JUMP = (-12, 0, -6, 0, -2, 0)  # icon offsets when tiles appear
-HOVER_JUMP = (-8, 0, -3, 0)  # icon offsets when the mouse enters a tile
+JUMP_STEP_MS = 35
+APPEAR_JUMP = (-8, 0, -3, 0)  # icon offsets when tiles appear
+HOVER_RISE = (-2, -4, -5)  # icon offsets when the mouse enters a tile: rise, no bounce
+HOVER_DROP = (-3, -1, 0)  # icon offsets when the mouse leaves a tile: back down
 APPEAR_STAGGER_MS = 70
 HOVER_POLL_MS = 60  # how often a tile checks whether the mouse is over it
+# Settings the user can turn on/off from the gear screen, with their menu labels.
+SETTING_LABELS = [
+    ("window_animation", "Subir a janela"),
+    ("icon_appear_animation", "Ícones pulando ao abrir"),
+    ("icon_hover_animation", "Ícones ao passar o mouse"),
+    ("tooltip_typing_animation", "Texto digitando"),
+]
+SETTINGS = app_settings.load()
 TILE_PAD = 4
 GRID_PAD = 6
 CELL_SIZE = TILE_SIZE + 2 * TILE_PAD + 2 * GRID_PAD
@@ -82,10 +92,12 @@ ICONS = {
     "droplet": "\uf043",
     "list-ol": "\uf0cb",
     "images": "\uf302",
+    "gear": "\uf013",
 }
 _chooser: tk.Toplevel | None = None
 _icon_font_cache: dict[int, "ImageFont.ImageFont"] = {}
 _tile_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
+_glyph_cache: dict[tuple[str, str, int], ImageTk.PhotoImage] = {}
 
 
 def make_icon() -> Image.Image:
@@ -123,6 +135,25 @@ def _tile_image(color: str, icon: str, size: int = TILE_SIZE) -> ImageTk.PhotoIm
     )
     photo = ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS))
     _tile_cache[key] = photo
+    return photo
+
+
+def _glyph_image(icon: str, color: str, size: int) -> ImageTk.PhotoImage:
+    """Render (and cache) a transparent Font Awesome glyph for plain Tk labels."""
+    key = (color, icon, size)
+    cached = _glyph_cache.get(key)
+    if cached is not None:
+        return cached
+    scale = 4
+    big = size * scale
+    image = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    font = _icon_font(big)
+    bbox = draw.textbbox((0, 0), icon, font=font)
+    width, height = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(((big - width) / 2 - bbox[0], (big - height) / 2 - bbox[1]), icon, font=font, fill=color)
+    photo = ImageTk.PhotoImage(image.resize((size, size), Image.LANCZOS))
+    _glyph_cache[key] = photo
     return photo
 
 
@@ -173,7 +204,10 @@ class _Tooltip:
             y = self._widget.winfo_rooty() - window.winfo_rooty() + self._widget.winfo_height() + 6
         label.place(x=x, y=y)
         label.lift()
-        self._type(1)
+        if SETTINGS["tooltip_typing_animation"]:
+            self._type(1)
+        else:
+            label.config(text=self._text)
 
     def _type(self, count: int) -> None:
         label = self._label
@@ -192,16 +226,21 @@ class _Tooltip:
             self._label = None
 
 
-def _jump(label: tk.Label, offsets: tuple[int, ...], delay: int = 0) -> None:
-    """Bounce an icon by moving it through the given vertical offsets."""
+def _move(label: tk.Label, offsets: tuple[int, ...], delay: int = 0) -> None:
+    """Move an icon through the given vertical offsets, cancelling any move still running."""
+    pending = getattr(label, "_move_after", None)
+    if pending is not None:
+        label.after_cancel(pending)
+
     def step(index: int) -> None:
         if not label.winfo_exists():
             return
         label.place_configure(y=offsets[index])
+        label._move_after = None
         if index + 1 < len(offsets):
-            label.after(JUMP_STEP_MS, step, index + 1)
+            label._move_after = label.after(JUMP_STEP_MS, step, index + 1)
 
-    label.after(delay, step, 0)
+    label._move_after = label.after(delay, step, 0)
 
 
 def _pointer_inside(widget: tk.Widget) -> bool:
@@ -239,8 +278,8 @@ def _icon_tile(
         if inside != hovering:
             hovering = inside
             set_hover(inside)
-            if inside:
-                _jump(label, HOVER_JUMP)
+            if SETTINGS["icon_hover_animation"]:
+                _move(label, HOVER_RISE if inside else HOVER_DROP)
         frame.after(HOVER_POLL_MS, poll)
 
     def on_click(_: object = None) -> None:
@@ -250,7 +289,8 @@ def _icon_tile(
     frame.bind("<Button-1>", on_click, add="+")
     label.bind("<Button-1>", on_click, add="+")
     poll()
-    _jump(label, APPEAR_JUMP, delay)
+    if SETTINGS["icon_appear_animation"]:
+        _move(label, APPEAR_JUMP, delay)
     return frame
 
 
@@ -538,6 +578,10 @@ def _round_corners(window: tk.Toplevel, radius: int) -> None:
 
 def _fade_in(window: tk.Toplevel, steps: int = 8) -> None:
     """Animate the window from transparent to opaque."""
+    if not SETTINGS["window_animation"]:
+        window.attributes("-alpha", 1.0)
+        return
+
     def step(index: int) -> None:
         if not window.winfo_exists():
             return
@@ -550,6 +594,9 @@ def _fade_in(window: tk.Toplevel, steps: int = 8) -> None:
 
 def _slide_in(window: tk.Toplevel, steps: int = 10) -> None:
     """Make the window rise into place while fading in (ease-out)."""
+    if not SETTINGS["window_animation"]:
+        window.attributes("-alpha", 1.0)
+        return
     window.update_idletasks()
     x, y = window.winfo_x(), window.winfo_y()
 
@@ -650,6 +697,14 @@ def _show_chooser(root: tk.Tk) -> None:
     close_button.bind("<Leave>", lambda _: close_button.config(fg=PALETTE["muted"]))
     close_button.bind("<Button-1>", lambda _: close())
 
+    gear_muted = _glyph_image(ICONS["gear"], PALETTE["muted"], 18)
+    gear_text = _glyph_image(ICONS["gear"], PALETTE["text"], 18)
+    gear_button = tk.Label(header, image=gear_muted, bg=PALETTE["header"], padx=10, pady=12, cursor="hand2")
+    gear_button.image = (gear_muted, gear_text)
+    gear_button.pack(side="right")
+    gear_button.bind("<Enter>", lambda _: gear_button.config(image=gear_text))
+    gear_button.bind("<Leave>", lambda _: gear_button.config(image=gear_muted))
+
     tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
     content = tk.Frame(card, bg=PALETTE["panel"])
     content.pack(fill="x")
@@ -679,6 +734,26 @@ def _show_chooser(root: tk.Tk) -> None:
                     _tile_grid(content, items)
                     break
         _place_bottom_right(window, root)
+
+    def show_settings() -> None:
+        for child in content.winfo_children():
+            child.destroy()
+        tk.Label(
+            content, text="Configurações", bg=PALETTE["panel"], fg=PALETTE["muted"],
+            font=(FONT_FAMILY, 9), anchor="w", padx=GRID_PAD + 6, pady=10,
+        ).pack(fill="x")
+        _menu_row(content, "‹ Voltar", show_category)
+        for key, label in SETTING_LABELS:
+            state = "ligada" if SETTINGS[key] else "desligada"
+            _menu_row(content, f"{label}: {state}", lambda k=key: toggle_setting(k))
+        _place_bottom_right(window, root)
+
+    def toggle_setting(key: str) -> None:
+        SETTINGS[key] = not SETTINGS[key]
+        app_settings.save(SETTINGS)
+        show_settings()
+
+    gear_button.bind("<Button-1>", lambda _: show_settings())
 
     show_category()
 
