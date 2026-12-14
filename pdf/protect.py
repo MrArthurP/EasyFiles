@@ -1,8 +1,11 @@
 """Encrypt a PDF with a password entered securely at the terminal."""
 
 import argparse
+import sys
 from getpass import getpass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_name
 from file_picker import select_files

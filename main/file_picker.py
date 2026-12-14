@@ -5,7 +5,8 @@ from pathlib import Path
 
 
 def choose_files(
-    *, images: bool = False, multiple: bool = False, parent=None
+    *, images: bool = False, multiple: bool = False, parent=None,
+    filetypes: list[tuple[str, str]] | None = None,
 ) -> list[Path]:
     """Open the file dialog and return the selected paths (empty when cancelled).
 
@@ -14,7 +15,7 @@ def choose_files(
     import tkinter as tk
     from tkinter import filedialog
 
-    filetypes = (
+    filetypes = filetypes or (
         [("Imagens", "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp"), ("Todos os arquivos", "*.*")]
         if images
         else [("Arquivos PDF", "*.pdf"), ("Todos os arquivos", "*.*")]

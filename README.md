@@ -1,6 +1,17 @@
-# Utilitários de PDF
+# EasyFiles
 
-Scripts locais em Python para operações comuns com PDFs. Eles não enviam arquivos para a internet.
+Aplicativo e scripts locais para operações e conversões de arquivos. Eles não enviam arquivos para a internet.
+
+## Estrutura de pastas
+
+- `main/` — módulos essenciais usados por todos os outros scripts (seleção de
+  arquivos e gravação em Downloads).
+- `pdf/` — scripts e operações focados em PDF (juntar, dividir, girar,
+  extrair texto, proteger, marca d'água, numerar páginas).
+- `convert/` — scripts de conversão entre tipos de arquivo (imagens ↔ PDF,
+  PDF → Word, Word/PowerPoint → PDF).
+- `tray_app.py` — aplicativo de bandeja que reúne todas as operações acima.
+- `assets/` — ícones do aplicativo.
 
 ## Instalação
 
@@ -26,7 +37,7 @@ py -3.10 pdf\split.py paginas
 py -3.10 pdf\rotate.py girado.pdf --degrees 90
 py -3.10 pdf\extract_text.py texto.txt
 py -3.10 pdf\protect.py protegido.pdf
-py -3.10 pdf\convert_images.py fotos.pdf
+py -3.10 convert\convert_images.py fotos.pdf
 py -3.10 pdf\add_watermark.py marcado.pdf --text "RASCUNHO"
 py -3.10 pdf\add_page_numbers.py numerado.pdf
 ```
@@ -40,34 +51,48 @@ Também é possível informar os caminhos de entrada diretamente, como em
 Todos os resultados são salvos na pasta Downloads do usuário. Informe somente
 o nome do arquivo ou da pasta de saída, sem caminho. Se o nome já existir,
 um número será acrescentado automaticamente, sem sobrescrever o original.
-Os scripts exibem o caminho de saída ao terminar.
+As extensões esperadas, como `.pdf` e `.txt`, são adicionadas caso estejam
+ausentes, inclusive quando outro sufixo for informado. Os scripts exibem o
+caminho de saída ao terminar.
 
 `split.py` cria uma pasta em Downloads e grava um PDF por página, com nomes
 como `pagina_001.pdf`.
 `protect.py` solicita a senha no terminal e pede confirmação, sem incluí-la nos argumentos do comando.
 O texto extraído depende de o PDF conter texto selecionável; documentos digitalizados podem precisar de OCR.
 
-## App de bandeja (ícone PDF)
+## App de bandeja EasyFiles
 
 Para usar as operações sem o terminal, execute:
 
 ```powershell
-py -3.10 pdf\tray_app.py
+py -3.10 tray_app.py
 ```
 
-Um ícone vermelho **PDF** aparece na área de notificação (ícones ocultos). Clique
-com o botão **esquerdo** nele para abrir a lista de operações, ou clique com o
-botão **direito** para abrir o menu **PDF**. Escolha a operação, selecione os
-arquivos na janela do Windows e informe o nome de saída. O resultado é salvo em
-Downloads. Em **Sair**, o app é encerrado.
+O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Clique
+com o botão **esquerdo** para escolher PDF, Word, PowerPoint ou Conversor;
+o botão **direito** oferece as mesmas categorias. Escolha a operação,
+selecione os arquivos e informe o nome de saída. Em **Sair**, o app é encerrado.
+
+O conversor oferece PDF para PNG, imagens para PDF, PDF para Word (`.docx`),
+Word (`.doc` ou `.docx`) para PDF e PowerPoint (`.ppt` ou `.pptx`) para PDF.
+Na conversão de PDF para PNG, cada página gera uma imagem em uma nova pasta
+em Downloads. Imagens para PDF aceita múltiplos arquivos na ordem selecionada.
+A conversão de PDF para Word tenta preservar o conteúdo e a formatação, mas
+pode precisar de ajustes; PDFs digitalizados não passam por OCR.
+
+Para converter Word ou PowerPoint em PDF, instale o LibreOffice no Windows.
+Ele é executado localmente em segundo plano; as outras conversões não exigem
+o LibreOffice. O executável distribuído também precisa dele para essas operações.
 
 Para gerar o executável (`dist\ilovepdf.exe`, sem janela de console):
 
 ```powershell
 py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name ilovepdf --icon pdf\assets\EF.ico --add-data "pdf\assets;assets" --paths pdf pdf\tray_app.py
+py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name ilovepdf --icon assets\EF.ico --add-data "assets;assets" --paths main --paths pdf --paths convert tray_app.py
 ```
 
+Gere novamente o executável após atualizar o código ou as dependências; o arquivo
+existente em `dist` não é atualizado automaticamente.
 O executável não precisa de Python instalado para ser usado. Como o PyInstaller
 cria a pasta `build\` e o arquivo `ilovepdf.spec`, apague-os depois, se quiser.
 

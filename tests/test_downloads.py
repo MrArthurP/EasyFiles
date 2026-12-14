@@ -1,6 +1,7 @@
 import argparse
 import importlib
 import io
+import subprocess
 import sys
 import tempfile
 import tkinter
@@ -11,12 +12,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
+from docx import Document
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pdf"))
+_ROOT = Path(__file__).resolve().parents[1]
+for _folder in ("main", "pdf", "convert"):
+    sys.path.insert(0, str(_ROOT / _folder))
 import downloads
 import file_picker
+import conversions
+import operations
 
 
 class DownloadTests(unittest.TestCase):
@@ -37,6 +43,81 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(path.name, "arquivo (1).pdf")
             self.assertEqual((directory / "arquivo.pdf").read_bytes(), b"original")
             self.assertEqual(folder.name, "paginas (1)")
+
+    def test_extensions_are_added_by_result_type_before_collision_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "entrada.pdf"
+            document = canvas.Canvas(str(source))
+            document.drawString(50, 700, "Texto de teste")
+            document.save()
+            image = root / "imagem.png"
+            Image.new("RGB", (10, 10), "red").save(image)
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"):
+                first = operations.merge_pdfs([source], "resultado")
+                second = operations.rotate_pdf(source, "resultado", 90)
+                upper = conversions.images_to_pdf([image], "foto.PDF")
+                other = operations.protect_pdf(source, "protegido.txt", "senha")
+                text = operations.extract_text(source, "texto")
+            self.assertEqual(first.name, "resultado.pdf")
+            self.assertEqual(second.name, "resultado (1).pdf")
+            self.assertEqual(upper.name, "foto.PDF")
+            self.assertEqual(other.name, "protegido.txt.pdf")
+            self.assertEqual(text.name, "texto.txt")
+            self.assertTrue(PdfReader(other).is_encrypted)
+
+    def test_pdf_conversions_preserve_pages_and_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "entrada.pdf"
+            document = canvas.Canvas(str(source), pagesize=(200, 200))
+            for text in ("Primeira pagina", "Segunda pagina"):
+                document.drawString(20, 100, text)
+                document.showPage()
+            document.save()
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"):
+                images = conversions.pdf_to_png(source, "imagens")
+                second_images = conversions.pdf_to_png(source, "imagens")
+                word = conversions.pdf_to_word(source, "documento")
+            self.assertEqual(second_images.name, "imagens (1)")
+            self.assertEqual(sorted(p.name for p in images.iterdir()), ["pagina_001.png", "pagina_002.png"])
+            with Image.open(images / "pagina_001.png") as page:
+                self.assertEqual(page.format, "PNG")
+                self.assertEqual(page.size, (417, 417))
+            self.assertEqual(word.name, "documento.docx")
+            text = "\n".join(paragraph.text for paragraph in Document(word).paragraphs)
+            self.assertIn("Primeira pagina", text)
+            self.assertIn("Segunda pagina", text)
+
+    def test_office_conversion_handles_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "entrada.docx"
+            source.write_bytes(b"documento")
+
+            def convert(command, **kwargs):
+                output_dir = Path(command[command.index("--outdir") + 1])
+                (output_dir / "entrada.pdf").write_bytes(b"pdf convertido")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"), \
+                    patch.object(conversions, "_libreoffice", return_value="soffice"), \
+                    patch.object(conversions.subprocess, "run", side_effect=convert):
+                output = conversions.office_to_pdf(source, "saida")
+            self.assertEqual(output.name, "saida.pdf")
+            self.assertEqual(output.read_bytes(), b"pdf convertido")
+
+            with patch.object(conversions, "_libreoffice", return_value="soffice"), \
+                    patch.object(conversions.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "erro")):
+                with self.assertRaisesRegex(RuntimeError, "erro"):
+                    conversions.office_to_pdf(source, "falha")
+            self.assertFalse((root / "Downloads" / "falha.pdf").exists())
+
+    def test_office_conversion_reports_missing_libreoffice(self):
+        with patch.object(conversions.shutil, "which", return_value=None), \
+                patch.dict(conversions.os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": ""}):
+            with self.assertRaisesRegex(RuntimeError, "LibreOffice"):
+                conversions.office_to_pdf(Path("arquivo.docx"), "saida")
 
     def test_commands_save_results_to_downloads(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -142,6 +223,14 @@ class DownloadTests(unittest.TestCase):
             file_picker.select_files(parser)
         self.assertEqual(result.exception.code, 1)
         root.return_value.destroy.assert_called_once()
+
+    def test_file_picker_supports_office_filters(self):
+        types = [("Documentos Word", "*.docx *.doc")]
+        with patch.object(tkinter, "Tk"), patch(
+            "tkinter.filedialog.askopenfilename", return_value="entrada.docx"
+        ) as dialog:
+            self.assertEqual(file_picker.choose_files(filetypes=types), [Path("entrada.docx")])
+        self.assertEqual(dialog.call_args.kwargs["filetypes"], types)
 
 
 if __name__ == "__main__":
