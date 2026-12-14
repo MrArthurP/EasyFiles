@@ -15,9 +15,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", nargs="?", type=Path, help="PDF de entrada (opcional)")
     parser.add_argument("output", type=output_name, help="nome do PDF em Downloads")
+    parser.add_argument("--pages", default="", help="páginas a numerar, ex.: 1, 2-3, 6 (padrão: todas)")
     args = parser.parse_args()
     source = args.input or select_files(parser)[0]
-    output = add_page_numbers(source, args.output)
+    output = add_page_numbers(source, args.output, args.pages)
     print(f"Arquivo salvo em: {output}")
 
 

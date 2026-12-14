@@ -39,6 +39,7 @@ PALETTE = {
     "muted": "#9A9DA8",
     "accent": "#C81E1E",
     "accent_hover": "#A81818",
+    "dim": "#7E7E82",  # text of disabled settings: the text color at reduced opacity
 }
 # Tile colors by file type; operations that take multiple input files (merge,
 # images-to-pdf) use the neutral "multi" color instead of their type's color.
@@ -71,6 +72,8 @@ SETTING_LABELS = [
     ("tooltip_typing_animation", "Texto digitando"),
 ]
 SETTINGS = app_settings.load()
+# Tooltip of the "?" next to the page-selection box (typed out like the other tooltips).
+PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = todas as páginas"
 TILE_PAD = 4
 GRID_PAD = 6
 CELL_SIZE = TILE_SIZE + 2 * TILE_PAD + 2 * GRID_PAD
@@ -93,6 +96,7 @@ ICONS = {
     "list-ol": "\uf0cb",
     "images": "\uf302",
     "gear": "\uf013",
+    "circle-question": "\uf059",
 }
 _chooser: tk.Toplevel | None = None
 _icon_font_cache: dict[int, "ImageFont.ImageFont"] = {}
@@ -314,7 +318,10 @@ def _pick(
     return choose_files(images=images, multiple=multiple, parent=root, filetypes=filetypes) or None
 
 
-def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str | None = None) -> str | None:
+def _ask_text(
+    root: tk.Tk, title: str, prompt: str, initial: str = "", show: str | None = None,
+    help_text: str | None = None, allow_empty: bool = False,
+) -> str | None:
     window = tk.Toplevel(root)
     window.overrideredirect(True)
     window.attributes("-topmost", True)
@@ -324,7 +331,7 @@ def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str
 
     def confirm(_: object = None) -> None:
         value = entry.get()
-        if value.strip():
+        if value.strip() or allow_empty:
             result["value"] = value
             window.destroy()
 
@@ -344,10 +351,19 @@ def _ask_text(root: tk.Tk, title: str, prompt: str, initial: str = "", show: str
     close_button.pack(side="right")
 
     tk.Frame(card, bg=PALETTE["accent"], height=2).pack(fill="x")
+    prompt_row = tk.Frame(card, bg=PALETTE["panel"])
+    prompt_row.pack(fill="x", padx=18, pady=10)
     tk.Label(
-        card, text=prompt, bg=PALETTE["panel"], fg=PALETTE["muted"],
-        font=(FONT_FAMILY, 9), anchor="w", padx=18, pady=10,
-    ).pack(fill="x")
+        prompt_row, text=prompt, bg=PALETTE["panel"], fg=PALETTE["muted"],
+        font=(FONT_FAMILY, 9), anchor="w",
+    ).pack(side="left")
+    if help_text:
+        help_icon = tk.Label(
+            prompt_row, image=_glyph_image(ICONS["circle-question"], PALETTE["muted"], 14),
+            bg=PALETTE["panel"], cursor="hand2",
+        )
+        help_icon.pack(side="left", padx=(6, 0))
+        _Tooltip(help_icon, help_text)
 
     field = tk.Frame(card, bg=PALETTE["border"])
     field.pack(fill="x", padx=18)
@@ -386,15 +402,23 @@ def _ask_output(root: tk.Tk, title: str, default: str) -> str | None:
     return name
 
 
+def _ask_pages(root: tk.Tk, title: str) -> str | None:
+    """Ask which pages to use; an empty answer means all pages."""
+    return _ask_text(root, title, "Páginas:", help_text=PAGES_HELP, allow_empty=True)
+
+
 def _on_single_pdf(
-    root: tk.Tk, title: str, default_suffix: str, run: Callable[[Path, str], Path]
+    root: tk.Tk, title: str, default_suffix: str, run: Callable[[Path, str, str], Path]
 ) -> Path | None:
     files = _pick(root)
     if not files:
         return None
     source = files[0]
+    pages = _ask_pages(root, title)
+    if pages is None:
+        return None
     name = _ask_output(root, title, f"{source.stem}_{default_suffix}")
-    return run(source, name) if name else None
+    return run(source, name, pages) if name else None
 
 
 def merge(root: tk.Tk) -> Path | None:
@@ -410,11 +434,14 @@ def split(root: tk.Tk) -> Path | None:
     if not files:
         return None
     source = files[0]
+    pages = _ask_pages(root, "Dividir em páginas")
+    if pages is None:
+        return None
     folder = _ask_text(root, "Dividir em páginas", "Nome da pasta em Downloads:", f"{source.stem}_paginas")
     if folder is None:
         return None
     output_name(folder)
-    return operations.split_pdf(source, folder)
+    return operations.split_pdf(source, folder, pages)
 
 
 def rotate(root: tk.Tk) -> Path | None:
@@ -428,8 +455,11 @@ def rotate(root: tk.Tk) -> Path | None:
     if degrees not in (90, 180, 270):
         raise ValueError("informe 90, 180 ou 270")
     source = files[0]
+    pages = _ask_pages(root, "Girar páginas")
+    if pages is None:
+        return None
     name = _ask_output(root, "Girar páginas", f"{source.stem}_girado.pdf")
-    return operations.rotate_pdf(source, name, degrees) if name else None
+    return operations.rotate_pdf(source, name, degrees, pages) if name else None
 
 
 def extract_text(root: tk.Tk) -> Path | None:
@@ -501,8 +531,11 @@ def watermark(root: tk.Tk) -> Path | None:
     if text is None:
         return None
     source = files[0]
+    pages = _ask_pages(root, "Marca d'água")
+    if pages is None:
+        return None
     name = _ask_output(root, "Marca d'água", f"{source.stem}_marca.pdf")
-    return operations.add_watermark(source, name, text) if name else None
+    return operations.add_watermark(source, name, text, pages) if name else None
 
 
 def page_numbers(root: tk.Tk) -> Path | None:
@@ -636,15 +669,39 @@ def _hover_label(
     return label
 
 
-def _menu_row(parent: tk.Frame, label: str, command: Callable[[], None]) -> None:
-    row = tk.Label(
-        parent, text=label, bg=PALETTE["panel"], fg=PALETTE["text"],
-        font=(FONT_FAMILY, 10), anchor="w", padx=GRID_PAD + 6, pady=8, cursor="hand2",
-    )
+def _menu_row(
+    parent: tk.Frame, label: str, command: Callable[[], None],
+    state: str | None = None, state_color: str | None = None,
+) -> None:
+    """Clickable row: label on the left and an optional state text on the right."""
+    row = tk.Frame(parent, bg=PALETTE["panel"], cursor="hand2")
     row.pack(fill="x")
-    row.bind("<Enter>", lambda _: row.config(bg=PALETTE["hover"]))
-    row.bind("<Leave>", lambda _: row.config(bg=PALETTE["panel"]))
-    row.bind("<Button-1>", lambda _: command())
+    labels = [tk.Label(
+        row, text=label, bg=PALETTE["panel"], fg=PALETTE["text"],
+        font=(FONT_FAMILY, 10), anchor="w", padx=GRID_PAD + 6, pady=8, cursor="hand2",
+    )]
+    labels[0].pack(side="left", fill="x", expand=True)
+    if state is not None:
+        labels.append(tk.Label(
+            row, text=state, bg=PALETTE["panel"], fg=state_color or PALETTE["text"],
+            font=(FONT_FAMILY, 10), padx=GRID_PAD + 6, pady=8, cursor="hand2",
+        ))
+        labels[1].pack(side="right")
+
+    def set_bg(color: str) -> None:
+        row.config(bg=color)
+        for child in labels:
+            child.config(bg=color)
+
+    def on_leave(_: object) -> None:
+        # Moving onto a child label also sends a Leave to the row, so check the real position.
+        if not _pointer_inside(row):
+            set_bg(PALETTE["panel"])
+
+    for widget in (row, *labels):
+        widget.bind("<Enter>", lambda _: set_bg(PALETTE["hover"]))
+        widget.bind("<Leave>", on_leave)
+        widget.bind("<Button-1>", lambda _: command())
 
 
 def _show_chooser(root: tk.Tk) -> None:
@@ -744,8 +801,12 @@ def _show_chooser(root: tk.Tk) -> None:
         ).pack(fill="x")
         _menu_row(content, "‹ Voltar", show_category)
         for key, label in SETTING_LABELS:
-            state = "ligada" if SETTINGS[key] else "desligada"
-            _menu_row(content, f"{label}: {state}", lambda k=key: toggle_setting(k))
+            on = SETTINGS[key]
+            _menu_row(
+                content, label, lambda k=key: toggle_setting(k),
+                state="ligada" if on else "desligada",
+                state_color=PALETTE["text"] if on else PALETTE["dim"],
+            )
         _place_bottom_right(window, root)
 
     def toggle_setting(key: str) -> None:

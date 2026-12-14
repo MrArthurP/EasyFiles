@@ -22,9 +22,10 @@ def main() -> None:
         default=90,
         help="graus no sentido horário (padrão: 90)",
     )
+    parser.add_argument("--pages", default="", help="páginas a girar, ex.: 1, 2-3, 6 (padrão: todas)")
     args = parser.parse_args()
     source = args.input or select_files(parser)[0]
-    output = rotate_pdf(source, args.output, args.degrees)
+    output = rotate_pdf(source, args.output, args.degrees, args.pages)
     print(f"Arquivo salvo em: {output}")
 
 

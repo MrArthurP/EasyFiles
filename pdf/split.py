@@ -15,10 +15,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", nargs="?", type=Path, help="PDF de entrada (opcional)")
     parser.add_argument("output_dir", type=output_name, help="nome da pasta em Downloads")
+    parser.add_argument("--pages", default="", help="páginas a dividir, ex.: 1, 2-3, 6 (padrão: todas)")
     args = parser.parse_args()
 
     source = args.input or select_files(parser)[0]
-    output_dir = split_pdf(source, args.output_dir)
+    output_dir = split_pdf(source, args.output_dir, args.pages)
     print(f"Arquivos salvos em: {output_dir}")
 
 

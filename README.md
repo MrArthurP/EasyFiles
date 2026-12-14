@@ -57,6 +57,11 @@ caminho de saída ao terminar.
 
 `split.py` cria uma pasta em Downloads e grava um PDF por página, com nomes
 como `pagina_001.pdf`.
+As operações de PDF que trabalham com páginas (`split`, `rotate`, `extract_text`,
+`add_watermark` e `add_page_numbers`) aceitam `--pages "1, 2-3, 6"`. Sem a opção,
+todas as páginas são usadas. Em `rotate`, `add_watermark` e `add_page_numbers`,
+as demais páginas são mantidas sem alteração; em `split` e `extract_text`, somente
+as páginas selecionadas são geradas. Páginas inexistentes ou formato inválido geram erro.
 `protect.py` solicita a senha no terminal e pede confirmação, sem incluí-la nos argumentos do comando.
 O texto extraído depende de o PDF conter texto selecionável; documentos digitalizados podem precisar de OCR.
 
@@ -76,10 +81,13 @@ operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
 da categoria; cinza para operações que combinam vários arquivos, como
 "Juntar PDFs" e "Imagens para PDF"). Os ícones ficam em duas colunas, a janela
 abre com uma animação de transição e tem cantos arredondados. Ao passar o mouse
-sobre um ícone, ele sobe e o nome da função aparece digitado. A engrenagem no
+sobre um ícone, ele sobe e o nome da função aparece digitado. Nas operações de PDF
+que aceitam páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas);
+o **?** ao lado mostra essa dica. A engrenagem no
 topo da janela abre as **configurações**, onde é possível desligar cada animação
 (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e texto
-digitando). As preferências ficam em `%APPDATA%\EasyFiles\settings.json`. O botão **direito** do ícone na bandeja
+digitando). Cada configuração mostra a descrição à esquerda e "ligada" ou
+"desligada" à direita, com "desligada" em cor mais apagada. As preferências ficam em `%APPDATA%\EasyFiles\settings.json`. O botão **direito** do ícone na bandeja
 oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
 a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
 app é encerrado.

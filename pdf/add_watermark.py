@@ -16,9 +16,10 @@ def main() -> None:
     parser.add_argument("input", nargs="?", type=Path, help="PDF de entrada (opcional)")
     parser.add_argument("output", type=output_name, help="nome do PDF em Downloads")
     parser.add_argument("--text", required=True, help="Texto da marca d'água")
+    parser.add_argument("--pages", default="", help="páginas com marca, ex.: 1, 2-3, 6 (padrão: todas)")
     args = parser.parse_args()
     source = args.input or select_files(parser)[0]
-    output = add_watermark(source, args.output, args.text)
+    output = add_watermark(source, args.output, args.text, args.pages)
     print(f"Arquivo salvo em: {output}")
 
 

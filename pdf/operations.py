@@ -14,6 +14,7 @@ from reportlab.pdfgen import canvas
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_directory, output_file, with_extension
+from page_ranges import parse_pages
 
 
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
@@ -23,29 +24,35 @@ def merge_pdfs(sources: list[Path], output_name: str) -> Path:
     return _write(writer, output_name)
 
 
-def split_pdf(source: Path, output_dir_name: str) -> Path:
+def split_pdf(source: Path, output_dir_name: str, pages: str = "") -> Path:
     reader = PdfReader(source)
     output_dir = output_directory(output_dir_name)
-    for index, page in enumerate(reader.pages, start=1):
+    for index in parse_pages(pages, len(reader.pages)):
         writer = PdfWriter()
-        writer.add_page(page)
+        writer.add_page(reader.pages[index - 1])
         with (output_dir / f"pagina_{index:03}.pdf").open("xb") as file:
             writer.write(file)
     return output_dir
 
 
-def rotate_pdf(source: Path, output_name: str, degrees: int) -> Path:
+def rotate_pdf(source: Path, output_name: str, degrees: int, pages: str = "") -> Path:
     if degrees not in (90, 180, 270):
         raise ValueError("os graus devem ser 90, 180 ou 270")
+    reader = PdfReader(source)
+    selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
-    for page in PdfReader(source).pages:
-        page.rotate(degrees)
+    for number, page in enumerate(reader.pages, start=1):
+        if number in selected:
+            page.rotate(degrees)
         writer.add_page(page)
     return _write(writer, output_name)
 
 
-def extract_text(source: Path, output_name: str) -> Path:
-    text = "\n\f\n".join(page.extract_text() or "" for page in PdfReader(source).pages)
+def extract_text(source: Path, output_name: str, pages: str = "") -> Path:
+    reader = PdfReader(source)
+    text = "\n\f\n".join(
+        reader.pages[number - 1].extract_text() or "" for number in parse_pages(pages, len(reader.pages))
+    )
     with output_file(with_extension(output_name, ".txt")) as (output, file):
         file.write(text.encode("utf-8"))
     return output
@@ -60,25 +67,31 @@ def protect_pdf(source: Path, output_name: str, password: str) -> Path:
     return _write(writer, output_name)
 
 
-def add_watermark(source: Path, output_name: str, text: str) -> Path:
+def add_watermark(source: Path, output_name: str, text: str, pages: str = "") -> Path:
+    reader = PdfReader(source)
+    selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
-    for page in PdfReader(source).pages:
-        width = float(page.mediabox.width)
-        height = float(page.mediabox.height)
-        overlay = PdfReader(_make_watermark(width, height, text)).pages[0]
+    for number, page in enumerate(reader.pages, start=1):
         writer.add_page(page)
-        writer.pages[-1].merge_page(overlay)
+        if number in selected:
+            width = float(page.mediabox.width)
+            height = float(page.mediabox.height)
+            overlay = PdfReader(_make_watermark(width, height, text)).pages[0]
+            writer.pages[-1].merge_page(overlay)
     return _write(writer, output_name)
 
 
-def add_page_numbers(source: Path, output_name: str) -> Path:
+def add_page_numbers(source: Path, output_name: str, pages: str = "") -> Path:
+    reader = PdfReader(source)
+    selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
-    for number, page in enumerate(PdfReader(source).pages, start=1):
-        width = float(page.mediabox.width)
-        height = float(page.mediabox.height)
-        overlay = PdfReader(_make_page_number(width, height, number)).pages[0]
+    for number, page in enumerate(reader.pages, start=1):
         writer.add_page(page)
-        writer.pages[-1].merge_page(overlay)
+        if number in selected:
+            width = float(page.mediabox.width)
+            height = float(page.mediabox.height)
+            overlay = PdfReader(_make_page_number(width, height, number)).pages[0]
+            writer.pages[-1].merge_page(overlay)
     return _write(writer, output_name)
 
 
