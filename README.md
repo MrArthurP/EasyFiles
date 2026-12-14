@@ -69,9 +69,15 @@ py -3.10 tray_app.py
 ```
 
 O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Clique
-com o botão **esquerdo** para escolher PDF, Word, PowerPoint ou Conversor;
-o botão **direito** oferece as mesmas categorias. Escolha a operação,
-selecione os arquivos e informe o nome de saída. Em **Sair**, o app é encerrado.
+com o botão **esquerdo** para abrir uma janela com ícones coloridos de PDF,
+Word, PowerPoint e Conversor; passe o mouse sobre um ícone para ver o nome
+("pdf", "word", etc.) e clique para entrar na categoria. Dentro dela, cada
+operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
+da categoria; cinza para operações que combinam vários arquivos, como
+"Juntar PDFs" e "Imagens para PDF"). O botão **direito** do ícone na bandeja
+oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
+a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
+app é encerrado.
 
 O conversor oferece PDF para PNG, imagens para PDF, PDF para Word (`.docx`),
 Word (`.doc` ou `.docx`) para PDF e PowerPoint (`.ppt` ou `.pptx`) para PDF.
