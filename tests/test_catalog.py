@@ -15,6 +15,28 @@ class CatalogTests(unittest.TestCase):
             for operation_id in category.operations:
                 self.assertIn(operation_id, OPERATIONS)
 
+    def test_every_operation_is_reachable_and_not_repeated_inside_a_category(self):
+        reachable = {operation_id for category in CATEGORIES for operation_id in category.operations}
+        self.assertEqual(reachable, set(OPERATIONS))
+        for category in CATEGORIES:
+            self.assertEqual(len(category.operations), len(set(category.operations)), category.id)
+
+    def test_groups_keep_the_screens_small(self):
+        for category in CATEGORIES:
+            for group in category.groups:
+                self.assertLessEqual(len(group.operations), 6, f"{category.id}/{group.id}")
+
+    def test_compare_needs_exactly_two_pdfs(self):
+        with self.assertRaisesRegex(ValueError, "exatamente 2"):
+            OPERATIONS["compare"].run([Path("a.pdf")], {"name": "x"})
+
+    def test_crop_margins_accept_one_or_four_numbers(self):
+        self.assertEqual(catalog._margins("5"), (5.0, 5.0, 5.0, 5.0))
+        self.assertEqual(catalog._margins("1, 2, 3.5, 4"), (1.0, 2.0, 3.5, 4.0))
+        for value in ("", "1, 2", "a, b, c, d"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                catalog._margins(value)
+
     def test_default_names_use_the_first_file_stem(self):
         fields = {field["key"]: field for field in form_fields(OPERATIONS["rotate"], [Path("C:/a/relatorio.pdf")])}
         self.assertEqual(fields["name"]["value"], "relatorio_girado.pdf")

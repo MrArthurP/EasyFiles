@@ -13,6 +13,7 @@ import docx_operations
 import operations
 import pptx_operations
 from downloads import output_name
+from operations import SIGNATURE_POSITIONS
 
 # Pages syntax shown by the "?" button next to the pages field.
 PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = todas as páginas"
@@ -21,8 +22,14 @@ PDF_TYPES = ("Arquivos PDF (*.pdf)", "Todos os arquivos (*.*)")
 IMAGE_TYPES = ("Imagens (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp)", "Todos os arquivos (*.*)")
 WORD_TYPES = ("Documentos Word (*.docx;*.doc)", "Todos os arquivos (*.*)")
 POWERPOINT_TYPES = ("Apresentações PowerPoint (*.pptx;*.ppt)", "Todos os arquivos (*.*)")
+EXCEL_TYPES = ("Planilhas Excel (*.xlsx;*.xls)", "Todos os arquivos (*.*)")
+HTML_TYPES = ("Páginas HTML (*.html;*.htm)", "Todos os arquivos (*.*)")
 DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
+
+PAGES_REQUIRED_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo"
+ORDER_HELP = "Ex.: 3, 1, 2-4\nas páginas saem na ordem escrita; 5-1 inverte\npáginas não citadas são removidas"
+MARGINS_HELP = "Ex.: 10, 10, 5, 5\nesquerda, direita, superior, inferior (mm)\num só número vale para os quatro lados"
 
 
 @dataclass(frozen=True)
@@ -50,10 +57,20 @@ class Operation:
     id: str
     label: str
     icon: str  # Font Awesome name, see ICONS in ui/app.js
-    color: str  # "pdf", "word", "powerpoint" or "multi" (neutral, for several input files)
+    color: str  # "pdf", "word", "powerpoint", "excel" or "multi" (neutral, for several input files)
     pick: Pick
     fields: tuple[Field, ...]
     run: Callable[[list[Path], dict[str, str]], Path]
+
+
+@dataclass(frozen=True)
+class Group:
+    """A set of related operations inside a category (e.g. "Organizar" in PDF)."""
+
+    id: str
+    label: str
+    icon: str
+    operations: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -62,7 +79,11 @@ class Category:
     label: str
     icon: str
     color: str
-    operations: tuple[str, ...]
+    groups: tuple[Group, ...]
+
+    @property
+    def operations(self) -> tuple[str, ...]:
+        return tuple(operation_id for group in self.groups for operation_id in group.operations)
 
 
 def _name(value: str) -> str:
@@ -155,9 +176,185 @@ def _powerpoint_remove_notes(paths: list[Path], values: dict[str, str]) -> Path:
     return pptx_operations.remove_notes(paths[0], _name(values["name"]))
 
 
+def _margins(value: str) -> tuple[float, float, float, float]:
+    message = "margens inválidas. Ex.: 10, 10, 5, 5 (em mm, com ponto nos decimais)"
+    try:
+        numbers = [float(part) for part in value.split(",")]
+    except ValueError:
+        raise ValueError(message) from None
+    if len(numbers) == 1:
+        numbers *= 4
+    if len(numbers) != 4:
+        raise ValueError(message)
+    return tuple(numbers)
+
+
+def _remove_pages(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.remove_pages(paths[0], _name(values["name"]), values["pages"])
+
+
+def _extract_pages(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.extract_pages(paths[0], _name(values["name"]), values["pages"])
+
+
+def _organize_pages(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.organize_pages(paths[0], _name(values["name"]), values["order"])
+
+
+def _compress(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.compress_pdf(paths[0], _name(values["name"]), values["level"])
+
+
+def _repair(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.repair_pdf(paths[0], _name(values["name"]))
+
+
+def _crop(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.crop_pdf(paths[0], _name(values["name"]), _margins(values["margins"]), values["pages"])
+
+
+def _unlock(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.unlock_pdf(paths[0], _name(values["name"]), values["password"])
+
+
+def _sign(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.sign_pdf(paths[0], _name(values["name"]), values["text"], values["position"], values["pages"])
+
+
+def _redact(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.redact_pdf(paths[0], _name(values["name"]), values["texts"], values["pages"])
+
+
+def _compare(paths: list[Path], values: dict[str, str]) -> Path:
+    if len(paths) != 2:
+        raise ValueError("selecione exatamente 2 arquivos PDF")
+    return operations.compare_pdfs(paths[0], paths[1], _name(values["name"]))
+
+
+def _pdf_to_jpg(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_jpg(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_powerpoint(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_powerpoint(paths[0], _name(values["name"]))
+
+
+def _pdf_to_excel(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_excel(paths[0], _name(values["name"]))
+
+
+def _pdf_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_markdown(paths[0], _name(values["name"]))
+
+
+def _html_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.html_to_pdf(paths[0], _name(values["name"]))
+
+
 PAGES = Field("pages", "Páginas", "pages", help=PAGES_HELP)
+NAME_PDF = Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf")
 
 _OPERATION_LIST = (
+    Operation(
+        "remove_pages", "Remover páginas", "trash-can", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("pages", "Páginas a remover", "pages", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_paginas.pdf"),
+        ),
+        _remove_pages,
+    ),
+    Operation(
+        "extract_pages", "Extrair páginas", "arrow-up-right-from-square", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("pages", "Páginas a extrair", "pages", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_extraido.pdf"),
+        ),
+        _extract_pages,
+    ),
+    Operation(
+        "organize_pages", "Organizar páginas", "sort", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("order", "Nova ordem das páginas", "pages", help=ORDER_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_organizado.pdf"),
+        ),
+        _organize_pages,
+    ),
+    Operation(
+        "compress", "Comprimir PDF", "compress", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("level", "Nível de compressão", "choice", "Recomendada", tuple(operations.COMPRESSION_LEVELS)),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_comprimido.pdf"),
+        ),
+        _compress,
+    ),
+    Operation(
+        "repair", "Reparar PDF", "screwdriver-wrench", "pdf", Pick(False, PDF_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_reparado.pdf"),), _repair,
+    ),
+    Operation(
+        "crop", "Recortar PDF", "crop-simple", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("margins", "Margens a cortar (mm)", "text", "10, 10, 10, 10", help=MARGINS_HELP),
+            PAGES,
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_recortado.pdf"),
+        ),
+        _crop,
+    ),
+    Operation(
+        "unlock", "Desbloquear PDF", "unlock", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("password", "Senha do PDF", "password"),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_desbloqueado.pdf"),
+        ),
+        _unlock,
+    ),
+    Operation(
+        "sign", "Assinar PDF", "signature", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("text", "Texto da assinatura", "text"),
+            Field("position", "Posição", "choice", SIGNATURE_POSITIONS[0], SIGNATURE_POSITIONS),
+            PAGES,
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_assinado.pdf"),
+        ),
+        _sign,
+    ),
+    Operation(
+        "redact", "Ocultar texto", "eye-slash", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("texts", "Textos a ocultar (separe com ;)", "text"),
+            PAGES,
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_oculto.pdf"),
+        ),
+        _redact,
+    ),
+    Operation(
+        "compare", "Comparar PDFs", "code-compare", "multi", Pick(True, PDF_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "comparacao.html"),), _compare,
+    ),
+    Operation(
+        "pdf_to_jpg", "PDF para JPG", "image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_jpg,
+    ),
+    Operation(
+        "pdf_to_powerpoint", "PDF para PowerPoint", "display", "pdf", Pick(False, PDF_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pptx"),), _pdf_to_powerpoint,
+    ),
+    Operation(
+        "pdf_to_excel", "PDF para Excel", "table", "pdf", Pick(False, PDF_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.xlsx"),), _pdf_to_excel,
+    ),
+    Operation(
+        "pdf_to_markdown", "PDF para Markdown", "hashtag", "pdf", Pick(False, PDF_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _pdf_to_markdown,
+    ),
+    Operation(
+        "excel_to_pdf", "Excel para PDF", "file-excel", "excel", Pick(False, EXCEL_TYPES),
+        (NAME_PDF,), _office_to_pdf,
+    ),
+    Operation(
+        "html_to_pdf", "HTML para PDF", "code", "multi", Pick(False, HTML_TYPES),
+        (NAME_PDF,), _html_to_pdf,
+    ),
     Operation(
         "merge", "Juntar PDFs", "object-group", "multi", Pick(True, PDF_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "juntado.pdf"),), _merge,
@@ -259,19 +456,33 @@ _OPERATION_LIST = (
 
 OPERATIONS: dict[str, Operation] = {operation.id: operation for operation in _OPERATION_LIST}
 
-# Main screen order: one tile per category; a category screen lists its operations.
+# Main screen order: one tile per category. A category with several groups shows one tile per group.
 CATEGORIES: tuple[Category, ...] = (
     Category("pdf", "PDF", "file-pdf", "pdf", (
-        "merge", "split", "rotate", "extract_text", "protect", "watermark", "page_numbers",
+        Group("organize", "Organizar", "layer-group", (
+            "merge", "split", "remove_pages", "extract_pages", "organize_pages", "extract_text",
+        )),
+        Group("optimize", "Otimizar", "compress", ("compress", "repair")),
+        Group("edit", "Editar", "pen-to-square", ("rotate", "page_numbers", "watermark", "crop")),
+        Group("security", "Segurança", "shield-halved", ("protect", "unlock", "sign", "redact", "compare")),
     )),
     Category("word", "Word", "file-word", "word", (
-        "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf",
+        Group("word", "Word", "file-word", (
+            "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf",
+        )),
     )),
     Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", (
-        "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
+        Group("powerpoint", "PowerPoint", "file-powerpoint", (
+            "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
+        )),
     )),
     Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
-        "pdf_to_png", "images_to_pdf", "pdf_to_word", "word_to_pdf", "powerpoint_to_pdf",
+        Group("to_pdf", "Converter em PDF", "file-pdf", (
+            "images_to_pdf", "word_to_pdf", "powerpoint_to_pdf", "excel_to_pdf", "html_to_pdf",
+        )),
+        Group("from_pdf", "Converter de PDF", "file-export", (
+            "pdf_to_png", "pdf_to_jpg", "pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown",
+        )),
     )),
 )
 

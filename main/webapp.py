@@ -117,9 +117,17 @@ class WebApi:
                 "label": category.label,
                 "icon": category.icon,
                 "color": category.color,
-                "operations": [
-                    {"id": op.id, "label": op.label, "icon": op.icon, "color": op.color}
-                    for op in (OPERATIONS[operation_id] for operation_id in category.operations)
+                "groups": [
+                    {
+                        "id": group.id,
+                        "label": group.label,
+                        "icon": group.icon,
+                        "operations": [
+                            {"id": op.id, "label": op.label, "icon": op.icon, "color": op.color}
+                            for op in (OPERATIONS[operation_id] for operation_id in group.operations)
+                        ],
+                    }
+                    for group in category.groups
                 ],
             }
             for category in CATEGORIES
