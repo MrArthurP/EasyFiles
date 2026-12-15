@@ -14,6 +14,7 @@ const ICONS = {
   "arrow-left": "f060",
   "arrow-right-arrow-left": "f0ec",
   "arrow-up-right-from-square": "f08e",
+  "box-open": "f49e",
   "circle-check": "f058",
   "circle-question": "f059",
   "code": "f121",

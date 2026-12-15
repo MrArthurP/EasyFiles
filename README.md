@@ -5,7 +5,8 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
 ## Estrutura de pastas
 
 - `main/` — módulos essenciais usados por todos os outros scripts (seleção de
-  arquivos, gravação em Downloads, configurações, catálogo de operações e a janela do app).
+  arquivos, gravação em Downloads, gravação de tabelas e imagens extraídas,
+  configurações, catálogo de operações e a janela do app).
 - `pdf/` — scripts e operações focados em PDF: organizar (juntar, dividir, remover,
   extrair e reordenar páginas), otimizar (comprimir, reparar), editar (girar, numerar
   páginas, marca d'água, recortar) e segurança (proteger, desbloquear, assinar,
@@ -96,7 +97,7 @@ O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Cliq
 com o botão **esquerdo** para abrir a janela, que sobe com animação. A interface
 é feita em HTML e CSS (`ui/`) e exibida com **pywebview**, usando o WebView2 do
 Windows; ele já vem instalado no Windows 10/11 atualizados. A janela mostra
-ícones coloridos de PDF, Word, PowerPoint e Conversor (ícones da Font Awesome);
+ícones coloridos de PDF, Word, PowerPoint, Extrair e Conversor (ícones da Font Awesome);
 passe o mouse sobre um ícone para subi-lo e ver o nome da função digitado. Clique
 para entrar na categoria. PDF e Conversor têm grupos (por exemplo, Organizar,
 Otimizar, Editar e Segurança), e cada grupo mostra as suas operações. Cada operação
@@ -132,6 +133,17 @@ linhas de grade podem não ser detectadas); PDF para Markdown é básico (títul
 tamanho da letra, negrito e listas); HTML para PDF aceita páginas simples, usando
 imagens e estilos que estejam na mesma pasta do arquivo, sem acessar a internet.
 
+Em **Extrair** (na tela principal), escolha o conteúdo e depois o tipo de arquivo:
+**Tabelas**, **Imagens** ou **Texto**, do PDF, do Word ou do PowerPoint. As tabelas saem
+em `xlsx` ou `json` (um arquivo, com uma planilha/entrada por tabela) ou `csv` (uma pasta,
+com um arquivo por tabela, em UTF-8 com BOM para abrir bem no Excel). As imagens saem em
+`png`, `jpg`, `webp`, `bmp` ou `tiff`, em uma nova pasta (`imagem_001.png`, ...); no PDF
+são as imagens embutidas, não as páginas (para páginas, use PDF para PNG/JPG no
+Conversor), e transparência vira fundo branco em `jpg` e `bmp`. O texto sai em `txt`. No
+PDF, tabelas e imagens aceitam o campo **Páginas**. No PDF só tabelas com linhas de grade
+são detectadas; Word e PowerPoint aceitam apenas `.docx` e `.pptx`, e células mescladas
+saem vazias nas posições repetidas. PDF para Excel (no Conversor) usa o mesmo extrator.
+
 Em **Organizar**, "Organizar páginas" aceita a nova ordem escrita (`3, 1, 2-4`; `5-1`
 inverte; páginas não citadas são removidas). **Comprimir** tem os níveis Baixa (só
 otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
@@ -139,8 +151,8 @@ otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
 **Assinar** carimba um texto e a data (assinatura visual, não criptográfica).
 **Ocultar texto** remove definitivamente os trechos informados (separados por `;`).
 **Comparar** gera uma página HTML com os textos de dois PDFs lado a lado.
-Não estão incluídos: recursos de IA (resumir e traduzir), OCR, digitalizar, PDF/A,
-editar PDF e formulários.
+Não estão incluídos: recursos de IA (resumir e traduzir), OCR, digitalizar, PDF para PDF/A
+(precisa do Ghostscript), editar PDF e formulários.
 
 Para converter Word, PowerPoint ou Excel em PDF, instale o LibreOffice no Windows.
 Ele é executado localmente em segundo plano; as outras conversões não exigem

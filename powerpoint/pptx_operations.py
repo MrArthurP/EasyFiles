@@ -10,10 +10,13 @@ from typing import Iterator
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.shapes.picture import Picture
+from pptx.shapes.placeholder import PlaceholderPicture
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_file, with_extension
+from extraction import load_images, save_images, save_tables
 from text_replace import replace_in_paragraph
 
 
@@ -23,17 +26,44 @@ def _open(source: Path) -> Presentation:
     return Presentation(source)
 
 
+def _all_shapes(shapes) -> Iterator:
+    """Shapes of a slide, including the ones inside groups."""
+    for shape in shapes:
+        yield shape
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _all_shapes(shape.shapes)
+
+
 def _text_frames(shapes) -> Iterator:
     """Text frames of shapes, including grouped shapes and table cells."""
-    for shape in shapes:
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-            yield from _text_frames(shape.shapes)
+    for shape in _all_shapes(shapes):
         if shape.has_text_frame:
             yield shape.text_frame
         if shape.has_table:
             for row in shape.table.rows:
                 for cell in row.cells:
                     yield cell.text_frame
+
+
+def extract_tables(source: Path, output_name: str, fmt: str) -> Path:
+    presentation = _open(source)
+    tables = []
+    for number, slide in enumerate(presentation.slides, start=1):
+        slide_tables = [shape.table for shape in _all_shapes(slide.shapes) if shape.has_table]
+        for index, table in enumerate(slide_tables, start=1):
+            rows = [["" if cell.is_spanned else cell.text for cell in row.cells] for row in table.rows]
+            tables.append((f"Slide {number} Tab {index}", rows))
+    return save_tables(tables, output_name, fmt)
+
+
+def extract_images(source: Path, folder_name: str, fmt: str) -> Path:
+    presentation = _open(source)
+    pictures = {}
+    for slide in presentation.slides:
+        for shape in _all_shapes(slide.shapes):
+            if isinstance(shape, (Picture, PlaceholderPicture)):
+                pictures.setdefault(shape.image.sha1, shape.image.blob)  # the same picture can repeat
+    return save_images(load_images(pictures.values()), folder_name, fmt)
 
 
 def replace_text(source: Path, output_name: str, find: str, replace: str) -> Path:

@@ -9,7 +9,9 @@ import sys
 from datetime import date
 from io import BytesIO
 from pathlib import Path
+from typing import Iterator
 
+from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -18,6 +20,7 @@ from reportlab.pdfgen import canvas
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_directory, output_file, with_extension
+from extraction import save_images, save_tables
 from page_ranges import parse_page_order, parse_pages
 
 MM = 72 / 25.4  # PDF points per millimeter
@@ -168,6 +171,47 @@ def _unrotate(rotation: int, left: float, right: float, top: float, bottom: floa
     if rotation == 270:
         return bottom, top, left, right
     return left, right, top, bottom
+
+
+def extract_tables(source: Path, output_name: str, fmt: str, pages: str = "") -> Path:
+    """Tables with ruling lines, one sheet / CSV file / JSON entry each."""
+    tables = []
+    with _open_unlocked(source) as document:
+        for number in parse_pages(pages, document.page_count):
+            for index, table in enumerate(document[number - 1].find_tables().tables, start=1):
+                rows = [["" if cell is None else cell for cell in row] for row in table.extract()]
+                tables.append((f"Pág {number} Tab {index}", rows))
+    return save_tables(tables, output_name, fmt)
+
+
+def extract_images(source: Path, folder_name: str, fmt: str, pages: str = "") -> Path:
+    """Embedded pictures (not page renderings; use the PDF to PNG/JPG conversion for those)."""
+    with _open_unlocked(source) as document:
+        return save_images(_pdf_images(document, parse_pages(pages, document.page_count)), folder_name, fmt)
+
+
+def _pdf_images(document, pages: list[int]) -> Iterator[Image.Image]:
+    import pymupdf
+
+    seen: set[int] = set()
+    for number in pages:
+        for xref, smask, *_ in document[number - 1].get_images(full=True):
+            if xref in seen:
+                continue
+            seen.add(xref)
+            try:
+                pixmap = pymupdf.Pixmap(document, xref)
+                if pixmap.colorspace is not None and pixmap.colorspace.n > 3:
+                    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)  # CMYK -> RGB
+                if smask:
+                    try:
+                        pixmap = pymupdf.Pixmap(pixmap, pymupdf.Pixmap(document, smask))
+                    except (RuntimeError, ValueError):
+                        pass  # transparency mask that does not fit the picture: keep it opaque
+                mode = {1: "L", 2: "LA", 3: "RGB", 4: "RGBA"}[pixmap.n]
+                yield Image.frombytes(mode, (pixmap.width, pixmap.height), pixmap.samples)
+            except (RuntimeError, ValueError, KeyError):
+                continue  # unsupported picture: skip it
 
 
 def unlock_pdf(source: Path, output_name: str, password: str) -> Path:
