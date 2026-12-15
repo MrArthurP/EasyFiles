@@ -21,7 +21,6 @@ BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 WINDOW_TITLE = "EasyFiles"
 BACKGROUND = "#1E1F24"  # same as --panel in ui/styles.css
 MARGIN = 12  # gap between the window and the screen's work area corner
-RADIUS = 12  # corner radius, same as .card in ui/styles.css
 
 
 def _enable_dpi_awareness() -> None:
@@ -51,22 +50,7 @@ def _work_area() -> tuple[float, float, float, float]:
     return 0.0, 0.0, 1280.0, 720.0
 
 
-def _round_corners(radius: float) -> None:
-    """Clip the native window to rounded corners (Windows only)."""
-    try:
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
-    except AttributeError:
-        return
-    hwnd = user32.FindWindowW(None, WINDOW_TITLE)
-    if not hwnd:
-        return
-    rect = wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(rect))
-    width, height = rect.right - rect.left, rect.bottom - rect.top
-    diameter = round(radius * 2 * _scale())
-    region = gdi32.CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter)
-    user32.SetWindowRgn(hwnd, region, True)  # the system owns the region after this call
+
 
 
 class WebApi:
@@ -94,7 +78,6 @@ class WebApi:
         width, height = int(width), int(height)
         self._window.resize(width, height)
         self._window.move(int(right - width - MARGIN), int(bottom - height - MARGIN))
-        _round_corners(RADIUS)
 
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""

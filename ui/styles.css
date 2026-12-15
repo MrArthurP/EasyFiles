@@ -117,6 +117,29 @@ select {
   visibility: hidden;
 }
 
+/* Fixed in the bottom-left corner of the card; minimizes the window to the tray. */
+.corner-btn {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: "FA";
+  font-weight: 900;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.corner-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
 .fa {
   font-family: "FA";
   font-weight: 900;

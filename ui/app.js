@@ -23,6 +23,7 @@ const ICONS = {
   "file-word": "f1c2",
   "folder-open": "f07c",
   "gear": "f013",
+  "minus": "f068",
   "images": "f302",
   "list-ol": "f0cb",
   "lock": "f023",
@@ -371,8 +372,11 @@ const booted = ready.then(async (bridge) => {
   }
   setIcon($("back"), "arrow-left");
   setIcon($("gear"), "gear");
+  setIcon($("pick-folder"), "folder-open");
+  setIcon($("minimize"), "minus");
   $("back").addEventListener("click", goBack);
   $("gear").addEventListener("click", openSettings);
+  $("minimize").addEventListener("click", () => api.hide_window());
   $("cancel").addEventListener("click", returnTo);
   $("close-result").addEventListener("click", () => api.hide_window());
   $("pick-folder").addEventListener("click", pickFolder);
