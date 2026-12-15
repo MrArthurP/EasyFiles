@@ -369,6 +369,8 @@ const booted = ready.then(async (bridge) => {
   for (const category of catalog) {
     for (const op of category.operations) operations[op.id] = op;
   }
+  setIcon($("back"), "arrow-left");
+  setIcon($("gear"), "gear");
   $("back").addEventListener("click", goBack);
   $("gear").addEventListener("click", openSettings);
   $("cancel").addEventListener("click", returnTo);
