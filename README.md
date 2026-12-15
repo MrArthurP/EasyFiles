@@ -5,9 +5,13 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
 ## Estrutura de pastas
 
 - `main/` — módulos essenciais usados por todos os outros scripts (seleção de
-  arquivos e gravação em Downloads).
+  arquivos, gravação em Downloads, configurações, catálogo de operações e a janela do app).
 - `pdf/` — scripts e operações focados em PDF (juntar, dividir, girar,
   extrair texto, proteger, marca d'água, numerar páginas).
+- `word/` — scripts e operações focados em Word `.docx` (substituir texto,
+  extrair texto, numerar páginas).
+- `powerpoint/` — scripts e operações focados em PowerPoint `.pptx` (substituir
+  texto, extrair texto, remover notas do apresentador).
 - `convert/` — scripts de conversão entre tipos de arquivo (imagens ↔ PDF,
   PDF → Word, Word/PowerPoint → PDF).
 - `tray_app.py` — aplicativo de bandeja que reúne todas as operações acima.
@@ -40,7 +44,19 @@ py -3.10 pdf\protect.py protegido.pdf
 py -3.10 convert\convert_images.py fotos.pdf
 py -3.10 pdf\add_watermark.py marcado.pdf --text "RASCUNHO"
 py -3.10 pdf\add_page_numbers.py numerado.pdf
+py -3.10 word\word_replace_text.py editado.docx --find "Rascunho" --replace "Final"
+py -3.10 word\word_extract_text.py texto.txt
+py -3.10 word\word_add_page_numbers.py numerado.docx
+py -3.10 powerpoint\powerpoint_replace_text.py editada.pptx --find "2025" --replace "2026"
+py -3.10 powerpoint\powerpoint_extract_text.py texto.txt
+py -3.10 powerpoint\powerpoint_remove_notes.py sem_notas.pptx
 ```
+
+Os scripts do Word e do PowerPoint só aceitam `.docx` e `.pptx` (salve arquivos
+`.doc` e `.ppt` nesses formatos). Em substituir texto, a formatação é mantida
+quando o trecho está em um único bloco de texto; se ele estiver dividido entre
+blocos com formatações diferentes, a formatação do primeiro bloco prevalece.
+Se o texto não for encontrado, nenhum arquivo é criado.
 
 Uma janela será aberta para selecionar os arquivos de entrada. Para mesclar
 PDFs ou converter imagens, é possível selecionar vários arquivos. O seletor
@@ -91,8 +107,8 @@ A engrenagem no topo da janela abre as **configurações**, onde é possível de
 cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
 texto digitando), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
 Windows) e, futuramente, o idioma. As preferências ficam em
-`%APPDATA%\EasyFiles\settings.json`. O botão no canto inferior esquerdo da janela
-minimiza o app para a bandeja. A linha colorida abaixo do título muda conforme
+`%APPDATA%\EasyFiles\settings.json`. O botão de minimizar, ao lado da engrenagem no
+canto superior direito, esconde o app na bandeja. A linha colorida abaixo do título muda conforme
 o tipo de arquivo (PDF vermelho, Word azul, PowerPoint laranja, conversões e
 operações com vários arquivos cinza). O botão **direito** do ícone na bandeja
 oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
@@ -115,7 +131,7 @@ na pasta `dist` original:
 
 ```powershell
 py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths convert --distpath dist tray_app.py
+py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
 ```
 
 Gere novamente o executável após atualizar o código ou as dependências. Feche o

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from pypdf import PdfReader, PdfWriter
 
 _ROOT = Path(__file__).resolve().parents[1]
-for _folder in ("main", "pdf", "convert"):
+for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
     sys.path.insert(0, str(_ROOT / _folder))
 import downloads
 import operations

@@ -42,7 +42,8 @@ def choose_files(
 
 
 def select_files(
-    parser: argparse.ArgumentParser, *, images: bool = False, multiple: bool = False
+    parser: argparse.ArgumentParser, *, images: bool = False, multiple: bool = False,
+    filetypes: list[tuple[str, str]] | None = None,
 ) -> list[Path]:
     try:
         import tkinter
@@ -50,7 +51,7 @@ def select_files(
         parser.error("o seletor de arquivos requer uma instalação do Python com Tkinter")
 
     try:
-        selected = choose_files(images=images, multiple=multiple)
+        selected = choose_files(images=images, multiple=multiple, filetypes=filetypes)
     except tkinter.TclError as exc:
         parser.error(f"não foi possível abrir o seletor de arquivos: {exc}")
 

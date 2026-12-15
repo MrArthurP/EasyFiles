@@ -15,6 +15,7 @@ const ICONS = {
   "circle-check": "f058",
   "circle-question": "f059",
   "droplet": "f043",
+  "eraser": "f12d",
   "file-export": "f56e",
   "file-image": "f1c5",
   "file-lines": "f15c",
@@ -28,6 +29,7 @@ const ICONS = {
   "list-ol": "f0cb",
   "lock": "f023",
   "object-group": "f247",
+  "pen-to-square": "f044",
   "rotate-right": "f2f9",
   "scissors": "f0c4",
   "triangle-exclamation": "f071",
@@ -125,7 +127,7 @@ function renderMain() {
 }
 
 function openCategory(category) {
-  // A category with a single operation (Word, PowerPoint) goes straight to its file picker.
+  // A category with a single operation goes straight to its file picker.
   if (category.operations.length === 1) {
     beginOperation(category.operations[0], "main", null);
     return;

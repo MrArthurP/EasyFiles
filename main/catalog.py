@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Callable
 
 import conversions
+import docx_operations
 import operations
+import pptx_operations
 from downloads import output_name
 
 # Pages syntax shown by the "?" button next to the pages field.
@@ -19,6 +21,8 @@ PDF_TYPES = ("Arquivos PDF (*.pdf)", "Todos os arquivos (*.*)")
 IMAGE_TYPES = ("Imagens (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp)", "Todos os arquivos (*.*)")
 WORD_TYPES = ("Documentos Word (*.docx;*.doc)", "Todos os arquivos (*.*)")
 POWERPOINT_TYPES = ("Apresentações PowerPoint (*.pptx;*.ppt)", "Todos os arquivos (*.*)")
+DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
+PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,30 @@ def _office_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.office_to_pdf(paths[0], _name(values["name"]))
 
 
+def _word_replace(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.replace_text(paths[0], _name(values["name"]), values["find"], values["replace"])
+
+
+def _word_extract_text(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.extract_text(paths[0], _name(values["name"]))
+
+
+def _word_page_numbers(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.add_page_numbers(paths[0], _name(values["name"]))
+
+
+def _powerpoint_replace(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.replace_text(paths[0], _name(values["name"]), values["find"], values["replace"])
+
+
+def _powerpoint_extract_text(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.extract_text(paths[0], _name(values["name"]))
+
+
+def _powerpoint_remove_notes(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.remove_notes(paths[0], _name(values["name"]))
+
+
 PAGES = Field("pages", "Páginas", "pages", help=PAGES_HELP)
 
 _OPERATION_LIST = (
@@ -186,8 +214,42 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _pdf_to_word,
     ),
     Operation(
+        "word_replace", "Substituir texto", "pen-to-square", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("find", "Texto a procurar", "text"),
+            Field("replace", "Substituir por", "text"),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_editado.docx"),
+        ),
+        _word_replace,
+    ),
+    Operation(
+        "word_extract_text", "Extrair texto", "file-lines", "word", Pick(False, DOCX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _word_extract_text,
+    ),
+    Operation(
+        "word_page_numbers", "Numerar páginas", "list-ol", "word", Pick(False, DOCX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.docx"),), _word_page_numbers,
+    ),
+    Operation(
         "word_to_pdf", "Word para PDF", "file-word", "word", Pick(False, WORD_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf"),), _office_to_pdf,
+    ),
+    Operation(
+        "powerpoint_replace", "Substituir texto", "pen-to-square", "powerpoint", Pick(False, PPTX_TYPES),
+        (
+            Field("find", "Texto a procurar", "text"),
+            Field("replace", "Substituir por", "text"),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_editado.pptx"),
+        ),
+        _powerpoint_replace,
+    ),
+    Operation(
+        "powerpoint_extract_text", "Extrair texto", "file-lines", "powerpoint", Pick(False, PPTX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _powerpoint_extract_text,
+    ),
+    Operation(
+        "powerpoint_remove_notes", "Remover notas", "eraser", "powerpoint", Pick(False, PPTX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_notas.pptx"),), _powerpoint_remove_notes,
     ),
     Operation(
         "powerpoint_to_pdf", "PowerPoint para PDF", "file-powerpoint", "powerpoint", Pick(False, POWERPOINT_TYPES),
@@ -202,8 +264,12 @@ CATEGORIES: tuple[Category, ...] = (
     Category("pdf", "PDF", "file-pdf", "pdf", (
         "merge", "split", "rotate", "extract_text", "protect", "watermark", "page_numbers",
     )),
-    Category("word", "Word", "file-word", "word", ("word_to_pdf",)),
-    Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", ("powerpoint_to_pdf",)),
+    Category("word", "Word", "file-word", "word", (
+        "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf",
+    )),
+    Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", (
+        "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
+    )),
     Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
         "pdf_to_png", "images_to_pdf", "pdf_to_word", "word_to_pdf", "powerpoint_to_pdf",
     )),
