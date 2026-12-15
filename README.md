@@ -6,14 +6,16 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
 
 - `main/` — módulos essenciais usados por todos os outros scripts (seleção de
   arquivos, gravação em Downloads, configurações, catálogo de operações e a janela do app).
-- `pdf/` — scripts e operações focados em PDF (juntar, dividir, girar,
-  extrair texto, proteger, marca d'água, numerar páginas).
+- `pdf/` — scripts e operações focados em PDF: organizar (juntar, dividir, remover,
+  extrair e reordenar páginas), otimizar (comprimir, reparar), editar (girar, numerar
+  páginas, marca d'água, recortar) e segurança (proteger, desbloquear, assinar,
+  ocultar texto, comparar), além de extrair texto.
 - `word/` — scripts e operações focados em Word `.docx` (substituir texto,
   extrair texto, numerar páginas).
 - `powerpoint/` — scripts e operações focados em PowerPoint `.pptx` (substituir
   texto, extrair texto, remover notas do apresentador).
-- `convert/` — scripts de conversão entre tipos de arquivo (imagens ↔ PDF,
-  PDF → Word, Word/PowerPoint → PDF).
+- `convert/` — conversões entre tipos de arquivo (imagens, Word, PowerPoint, Excel e
+  HTML ↔ PDF, PDF → Word/PowerPoint/Excel/JPG/PNG/Markdown).
 - `tray_app.py` — aplicativo de bandeja que reúne todas as operações acima.
 - `assets/` — ícones do aplicativo; `assets/fonts/` tem a fonte de ícones Font Awesome (Free, licença incluída).
 
@@ -96,8 +98,10 @@ com o botão **esquerdo** para abrir a janela, que sobe com animação. A interf
 Windows; ele já vem instalado no Windows 10/11 atualizados. A janela mostra
 ícones coloridos de PDF, Word, PowerPoint e Conversor (ícones da Font Awesome);
 passe o mouse sobre um ícone para subi-lo e ver o nome da função digitado. Clique
-para entrar na categoria. Dentro dela, cada operação também aparece como um ícone
-colorido (mesma cor do tipo de arquivo; cinza para operações que combinam vários
+para entrar na categoria. PDF e Conversor têm grupos (por exemplo, Organizar,
+Otimizar, Editar e Segurança), e cada grupo mostra as suas operações. Cada operação
+aparece como um ícone colorido
+(mesma cor do tipo de arquivo; verde para Excel; cinza para operações que combinam vários
 arquivos, como "Juntar PDFs" e "Imagens para PDF"). Nas operações de PDF que aceitam
 páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas); o **?** ao
 lado mostra essa dica. Em **Girar**, escolha 90, 180 ou 270 graus. Enquanto um arquivo
@@ -114,15 +118,31 @@ operações com vários arquivos cinza). O botão **direito** do ícone na bande
 oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
 encerrado.
 
-O conversor oferece PDF para PNG, imagens para PDF, PDF para Word (`.docx`),
-Word (`.doc` ou `.docx`) para PDF e PowerPoint (`.ppt` ou `.pptx`) para PDF.
-Na conversão de PDF para PNG, cada página gera uma imagem em uma nova pasta
-em Downloads. Imagens para PDF aceita múltiplos arquivos na ordem selecionada.
+O conversor tem dois grupos. **Converter em PDF**: imagens, Word (`.doc`/`.docx`),
+PowerPoint (`.ppt`/`.pptx`), Excel (`.xls`/`.xlsx`) e HTML. **Converter de PDF**: PNG,
+JPG, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`) e Markdown (`.md`).
+Em PNG e JPG, cada página gera uma imagem em uma nova pasta em Downloads. Imagens
+para PDF aceita múltiplos arquivos na ordem selecionada.
 A conversão de PDF para Word tenta preservar o conteúdo e a formatação, mas
 pode precisar de ajustes: PDFs em duas colunas, com tabelas complexas ou
-digitalizados (sem OCR) podem sair desorganizados.
+digitalizados (sem OCR) podem sair desorganizados. Limites das demais conversões:
+PDF para PowerPoint gera um slide por página com a página como imagem (o texto não
+fica editável); PDF para Excel cria uma planilha por tabela encontrada (tabelas sem
+linhas de grade podem não ser detectadas); PDF para Markdown é básico (títulos pelo
+tamanho da letra, negrito e listas); HTML para PDF aceita páginas simples, usando
+imagens e estilos que estejam na mesma pasta do arquivo, sem acessar a internet.
 
-Para converter Word ou PowerPoint em PDF, instale o LibreOffice no Windows.
+Em **Organizar**, "Organizar páginas" aceita a nova ordem escrita (`3, 1, 2-4`; `5-1`
+inverte; páginas não citadas são removidas). **Comprimir** tem os níveis Baixa (só
+otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
+**Recortar** corta margens em milímetros (esquerda, direita, superior, inferior).
+**Assinar** carimba um texto e a data (assinatura visual, não criptográfica).
+**Ocultar texto** remove definitivamente os trechos informados (separados por `;`).
+**Comparar** gera uma página HTML com os textos de dois PDFs lado a lado.
+Não estão incluídos: recursos de IA (resumir e traduzir), OCR, digitalizar, PDF/A,
+editar PDF e formulários.
+
+Para converter Word, PowerPoint ou Excel em PDF, instale o LibreOffice no Windows.
 Ele é executado localmente em segundo plano; as outras conversões não exigem
 o LibreOffice. O executável distribuído também precisa dele para essas operações.
 

@@ -5,6 +5,7 @@ const COLORS = {
   pdf: "#E5484D",
   word: "#3B82F6",
   powerpoint: "#F97316",
+  excel: "#22C55E",
   multi: "#9CA3AF",
 };
 
@@ -12,10 +13,18 @@ const COLORS = {
 const ICONS = {
   "arrow-left": "f060",
   "arrow-right-arrow-left": "f0ec",
+  "arrow-up-right-from-square": "f08e",
   "circle-check": "f058",
   "circle-question": "f059",
+  "code": "f121",
+  "code-compare": "e13a",
+  "compress": "f066",
+  "crop-simple": "f565",
+  "display": "e163",
   "droplet": "f043",
   "eraser": "f12d",
+  "eye-slash": "f070",
+  "file-excel": "f1c3",
   "file-export": "f56e",
   "file-image": "f1c5",
   "file-lines": "f15c",
@@ -24,6 +33,9 @@ const ICONS = {
   "file-word": "f1c2",
   "folder-open": "f07c",
   "gear": "f013",
+  "hashtag": "f292",
+  "image": "f03e",
+  "layer-group": "f5fd",
   "minus": "f068",
   "images": "f302",
   "list-ol": "f0cb",
@@ -32,7 +44,14 @@ const ICONS = {
   "pen-to-square": "f044",
   "rotate-right": "f2f9",
   "scissors": "f0c4",
+  "screwdriver-wrench": "f7d9",
+  "shield-halved": "f3ed",
+  "signature": "f5b7",
+  "sort": "f0dc",
+  "table": "f0ce",
+  "trash-can": "f2ed",
   "triangle-exclamation": "f071",
+  "unlock": "f09c",
 };
 
 // Settings shown in the Configurações screen, with the body class that turns each animation off.
@@ -45,7 +64,7 @@ const SETTINGS = [
 
 const $ = (id) => document.getElementById(id);
 const card = $("card");
-const state = { view: "main", op: null, paths: [], parent: "main", category: null, poll: null };
+const state = { view: "main", op: null, paths: [], parent: "main", category: null, group: null, poll: null };
 let api = null;
 let catalog = [];
 let operations = {};
@@ -127,25 +146,44 @@ function renderMain() {
 }
 
 function openCategory(category) {
-  // A category with a single operation goes straight to its file picker.
-  if (category.operations.length === 1) {
-    beginOperation(category.operations[0], "main", null);
+  // A category with one group skips the group screen.
+  if (category.groups.length === 1) {
+    openGroup(category, category.groups[0]);
     return;
   }
   const grid = $("cat-grid");
   grid.innerHTML = "";
-  category.operations.forEach((op, index) => {
-    grid.append(tile(op.label, op.icon, op.color, index, () => beginOperation(op, "category", category)));
+  category.groups.forEach((group, index) => {
+    grid.append(tile(group.label, group.icon, category.color, index, () => openGroup(category, group)));
   });
   state.category = category;
+  state.group = null;
   setHeader(category.label, category.color, { back: true });
   showView("category");
   fit();
 }
 
+function openGroup(category, group) {
+  // A group with a single operation goes straight to its file picker.
+  if (group.operations.length === 1) {
+    beginOperation(group.operations[0], "main", null, null);
+    return;
+  }
+  const grid = $("cat-grid");
+  grid.innerHTML = "";
+  group.operations.forEach((op, index) => {
+    grid.append(tile(op.label, op.icon, op.color, index, () => beginOperation(op, "category", category, group)));
+  });
+  state.category = category;
+  state.group = group;
+  setHeader(category.groups.length > 1 ? group.label : category.label, category.color, { back: true });
+  showView("category");
+  fit();
+}
+
 function returnTo() {
-  if (state.parent === "category" && state.category) {
-    openCategory(state.category);
+  if (state.parent === "category" && state.category && state.group) {
+    openGroup(state.category, state.group);
   } else {
     renderMain();
   }
@@ -154,6 +192,8 @@ function returnTo() {
 function goBack() {
   if (state.view === "form") {
     returnTo();
+  } else if (state.view === "category" && state.group && state.category.groups.length > 1) {
+    openCategory(state.category);
   } else if (state.view === "category" || state.view === "settings") {
     renderMain();
   }
@@ -161,10 +201,11 @@ function goBack() {
 
 // ----- operations: file picker, form, progress and result -----
 
-async function beginOperation(op, parent, category) {
+async function beginOperation(op, parent, category, group) {
   state.op = op;
   state.parent = parent;
   state.category = category;
+  state.group = group;
   const paths = await api.pick(op.id);
   if (!paths.length) {
     returnTo();
@@ -352,7 +393,7 @@ window.openFrom = async (opId) => {
   void card.offsetWidth; // restart the slide-up animation
   card.classList.add("rise");
   if (opId && operations[opId]) {
-    beginOperation(operations[opId], "main", null);
+    beginOperation(operations[opId], "main", null, null);
   } else {
     renderMain();
   }
@@ -370,7 +411,9 @@ const booted = ready.then(async (bridge) => {
   api = bridge;
   catalog = await api.get_catalog();
   for (const category of catalog) {
-    for (const op of category.operations) operations[op.id] = op;
+    for (const group of category.groups) {
+      for (const op of group.operations) operations[op.id] = op;
+    }
   }
   setIcon($("back"), "arrow-left");
   setIcon($("gear"), "gear");

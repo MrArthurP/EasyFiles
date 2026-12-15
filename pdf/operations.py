@@ -4,17 +4,26 @@ Every function writes its result to the Downloads folder and returns the path cr
 Conversions between file types (e.g. images <-> PDF) live in convert/conversions.py.
 """
 
+import difflib
 import sys
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_directory, output_file, with_extension
-from page_ranges import parse_pages
+from page_ranges import parse_page_order, parse_pages
+
+MM = 72 / 25.4  # PDF points per millimeter
+SIGNATURE_POSITIONS = ("Inferior direita", "Inferior esquerda", "Inferior centro", "Superior direita")
+# level -> (rewrite images above this dpi, down to this dpi, JPEG quality); None keeps images untouched
+COMPRESSION_LEVELS = {"Baixa": None, "Recomendada": (150, 110, 75), "Extrema": (110, 72, 50)}
 
 
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
@@ -95,6 +104,187 @@ def add_page_numbers(source: Path, output_name: str, pages: str = "") -> Path:
     return _write(writer, output_name)
 
 
+def remove_pages(source: Path, output_name: str, pages: str) -> Path:
+    _require(pages, "as páginas a remover")
+    reader = PdfReader(source)
+    removed = set(parse_pages(pages, len(reader.pages)))
+    if len(removed) == len(reader.pages):
+        raise ValueError("não é possível remover todas as páginas")
+    writer = PdfWriter()
+    for number, page in enumerate(reader.pages, start=1):
+        if number not in removed:
+            writer.add_page(page)
+    return _write(writer, output_name)
+
+
+def extract_pages(source: Path, output_name: str, pages: str) -> Path:
+    _require(pages, "as páginas a extrair")
+    reader = PdfReader(source)
+    writer = PdfWriter()
+    for number in parse_pages(pages, len(reader.pages)):
+        writer.add_page(reader.pages[number - 1])
+    return _write(writer, output_name)
+
+
+def organize_pages(source: Path, output_name: str, order: str) -> Path:
+    """Build a PDF with the pages in the written order; pages not listed are dropped."""
+    reader = PdfReader(source)
+    writer = PdfWriter()
+    for number in parse_page_order(order, len(reader.pages)):
+        writer.add_page(reader.pages[number - 1])
+    return _write(writer, output_name)
+
+
+def crop_pdf(
+    source: Path, output_name: str, margins_mm: tuple[float, float, float, float], pages: str = ""
+) -> Path:
+    """Cut margins (left, right, top, bottom, in mm, as seen on screen) from the selected pages."""
+    if min(margins_mm) < 0:
+        raise ValueError("as margens não podem ser negativas")
+    reader = PdfReader(source)
+    selected = set(parse_pages(pages, len(reader.pages)))
+    writer = PdfWriter()
+    for number, page in enumerate(reader.pages, start=1):
+        writer.add_page(page)
+        if number not in selected:
+            continue
+        target = writer.pages[-1]
+        left, right, top, bottom = (value * MM for value in _unrotate(target.rotation % 360, *margins_mm))
+        box = target.cropbox
+        x0, x1 = float(box.left) + left, float(box.right) - right
+        y0, y1 = float(box.bottom) + bottom, float(box.top) - top
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError(f"as margens são maiores que a página {number}")
+        target.cropbox = RectangleObject((x0, y0, x1, y1))
+    return _write(writer, output_name)
+
+
+def _unrotate(rotation: int, left: float, right: float, top: float, bottom: float) -> tuple[float, ...]:
+    """Map margins seen on a rotated page to the page's own (unrotated) left, right, top, bottom."""
+    if rotation == 90:
+        return top, bottom, right, left
+    if rotation == 180:
+        return right, left, bottom, top
+    if rotation == 270:
+        return bottom, top, left, right
+    return left, right, top, bottom
+
+
+def unlock_pdf(source: Path, output_name: str, password: str) -> Path:
+    reader = PdfReader(source)
+    if not reader.is_encrypted:
+        raise ValueError("o PDF não está protegido por senha")
+    if not reader.decrypt(password):
+        raise ValueError("senha incorreta")
+    writer = PdfWriter()
+    writer.append(reader)
+    return _write(writer, output_name)
+
+
+def sign_pdf(source: Path, output_name: str, text: str, position: str, pages: str = "") -> Path:
+    """Stamp a visual signature (name and date). It is not a cryptographic digital signature."""
+    text = text.strip()
+    if not text:
+        raise ValueError("informe o texto da assinatura")
+    if position not in SIGNATURE_POSITIONS:
+        raise ValueError("posição da assinatura inválida")
+    reader = PdfReader(source)
+    selected = set(parse_pages(pages, len(reader.pages)))
+    writer = PdfWriter()
+    for number, page in enumerate(reader.pages, start=1):
+        writer.add_page(page)
+        if number in selected:
+            width, height = float(page.mediabox.width), float(page.mediabox.height)
+            overlay = PdfReader(_make_signature(width, height, text, position)).pages[0]
+            writer.pages[-1].merge_page(overlay)
+    return _write(writer, output_name)
+
+
+def compress_pdf(source: Path, output_name: str, level: str = "Recomendada") -> Path:
+    if level not in COMPRESSION_LEVELS:
+        raise ValueError("nível de compressão inválido")
+    with _open_unlocked(source) as document:
+        settings = COMPRESSION_LEVELS[level]
+        if settings:
+            threshold, target, quality = settings
+            document.rewrite_images(dpi_threshold=threshold, dpi_target=target, quality=quality)
+        data = document.tobytes(garbage=4, clean=True, deflate=True)
+    return _write_bytes(data, output_name)
+
+
+def repair_pdf(source: Path, output_name: str) -> Path:
+    """Reopen the PDF (MuPDF rebuilds broken references) and save a clean copy."""
+    with _open_unlocked(source) as document:
+        data = document.tobytes(garbage=4, clean=True, deflate=True)
+    return _write_bytes(data, output_name)
+
+
+def redact_pdf(source: Path, output_name: str, texts: str, pages: str = "") -> Path:
+    """Permanently remove every occurrence of the given texts (separated by ';') from the pages."""
+    terms = [term.strip() for term in texts.split(";") if term.strip()]
+    if not terms:
+        raise ValueError("informe o texto a ocultar")
+    found = 0
+    with _open_unlocked(source) as document:
+        for number in parse_pages(pages, document.page_count):
+            page = document[number - 1]
+            hits = 0
+            for term in terms:
+                for area in page.search_for(term):
+                    page.add_redact_annot(area, fill=(0, 0, 0))
+                    hits += 1
+            if hits:
+                page.apply_redactions()
+                found += hits
+        if not found:
+            raise ValueError("o texto não foi encontrado no PDF")
+        data = document.tobytes(garbage=4, deflate=True)
+    return _write_bytes(data, output_name)
+
+
+def compare_pdfs(first: Path, second: Path, output_name: str) -> Path:
+    """Write an HTML page with the text of both PDFs side by side, highlighting the differences."""
+    table = difflib.HtmlDiff(wrapcolumn=70).make_file(
+        _page_lines(first), _page_lines(second), first.name, second.name,
+        context=True, numlines=2, charset="utf-8",
+    )
+    with output_file(with_extension(output_name, ".html")) as (output, file):
+        file.write(table.encode("utf-8"))
+    return output
+
+
+def _page_lines(source: Path) -> list[str]:
+    lines: list[str] = []
+    for number, page in enumerate(PdfReader(source).pages, start=1):
+        lines.append(f"--- Página {number} ---")
+        lines.extend((page.extract_text() or "").splitlines())
+    return lines
+
+
+def _require(value: str, what: str) -> None:
+    if not value.strip():
+        raise ValueError(f"informe {what}")
+
+
+def _open_unlocked(source: Path):
+    import pymupdf
+
+    try:
+        document = pymupdf.open(source)
+    except pymupdf.FileDataError as exc:
+        raise ValueError("não foi possível ler o PDF; o arquivo pode estar muito danificado") from exc
+    if document.needs_pass:
+        document.close()
+        raise ValueError("o PDF está protegido por senha; desbloqueie-o primeiro")
+    return document
+
+
+def _write_bytes(data: bytes, output_name: str) -> Path:
+    with output_file(with_extension(output_name, ".pdf")) as (output, file):
+        file.write(data)
+    return output
+
+
 def _write(writer: PdfWriter, output_name: str) -> Path:
     with output_file(with_extension(output_name, ".pdf")) as (output, file):
         writer.write(file)
@@ -112,6 +302,30 @@ def _make_watermark(width: float, height: float, text: str) -> BytesIO:
     watermark.drawCentredString(0, 0, text)
     watermark.restoreState()
     watermark.save()
+    buffer.seek(0)
+    return buffer
+
+
+def _make_signature(width: float, height: float, text: str, position: str) -> BytesIO:
+    buffer = BytesIO()
+    stamp = canvas.Canvas(buffer, pagesize=(width, height))
+    margin = 36
+    stamp_width = max(120.0, stringWidth(text, "Helvetica-Oblique", 16) + 16)
+    if position.endswith("esquerda"):
+        x = margin
+    elif position.endswith("centro"):
+        x = (width - stamp_width) / 2
+    else:
+        x = width - margin - stamp_width
+    y = margin if position.startswith("Inferior") else height - margin - 32
+    stamp.setFont("Helvetica-Oblique", 16)
+    stamp.drawString(x + 8, y + 16, text)
+    stamp.setLineWidth(0.5)
+    stamp.line(x, y + 12, x + stamp_width, y + 12)
+    stamp.setFont("Helvetica", 8)
+    stamp.setFillGray(0.4)
+    stamp.drawString(x + 8, y, date.today().strftime("%d/%m/%Y"))
+    stamp.save()
     buffer.seek(0)
     return buffer
 

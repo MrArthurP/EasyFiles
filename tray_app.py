@@ -30,13 +30,18 @@ def build_menu(api: WebApi) -> pystray.Menu:
         api.quit()
         icon.stop()
 
-    category_items = [
-        pystray.MenuItem(
-            category.label,
-            pystray.Menu(*(pystray.MenuItem(OPERATIONS[op_id].label, open_operation(op_id)) for op_id in category.operations)),
-        )
-        for category in CATEGORIES
-    ]
+    def operation_items(operation_ids: tuple[str, ...]) -> list[pystray.MenuItem]:
+        return [pystray.MenuItem(OPERATIONS[op_id].label, open_operation(op_id)) for op_id in operation_ids]
+
+    def category_menu(category) -> pystray.Menu:
+        if len(category.groups) == 1:
+            return pystray.Menu(*operation_items(category.operations))
+        return pystray.Menu(*(
+            pystray.MenuItem(group.label, pystray.Menu(*operation_items(group.operations)))
+            for group in category.groups
+        ))
+
+    category_items = [pystray.MenuItem(category.label, category_menu(category)) for category in CATEGORIES]
     return pystray.Menu(
         # Clique esquerdo no ícone executa o item padrão; o clique direito abre o menu.
         pystray.MenuItem("Abrir EasyFiles", lambda icon, item: api.show(None), default=True),
