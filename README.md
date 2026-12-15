@@ -109,15 +109,16 @@ Para converter Word ou PowerPoint em PDF, instale o LibreOffice no Windows.
 Ele é executado localmente em segundo plano; as outras conversões não exigem
 o LibreOffice. O executável distribuído também precisa dele para essas operações.
 
-Para gerar o executável (`dist\ilovepdf.exe`, sem janela de console):
+Para gerar o executável (`dist\easyfiles.exe`, sem janela de console), sempre
+na pasta `dist` original:
 
 ```powershell
 py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name ilovepdf --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths convert tray_app.py
+py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths convert --distpath dist tray_app.py
 ```
 
-Gere novamente o executável após atualizar o código ou as dependências; o arquivo
-existente em `dist` não é atualizado automaticamente.
-O executável não precisa de Python instalado para ser usado. Como o PyInstaller
-cria a pasta `build\` e o arquivo `ilovepdf.spec`, apague-os depois, se quiser.
+Gere novamente o executável após atualizar o código ou as dependências. Feche o
+EasyFiles antes de gerar, pois o Windows não sobrescreve um `.exe` em uso.
+O executável não precisa de Python instalado para ser usado. O PyInstaller
+cria a pasta `build\` e o arquivo `easyfiles.spec`; apague-os depois, se quiser.
 
