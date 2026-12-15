@@ -91,27 +91,6 @@ def pdf_to_powerpoint(source: Path, name: str) -> Path:
     return output
 
 
-def pdf_to_excel(source: Path, name: str) -> Path:
-    """Each table found in the PDF becomes a sheet."""
-    import pymupdf
-    from openpyxl import Workbook
-
-    name = with_extension(name, ".xlsx")
-    workbook = Workbook()
-    workbook.remove(workbook.active)
-    with pymupdf.open(source) as document:
-        for number, page in enumerate(document, start=1):
-            for index, table in enumerate(page.find_tables().tables, start=1):
-                sheet = workbook.create_sheet(f"Pág {number} Tab {index}")
-                for row in table.extract():
-                    sheet.append([cell if cell is not None else "" for cell in row])
-    if not workbook.sheetnames:
-        raise ValueError("nenhuma tabela foi encontrada no PDF")
-    with output_file(name) as (output, file):
-        workbook.save(file)
-    return output
-
-
 def pdf_to_markdown(source: Path, name: str) -> Path:
     """Basic conversion: headings come from larger text, bold lines from the font weight."""
     import pymupdf

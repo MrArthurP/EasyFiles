@@ -1,0 +1,186 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pymupdf
+from docx import Document
+from openpyxl import load_workbook
+from PIL import Image
+from pptx import Presentation
+from pptx.util import Inches
+
+_ROOT = Path(__file__).resolve().parents[1]
+for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
+    sys.path.insert(0, str(_ROOT / _folder))
+import catalog
+import docx_operations
+import downloads
+import operations
+import pptx_operations
+
+
+class ExtractionTests(unittest.TestCase):
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.root = Path(self._temp.name)
+        self.out = self.root / "Downloads"
+        patcher = patch.object(downloads, "downloads_dir", return_value=self.out)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self._temp.cleanup)
+        self.picture = self.root / "figura.png"
+        Image.new("RGBA", (40, 30), (255, 0, 0, 128)).save(self.picture)  # half transparent
+
+    def _pdf(self) -> Path:
+        document = pymupdf.open()
+        page = document.new_page(width=300, height=300)
+        for row in range(2):
+            for column in range(2):
+                cell = pymupdf.Rect(40 + column * 100, 40 + row * 30, 140 + column * 100, 70 + row * 30)
+                page.draw_rect(cell)
+                page.insert_text((cell.x0 + 5, cell.y0 + 20), f"r{row}c{column}")
+        page.insert_image(pymupdf.Rect(40, 150, 140, 220), filename=str(self.picture))
+        document.new_page(width=300, height=300).insert_image(pymupdf.Rect(0, 0, 100, 75), filename=str(self.picture))
+        path = self.root / "entrada.pdf"
+        document.save(str(path))
+        document.close()
+        return path
+
+    def _docx(self) -> Path:
+        document = Document()
+        table = document.add_table(rows=2, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = "Título"
+        table.cell(1, 0).text = "a"
+        table.cell(1, 1).text = "b"
+        document.add_picture(str(self.picture))
+        document.add_picture(str(self.picture))
+        path = self.root / "entrada.docx"
+        document.save(path)
+        return path
+
+    def _pptx(self) -> Path:
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        table = slide.shapes.add_table(2, 2, Inches(1), Inches(1), Inches(4), Inches(1)).table
+        table.cell(0, 0).merge(table.cell(0, 1))
+        table.cell(0, 0).text = "Título"
+        table.cell(1, 0).text = "a"
+        table.cell(1, 1).text = "b"
+        slide.shapes.add_picture(str(self.picture), 0, Inches(4))
+        slide.shapes.add_picture(str(self.picture), Inches(3), Inches(4))  # the same picture twice
+        path = self.root / "entrada.pptx"
+        presentation.save(path)
+        return path
+
+    def test_pdf_tables_in_every_format(self):
+        pdf = self._pdf()
+        sheet = load_workbook(operations.extract_tables(pdf, "t", "xlsx")).worksheets[0]
+        self.assertEqual(sheet.title, "Pág 1 Tab 1")
+        self.assertEqual([[c.value for c in row] for row in sheet.iter_rows()], [["r0c0", "r0c1"], ["r1c0", "r1c1"]])
+
+        folder = operations.extract_tables(pdf, "csvs", "csv")
+        self.assertEqual((folder / "tabela_001.csv").read_text(encoding="utf-8-sig").split(), ["r0c0,r0c1", "r1c0,r1c1"])
+
+        data = json.loads(operations.extract_tables(pdf, "dados", "json").read_text(encoding="utf-8"))
+        self.assertEqual(data, [{"tabela": "Pág 1 Tab 1", "linhas": [["r0c0", "r0c1"], ["r1c0", "r1c1"]]}])
+
+    def test_tables_report_unknown_formats_and_missing_tables(self):
+        with self.assertRaisesRegex(ValueError, "formato inválido"):
+            operations.extract_tables(self._pdf(), "x", "pdf")
+        with self.assertRaisesRegex(ValueError, "nenhuma tabela"):
+            docx_operations.extract_tables(self.root_docx_without_tables(), "x", "json")
+        self.assertFalse(self.out.exists())
+
+    def root_docx_without_tables(self) -> Path:
+        path = self.root / "sem_tabelas.docx"
+        document = Document()
+        document.add_paragraph("só texto")
+        document.save(path)
+        return path
+
+    def test_word_and_powerpoint_tables_blank_out_merged_cells(self):
+        expected = [{"tabela": "", "linhas": [["Título", ""], ["a", "b"]]}]
+        for result, label in (
+            (docx_operations.extract_tables(self._docx(), "w", "json"), "Tabela 1"),
+            (pptx_operations.extract_tables(self._pptx(), "p", "json"), "Slide 1 Tab 1"),
+        ):
+            data = json.loads(result.read_text(encoding="utf-8"))
+            expected[0]["tabela"] = label
+            self.assertEqual(data, expected)
+
+    def test_pdf_images_keep_transparency_in_png_and_are_flattened_for_jpg(self):
+        pdf = self._pdf()
+        folder = operations.extract_images(pdf, "pngs", "png")
+        self.assertEqual([p.name for p in sorted(folder.iterdir())], ["imagem_001.png"])  # same picture on 2 pages
+        with Image.open(folder / "imagem_001.png") as image:
+            self.assertEqual(image.size, (40, 30))
+            self.assertEqual(image.mode, "RGBA")
+            self.assertLess(image.getpixel((5, 5))[3], 255)
+        jpgs = operations.extract_images(pdf, "jpgs", "jpg")
+        with Image.open(jpgs / "imagem_001.jpg") as image:
+            self.assertEqual(image.format, "JPEG")
+        with self.assertRaisesRegex(ValueError, "nenhuma imagem"):
+            operations.extract_images(self._pdf_without_images(), "nada", "png")
+
+    def _pdf_without_images(self) -> Path:
+        path = self.root / "texto.pdf"
+        document = pymupdf.open()
+        document.new_page().insert_text((40, 40), "só texto")
+        document.save(str(path))
+        document.close()
+        return path
+
+    def test_word_and_powerpoint_images(self):
+        word = docx_operations.extract_images(self._docx(), "w", "webp")
+        self.assertEqual(len(list(word.glob("*.webp"))), 1)  # python-docx reuses one part for the same file
+        slides = pptx_operations.extract_images(self._pptx(), "p", "bmp")
+        self.assertEqual([p.name for p in slides.iterdir()], ["imagem_001.bmp"])
+        with Image.open(slides / "imagem_001.bmp") as image:
+            self.assertEqual(image.mode, "RGB")
+
+    def test_catalog_operations_pass_format_and_names_through(self):
+        cases = {
+            "pdf_tables": (self._pdf(), {"format": "json", "pages": "1", "name": "a"}, "a.json"),
+            "word_tables": (self._docx(), {"format": "xlsx", "name": "b"}, "b.xlsx"),
+            "powerpoint_tables": (self._pptx(), {"format": "csv", "name": "c"}, "c"),
+            "pdf_images": (self._pdf(), {"format": "tiff", "pages": "", "folder": "d"}, "d"),
+            "word_images": (self._docx(), {"format": "png", "folder": "e"}, "e"),
+            "powerpoint_images": (self._pptx(), {"format": "jpg", "folder": "f"}, "f"),
+        }
+        for operation_id, (source, values, expected) in cases.items():
+            with self.subTest(operation=operation_id):
+                result = catalog.OPERATIONS[operation_id].run([source], values)
+                self.assertEqual(result.name, expected)
+
+
+    def test_extraction_commands_save_results_to_downloads(self):
+        import importlib
+        import io
+        from contextlib import redirect_stdout
+
+        pdf, docx, pptx = str(self._pdf()), str(self._docx()), str(self._pptx())
+        commands = [
+            ("extract_tables", [pdf, "a", "--format", "csv"]),
+            ("extract_images", [pdf, "b", "--format", "jpg"]),
+            ("word_extract_tables", [docx, "c", "--format", "json"]),
+            ("word_extract_images", [docx, "d"]),
+            ("powerpoint_extract_tables", [pptx, "e"]),
+            ("powerpoint_extract_images", [pptx, "f", "--format", "webp"]),
+        ]
+        for module_name, arguments in commands:
+            module = importlib.import_module(module_name)
+            with self.subTest(module=module_name), patch.object(
+                sys, "argv", [module_name, *arguments]
+            ), redirect_stdout(io.StringIO()) as output:
+                module.main()
+                self.assertIn(str(self.out), output.getvalue())
+        self.assertTrue((self.out / "a" / "tabela_001.csv").is_file())
+        self.assertTrue((self.out / "c.json").is_file())
+        self.assertTrue((self.out / "e.xlsx").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

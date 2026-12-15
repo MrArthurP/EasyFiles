@@ -202,9 +202,9 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(presentation.slide_width, 400 * 12700)
         self.assertEqual(len(presentation.slides[0].shapes), 1)
 
-    def test_pdf_to_excel_turns_tables_into_sheets_and_reports_when_there_are_none(self):
+    def test_pdf_tables_become_sheets_and_report_when_there_are_none(self):
         with self.assertRaisesRegex(ValueError, "nenhuma tabela"):
-            conversions.pdf_to_excel(self.source, "vazio")
+            operations.extract_tables(self.source, "vazio", "xlsx")
         table_pdf = self.root / "tabela.pdf"
         document = pymupdf.open()
         page = document.new_page(width=300, height=300)
@@ -217,7 +217,7 @@ class ConversionTests(unittest.TestCase):
         document.close()
         from openpyxl import load_workbook
 
-        sheet = load_workbook(conversions.pdf_to_excel(table_pdf, "tabela")).worksheets[0]
+        sheet = load_workbook(operations.extract_tables(table_pdf, "tabela", "xlsx")).worksheets[0]
         self.assertEqual([[cell.value for cell in row] for row in sheet.iter_rows()][0], ["r0c0", "r0c1"])
         self.assertEqual(sheet.max_row, 3)
 

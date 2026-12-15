@@ -4,12 +4,14 @@ Every function writes its result to the Downloads folder and returns the path cr
 Conversions to other file types (e.g. Word -> PDF) live in convert/conversions.py.
 """
 
+import re
 import sys
 from pathlib import Path
 from typing import Iterator
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.table import Table
@@ -18,6 +20,7 @@ from docx.text.paragraph import Paragraph
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_file, with_extension
+from extraction import load_images, save_images, save_tables
 from text_replace import replace_in_paragraph
 
 
@@ -30,8 +33,8 @@ def _open(source: Path) -> Document:
 def _paragraphs(container, seen: set) -> Iterator[Paragraph]:
     """Paragraphs of a body, header, footer or table cell, including nested tables."""
     for paragraph in container.paragraphs:
-        if id(paragraph._p) not in seen:
-            seen.add(id(paragraph._p))
+        if paragraph._p not in seen:  # keep the elements themselves: an id() could be reused by another proxy
+            seen.add(paragraph._p)
             yield paragraph
     for table in container.tables:
         for row in table.rows:
@@ -75,6 +78,33 @@ def extract_text(source: Path, output_name: str) -> Path:
     with output_file(with_extension(output_name, ".txt")) as (output, file):
         file.write("\n".join(lines).encode("utf-8"))
     return output
+
+
+def extract_tables(source: Path, output_name: str, fmt: str) -> Path:
+    document = _open(source)
+    tables = []
+    for index, table in enumerate(document.tables, start=1):
+        rows = []
+        for row in table.rows:
+            seen: set = set()
+            cells = []
+            for cell in row.cells:
+                cells.append("" if cell._tc in seen else cell.text)  # a merged cell repeats across columns
+                seen.add(cell._tc)
+            rows.append(cells)
+        tables.append((f"Tabela {index}", rows))
+    return save_tables(tables, output_name, fmt)
+
+
+def extract_images(source: Path, folder_name: str, fmt: str) -> Path:
+    document = _open(source)
+    parts = {rel.target_part.partname: rel.target_part for rel in document.part.rels.values() if rel.reltype == RT.IMAGE}
+    ordered = [parts[name] for name in sorted(parts, key=_natural)]  # image2 before image10
+    return save_images(load_images(part.blob for part in ordered), folder_name, fmt)
+
+
+def _natural(name) -> list:
+    return [int(piece) if piece.isdigit() else piece for piece in re.split(r"(\d+)", str(name))]
 
 
 def add_page_numbers(source: Path, output_name: str) -> Path:

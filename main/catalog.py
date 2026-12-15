@@ -13,6 +13,7 @@ import docx_operations
 import operations
 import pptx_operations
 from downloads import output_name
+from extraction import IMAGE_FORMATS, TABLE_FORMATS
 from operations import SIGNATURE_POSITIONS
 
 # Pages syntax shown by the "?" button next to the pages field.
@@ -28,6 +29,7 @@ DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
 
 PAGES_REQUIRED_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo"
+TABLE_FORMAT_HELP = "xlsx e json geram um arquivo\ncsv gera uma pasta, com um arquivo por tabela"
 ORDER_HELP = "Ex.: 3, 1, 2-4\nas páginas saem na ordem escrita; 5-1 inverte\npáginas não citadas são removidas"
 MARGINS_HELP = "Ex.: 10, 10, 5, 5\nesquerda, direita, superior, inferior (mm)\num só número vale para os quatro lados"
 
@@ -240,7 +242,31 @@ def _pdf_to_powerpoint(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _pdf_to_excel(paths: list[Path], values: dict[str, str]) -> Path:
-    return conversions.pdf_to_excel(paths[0], _name(values["name"]))
+    return operations.extract_tables(paths[0], _name(values["name"]), "xlsx")
+
+
+def _pdf_tables(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.extract_tables(paths[0], _name(values["name"]), values["format"], values["pages"])
+
+
+def _pdf_images(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.extract_images(paths[0], _name(values["folder"]), values["format"], values["pages"])
+
+
+def _word_tables(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.extract_tables(paths[0], _name(values["name"]), values["format"])
+
+
+def _word_images(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.extract_images(paths[0], _name(values["folder"]), values["format"])
+
+
+def _powerpoint_tables(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.extract_tables(paths[0], _name(values["name"]), values["format"])
+
+
+def _powerpoint_images(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.extract_images(paths[0], _name(values["folder"]), values["format"])
 
 
 def _pdf_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
@@ -253,6 +279,10 @@ def _html_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
 
 PAGES = Field("pages", "Páginas", "pages", help=PAGES_HELP)
 NAME_PDF = Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf")
+TABLE_FORMAT = Field("format", "Formato das tabelas", "choice", TABLE_FORMATS[0], TABLE_FORMATS, help=TABLE_FORMAT_HELP)
+TABLE_NAME = Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_tabelas")
+IMAGE_FORMAT = Field("format", "Formato das imagens", "choice", IMAGE_FORMATS[0], IMAGE_FORMATS)
+IMAGE_FOLDER = Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens")
 
 _OPERATION_LIST = (
     Operation(
@@ -373,7 +403,7 @@ _OPERATION_LIST = (
         _rotate,
     ),
     Operation(
-        "extract_text", "Extrair texto", "file-lines", "pdf", Pick(False, PDF_TYPES),
+        "extract_text", "Extrair texto do PDF", "file-lines", "pdf", Pick(False, PDF_TYPES),
         (PAGES, Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt")), _extract_text,
     ),
     Operation(
@@ -399,6 +429,30 @@ _OPERATION_LIST = (
         (PAGES, Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.pdf")), _page_numbers,
     ),
     Operation(
+        "pdf_tables", "Extrair tabelas do PDF", "table", "pdf", Pick(False, PDF_TYPES),
+        (TABLE_FORMAT, PAGES, TABLE_NAME), _pdf_tables,
+    ),
+    Operation(
+        "word_tables", "Extrair tabelas do Word", "table", "word", Pick(False, DOCX_TYPES),
+        (TABLE_FORMAT, TABLE_NAME), _word_tables,
+    ),
+    Operation(
+        "powerpoint_tables", "Extrair tabelas do PowerPoint", "table", "powerpoint", Pick(False, PPTX_TYPES),
+        (TABLE_FORMAT, TABLE_NAME), _powerpoint_tables,
+    ),
+    Operation(
+        "pdf_images", "Extrair imagens do PDF", "images", "pdf", Pick(False, PDF_TYPES),
+        (IMAGE_FORMAT, PAGES, IMAGE_FOLDER), _pdf_images,
+    ),
+    Operation(
+        "word_images", "Extrair imagens do Word", "images", "word", Pick(False, DOCX_TYPES),
+        (IMAGE_FORMAT, IMAGE_FOLDER), _word_images,
+    ),
+    Operation(
+        "powerpoint_images", "Extrair imagens do PowerPoint", "images", "powerpoint", Pick(False, PPTX_TYPES),
+        (IMAGE_FORMAT, IMAGE_FOLDER), _powerpoint_images,
+    ),
+    Operation(
         "pdf_to_png", "PDF para PNG", "file-image", "pdf", Pick(False, PDF_TYPES),
         (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_png,
     ),
@@ -420,7 +474,7 @@ _OPERATION_LIST = (
         _word_replace,
     ),
     Operation(
-        "word_extract_text", "Extrair texto", "file-lines", "word", Pick(False, DOCX_TYPES),
+        "word_extract_text", "Extrair texto do Word", "file-lines", "word", Pick(False, DOCX_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _word_extract_text,
     ),
     Operation(
@@ -441,7 +495,7 @@ _OPERATION_LIST = (
         _powerpoint_replace,
     ),
     Operation(
-        "powerpoint_extract_text", "Extrair texto", "file-lines", "powerpoint", Pick(False, PPTX_TYPES),
+        "powerpoint_extract_text", "Extrair texto do PowerPoint", "file-lines", "powerpoint", Pick(False, PPTX_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _powerpoint_extract_text,
     ),
     Operation(
@@ -475,6 +529,11 @@ CATEGORIES: tuple[Category, ...] = (
         Group("powerpoint", "PowerPoint", "file-powerpoint", (
             "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
         )),
+    )),
+    Category("extract", "Extrair", "box-open", "multi", (
+        Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables")),
+        Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images")),
+        Group("text", "Texto", "file-lines", ("extract_text", "word_extract_text", "powerpoint_extract_text")),
     )),
     Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
         Group("to_pdf", "Converter em PDF", "file-pdf", (
