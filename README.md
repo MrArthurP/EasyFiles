@@ -91,7 +91,8 @@ A engrenagem no topo da janela abre as **configurações**, onde é possível de
 cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
 texto digitando), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
 Windows) e, futuramente, o idioma. As preferências ficam em
-`%APPDATA%\EasyFiles\settings.json`. A linha colorida abaixo do título muda conforme
+`%APPDATA%\EasyFiles\settings.json`. O botão no canto inferior esquerdo da janela
+minimiza o app para a bandeja. A linha colorida abaixo do título muda conforme
 o tipo de arquivo (PDF vermelho, Word azul, PowerPoint laranja, conversões e
 operações com vários arquivos cinza). O botão **direito** do ícone na bandeja
 oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
