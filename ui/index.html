@@ -10,9 +10,14 @@
   <main id="card" class="card" data-color="pdf">
     <div class="accent"></div>
     <header class="topbar">
-      <button id="back" class="icon-btn" type="button" aria-label="Voltar"></button>
+      <div class="bar-side">
+        <button id="back" class="icon-btn" type="button" aria-label="Voltar"></button>
+      </div>
       <h1 id="title" class="title">EasyFiles</h1>
-      <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
+      <div class="bar-side end">
+        <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
+        <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar"></button>
+      </div>
     </header>
 
     <section id="view-main" class="view">
@@ -61,7 +66,6 @@
     </section>
 
     <p id="hint" class="hint"></p>
-    <button id="minimize" class="corner-btn" type="button" aria-label="Minimizar"></button>
   </main>
   <script src="app.js"></script>
 </body>

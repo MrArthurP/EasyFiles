@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
-for _folder in ("main", "pdf", "convert"):
+for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
     sys.path.insert(0, str(_ROOT / _folder))
 import catalog
 from catalog import CATEGORIES, OPERATIONS, form_fields
