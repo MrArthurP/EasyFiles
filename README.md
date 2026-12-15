@@ -75,29 +75,27 @@ py -3.10 tray_app.py
 ```
 
 O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Clique
-com o botão **esquerdo** para abrir uma janela com ícones coloridos de PDF,
-Word, PowerPoint e Conversor; passe o mouse sobre um ícone para ver o nome
-("PDF", "Word", etc.) e clique para entrar na categoria. Dentro dela, cada
-operação também aparece como um ícone colorido (mesma cor do tipo de arquivo
-da categoria; cinza para operações que combinam vários arquivos, como
-"Juntar PDFs" e "Imagens para PDF"). Os ícones ficam em duas colunas, a janela
-abre com uma animação de transição e tem cantos arredondados. Ao passar o mouse
-sobre um ícone, ele sobe e o nome da função aparece digitado. Nas operações de PDF
-que aceitam páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas);
-o **?** ao lado mostra essa dica. Enquanto um arquivo é processado, uma janela
-**Processando** mostra uma barra animada até o fim da operação. A engrenagem no
-topo da janela abre as **configurações**, onde é possível desligar cada animação
-(subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e texto
-digitando). Cada configuração mostra a descrição à esquerda e "ligada" ou
-"desligada" à direita, com "desligada" em cor mais apagada. Também é possível
-escolher a **Pasta de downloads** (o padrão é a pasta Downloads do Windows). As
-preferências ficam em `%APPDATA%\EasyFiles\settings.json`. A linha vermelha abaixo
-do título muda de cor conforme o tipo de arquivo escolhido (PDF vermelho, Word
-azul, PowerPoint laranja, conversões e operações com vários arquivos cinza). O botão
-**direito** do ícone na bandeja
-oferece as mesmas categorias em formato de menu de texto tradicional. Escolha
-a operação, selecione os arquivos e informe o nome de saída. Em **Sair**, o
-app é encerrado.
+com o botão **esquerdo** para abrir a janela, que sobe com animação. A interface
+é feita em HTML e CSS (`ui/`) e exibida com **pywebview**, usando o WebView2 do
+Windows; ele já vem instalado no Windows 10/11 atualizados. A janela mostra
+ícones coloridos de PDF, Word, PowerPoint e Conversor (ícones da Font Awesome);
+passe o mouse sobre um ícone para subi-lo e ver o nome da função digitado. Clique
+para entrar na categoria. Dentro dela, cada operação também aparece como um ícone
+colorido (mesma cor do tipo de arquivo; cinza para operações que combinam vários
+arquivos, como "Juntar PDFs" e "Imagens para PDF"). Nas operações de PDF que aceitam
+páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas); o **?** ao
+lado mostra essa dica. Em **Girar**, escolha 90, 180 ou 270 graus. Enquanto um arquivo
+é processado, uma barra de progresso mostra o andamento. Use as setas para voltar.
+
+A engrenagem no topo da janela abre as **configurações**, onde é possível desligar
+cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
+texto digitando), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
+Windows) e, futuramente, o idioma. As preferências ficam em
+`%APPDATA%\EasyFiles\settings.json`. A linha colorida abaixo do título muda conforme
+o tipo de arquivo (PDF vermelho, Word azul, PowerPoint laranja, conversões e
+operações com vários arquivos cinza). O botão **direito** do ícone na bandeja
+oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
+encerrado.
 
 O conversor oferece PDF para PNG, imagens para PDF, PDF para Word (`.docx`),
 Word (`.doc` ou `.docx`) para PDF e PowerPoint (`.ppt` ou `.pptx`) para PDF.
@@ -115,7 +113,7 @@ Para gerar o executável (`dist\ilovepdf.exe`, sem janela de console):
 
 ```powershell
 py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name ilovepdf --icon assets\EF.ico --add-data "assets;assets" --paths main --paths pdf --paths convert tray_app.py
+py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name ilovepdf --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths convert tray_app.py
 ```
 
 Gere novamente o executável após atualizar o código ou as dependências; o arquivo

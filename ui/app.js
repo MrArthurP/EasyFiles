@@ -1,0 +1,390 @@
+/* EasyFiles interface: screens, navigation and calls to the Python bridge (window.pywebview.api). */
+
+// Colors by file type: the card's top line and the icons take them.
+const COLORS = {
+  pdf: "#E5484D",
+  word: "#3B82F6",
+  powerpoint: "#F97316",
+  multi: "#9CA3AF",
+};
+
+// Font Awesome 6 Free (solid) codepoints for the icon names used by main/catalog.py.
+const ICONS = {
+  "arrow-left": "f060",
+  "arrow-right-arrow-left": "f0ec",
+  "circle-check": "f058",
+  "circle-question": "f059",
+  "droplet": "f043",
+  "file-export": "f56e",
+  "file-image": "f1c5",
+  "file-lines": "f15c",
+  "file-pdf": "f1c1",
+  "file-powerpoint": "f1c4",
+  "file-word": "f1c2",
+  "folder-open": "f07c",
+  "gear": "f013",
+  "images": "f302",
+  "list-ol": "f0cb",
+  "lock": "f023",
+  "object-group": "f247",
+  "rotate-right": "f2f9",
+  "scissors": "f0c4",
+  "triangle-exclamation": "f071",
+};
+
+// Settings shown in the Configurações screen, with the body class that turns each animation off.
+const SETTINGS = [
+  ["window_animation", "Subir a janela", "no-window-anim"],
+  ["icon_appear_animation", "Ícones pulando ao abrir", "no-appear-anim"],
+  ["icon_hover_animation", "Ícones ao passar o mouse", "no-hover-anim"],
+  ["tooltip_typing_animation", "Texto digitando", "no-typing-anim"],
+];
+
+const $ = (id) => document.getElementById(id);
+const card = $("card");
+const state = { view: "main", op: null, paths: [], parent: "main", category: null, poll: null };
+let api = null;
+let catalog = [];
+let operations = {};
+let typeTimer = null;
+
+function setIcon(element, name) {
+  element.textContent = String.fromCodePoint(parseInt(ICONS[name], 16));
+}
+
+function fit() {
+  requestAnimationFrame(() => {
+    if (api) api.fit(card.offsetWidth, card.offsetHeight);
+  });
+}
+
+function showView(view) {
+  for (const name of ["main", "category", "settings", "form", "progress", "result"]) {
+    $(`view-${name}`).classList.toggle("hidden", name !== view);
+  }
+  state.view = view;
+  clearHint();
+}
+
+function setHeader(title, color, { back = false, gear = false } = {}) {
+  $("title").textContent = title;
+  card.dataset.color = color;
+  card.style.setProperty("--accent", COLORS[color] || COLORS.multi);
+  $("back").disabled = !back;
+  $("gear").disabled = !gear;
+}
+
+function tile(label, icon, color, index, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "tile pop";
+  button.style.setProperty("--c", COLORS[color] || COLORS.multi);
+  button.style.setProperty("--i", index);
+  button.setAttribute("aria-label", label);
+  setIcon(button, icon);
+  button.addEventListener("mouseenter", () => typeHint(label));
+  button.addEventListener("mouseleave", clearHint);
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+// Types the text under the grid one letter at a time (or shows it at once when the setting is off).
+function typeHint(text) {
+  clearInterval(typeTimer);
+  const hint = $("hint");
+  if (document.body.classList.contains("no-typing-anim")) {
+    hint.textContent = text;
+    return;
+  }
+  hint.textContent = "";
+  let index = 0;
+  typeTimer = setInterval(() => {
+    index += 1;
+    hint.textContent = text.slice(0, index);
+    if (index >= text.length) clearInterval(typeTimer);
+  }, 22);
+}
+
+function clearHint() {
+  clearInterval(typeTimer);
+  $("hint").textContent = "";
+}
+
+// ----- main and category screens -----
+
+function renderMain() {
+  const grid = $("grid");
+  grid.innerHTML = "";
+  catalog.forEach((category, index) => {
+    grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
+  });
+  setHeader("EasyFiles", "multi", { gear: true });
+  showView("main");
+  fit();
+}
+
+function openCategory(category) {
+  // A category with a single operation (Word, PowerPoint) goes straight to its file picker.
+  if (category.operations.length === 1) {
+    beginOperation(category.operations[0], "main", null);
+    return;
+  }
+  const grid = $("cat-grid");
+  grid.innerHTML = "";
+  category.operations.forEach((op, index) => {
+    grid.append(tile(op.label, op.icon, op.color, index, () => beginOperation(op, "category", category)));
+  });
+  state.category = category;
+  setHeader(category.label, category.color, { back: true });
+  showView("category");
+  fit();
+}
+
+function returnTo() {
+  if (state.parent === "category" && state.category) {
+    openCategory(state.category);
+  } else {
+    renderMain();
+  }
+}
+
+function goBack() {
+  if (state.view === "form") {
+    returnTo();
+  } else if (state.view === "category" || state.view === "settings") {
+    renderMain();
+  }
+}
+
+// ----- operations: file picker, form, progress and result -----
+
+async function beginOperation(op, parent, category) {
+  state.op = op;
+  state.parent = parent;
+  state.category = category;
+  const paths = await api.pick(op.id);
+  if (!paths.length) {
+    returnTo();
+    return;
+  }
+  state.paths = paths;
+  const fields = await api.form(op.id, paths);
+  renderForm(op, paths, fields);
+  setHeader(op.label, op.color, { back: true });
+  showView("form");
+  fit();
+}
+
+function renderForm(op, paths, fields) {
+  const box = $("fields");
+  box.innerHTML = "";
+  $("error").textContent = "";
+
+  const info = document.createElement("p");
+  info.className = "files";
+  info.textContent = paths.length === 1
+    ? paths[0].split(/[\\/]/).pop()
+    : `${paths.length} arquivos selecionados`;
+  box.append(info);
+
+  for (const field of fields) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "field";
+
+    const labelRow = document.createElement("div");
+    labelRow.className = "field-label";
+    const text = document.createElement("span");
+    text.textContent = field.label;
+    labelRow.append(text);
+    wrapper.append(labelRow);
+
+    let helpBox = null;
+    if (field.help) {
+      const helpButton = document.createElement("button");
+      helpButton.type = "button";
+      helpButton.className = "help-btn";
+      helpButton.setAttribute("aria-label", "Como preencher");
+      setIcon(helpButton, "circle-question");
+      helpButton.addEventListener("click", () => {
+        helpBox.classList.toggle("open");
+        fit();
+      });
+      labelRow.append(helpButton);
+      helpBox = document.createElement("div");
+      helpBox.className = "help-box";
+      helpBox.textContent = field.help;
+      wrapper.append(helpBox);
+    }
+
+    let control;
+    if (field.kind === "choice") {
+      control = document.createElement("select");
+      for (const option of field.options) {
+        const item = document.createElement("option");
+        item.value = option;
+        item.textContent = option;
+        control.append(item);
+      }
+      control.value = field.value;
+    } else {
+      control = document.createElement("input");
+      control.type = field.kind === "password" ? "password" : "text";
+      control.value = field.value;
+      if (field.kind === "pages") control.placeholder = "1, 2-3, 6";
+    }
+    control.dataset.key = field.key;
+    wrapper.append(control);
+    box.append(wrapper);
+  }
+}
+
+async function runOperation(values) {
+  const started = await api.start(state.op.id, state.paths, values);
+  if (!started) {
+    $("error").textContent = "Já existe um processo em andamento.";
+    return;
+  }
+  setHeader(state.op.label, state.op.color);
+  $("progress-text").textContent = "Processando…";
+  showView("progress");
+  fit();
+  pollJob();
+}
+
+// Waits for the background job; keeps the progress screen at least 800 ms so it never just flashes.
+function pollJob() {
+  clearInterval(state.poll);
+  const started = Date.now();
+  state.poll = setInterval(async () => {
+    const job = await api.job_status();
+    if (job.state === "running") return;
+    clearInterval(state.poll);
+    const wait = Math.max(0, 800 - (Date.now() - started));
+    setTimeout(() => showResult(job), wait);
+  }, 150);
+}
+
+function showResult(job) {
+  const icon = $("result-icon");
+  const text = $("result-text");
+  if (job.state === "done") {
+    setIcon(icon, "circle-check");
+    icon.style.color = "#4ADE80";
+    text.textContent = `Arquivo salvo em:\n${job.path}`;
+  } else {
+    setIcon(icon, "triangle-exclamation");
+    icon.style.color = "#F87171";
+    text.textContent = job.message || "Não foi possível concluir.";
+  }
+  setHeader(state.op.label, state.op.color);
+  showView("result");
+  fit();
+}
+
+// ----- settings -----
+
+async function openSettings() {
+  const data = await api.get_settings();
+  const list = $("setting-list");
+  list.innerHTML = "";
+  for (const [key, label, bodyClass] of SETTINGS) {
+    const on = Boolean(data.settings[key]);
+    const row = document.createElement("div");
+    row.className = "row";
+
+    const name = document.createElement("span");
+    name.className = "label";
+    name.textContent = label;
+
+    const right = document.createElement("div");
+    right.className = "right";
+    const state_text = document.createElement("span");
+    state_text.className = "state";
+
+    const switchLabel = document.createElement("label");
+    switchLabel.className = "switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = on;
+    const slider = document.createElement("span");
+    slider.className = "slider";
+    switchLabel.append(input, slider);
+
+    const paint = (checked) => {
+      state_text.textContent = checked ? "Ligado" : "Desligado";
+      state_text.classList.toggle("off", !checked);
+    };
+    paint(on);
+    input.addEventListener("change", async () => {
+      paint(input.checked);
+      document.body.classList.toggle(bodyClass, !input.checked);
+      await api.set_setting(key, input.checked);
+    });
+    document.body.classList.toggle(bodyClass, !on);
+
+    right.append(state_text, switchLabel);
+    row.append(name, right);
+    list.append(row);
+  }
+  $("folder-path").textContent = data.download_dir;
+  setHeader("Configurações", "multi", { back: true });
+  showView("settings");
+  fit();
+}
+
+async function pickFolder() {
+  const folder = await api.pick_download_dir();
+  if (folder) {
+    $("folder-path").textContent = folder;
+    fit();
+  }
+}
+
+// ----- entry points -----
+
+// Called by the tray menu (through WebApi.show): opens the operation, or the main screen when no operation is given.
+window.openFrom = async (opId) => {
+  await booted;
+  card.classList.remove("rise");
+  void card.offsetWidth; // restart the slide-up animation
+  card.classList.add("rise");
+  if (opId && operations[opId]) {
+    beginOperation(operations[opId], "main", null);
+  } else {
+    renderMain();
+  }
+};
+
+const ready = new Promise((resolve) => {
+  if (window.pywebview && window.pywebview.api) {
+    resolve(window.pywebview.api);
+  } else {
+    window.addEventListener("pywebviewready", () => resolve(window.pywebview.api));
+  }
+});
+
+const booted = ready.then(async (bridge) => {
+  api = bridge;
+  catalog = await api.get_catalog();
+  for (const category of catalog) {
+    for (const op of category.operations) operations[op.id] = op;
+  }
+  $("back").addEventListener("click", goBack);
+  $("gear").addEventListener("click", openSettings);
+  $("cancel").addEventListener("click", returnTo);
+  $("close-result").addEventListener("click", () => api.hide_window());
+  $("pick-folder").addEventListener("click", pickFolder);
+  $("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const values = {};
+    for (const control of event.target.querySelectorAll("[data-key]")) {
+      values[control.dataset.key] = control.value;
+    }
+    runOperation(values);
+  });
+  window.addEventListener("blur", () => api.on_blur());
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") api.hide_window();
+  });
+  renderMain();
+});
