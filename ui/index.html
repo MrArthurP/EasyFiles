@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EasyFiles</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="card" class="card" data-color="pdf">
+    <div class="accent"></div>
+    <header class="topbar">
+      <button id="back" class="icon-btn" type="button" aria-label="Voltar"></button>
+      <h1 id="title" class="title">EasyFiles</h1>
+      <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
+    </header>
+
+    <section id="view-main" class="view">
+      <div id="grid" class="grid"></div>
+    </section>
+
+    <section id="view-category" class="view hidden">
+      <div id="cat-grid" class="grid"></div>
+    </section>
+
+    <section id="view-settings" class="view hidden">
+      <div id="setting-list" class="list"></div>
+      <div class="row column">
+        <div class="row-top">
+          <span class="label">Pasta de downloads</span>
+          <button id="pick-folder" class="icon-btn" type="button" aria-label="Escolher pasta"></button>
+        </div>
+        <span id="folder-path" class="path"></span>
+      </div>
+    </section>
+
+    <section id="view-form" class="view hidden">
+      <form id="form" autocomplete="off">
+        <div id="fields"></div>
+        <p id="error" class="error"></p>
+        <div class="actions">
+          <button id="cancel" class="btn ghost" type="button">Cancelar</button>
+          <button class="btn primary" type="submit">Executar</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="view-progress" class="view hidden">
+      <p id="progress-text" class="message">Processando…</p>
+      <div class="progress"><div class="progress-fill"></div></div>
+    </section>
+
+    <section id="view-result" class="view hidden">
+      <div class="result">
+        <i id="result-icon" class="fa result-icon"></i>
+        <p id="result-text" class="message"></p>
+      </div>
+      <div class="actions">
+        <button id="close-result" class="btn primary" type="button">Fechar</button>
+      </div>
+    </section>
+
+    <p id="hint" class="hint"></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
