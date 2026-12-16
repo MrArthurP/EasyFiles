@@ -86,15 +86,35 @@ function showView(view) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
+  $(`view-${view}`).scrollTop = 0;
   clearHint();
 }
 
-function setHeader(title, color, { back = false, gear = false } = {}) {
+function setHeader(title, color, { back = false, gear = false, depth = 0 } = {}) {
   $("title").textContent = title;
   card.dataset.color = color;
   card.style.setProperty("--accent", COLORS[color] || COLORS.multi);
   $("back").disabled = !back;
   $("gear").disabled = !gear;
+  const indicator = $("navigation-depth");
+  indicator.replaceChildren();
+  for (let index = 0; index < depth; index++) {
+    const dot = document.createElement("span");
+    dot.classList.toggle("active", index === depth - 1);
+    indicator.append(dot);
+  }
+  if (depth > 0) {
+    indicator.setAttribute("aria-label", `Nível de navegação: ${depth}`);
+    indicator.removeAttribute("aria-hidden");
+  } else {
+    indicator.removeAttribute("aria-label");
+    indicator.setAttribute("aria-hidden", "true");
+  }
+}
+
+function operationDepth() {
+  if (state.parent !== "category" || !state.category) return 1;
+  return state.category.groups.length > 1 ? 3 : 2;
 }
 
 function tile(label, icon, color, index, onClick) {
@@ -159,7 +179,7 @@ function openCategory(category) {
   });
   state.category = category;
   state.group = null;
-  setHeader(category.label, category.color, { back: true });
+  setHeader(category.label, category.color, { back: true, depth: 1 });
   showView("category");
   fit();
 }
@@ -177,7 +197,9 @@ function openGroup(category, group) {
   });
   state.category = category;
   state.group = group;
-  setHeader(category.groups.length > 1 ? group.label : category.label, category.color, { back: true });
+  setHeader(category.groups.length > 1 ? group.label : category.label, category.color, {
+    back: true, depth: category.groups.length > 1 ? 2 : 1,
+  });
   showView("category");
   fit();
 }
@@ -215,7 +237,7 @@ async function beginOperation(op, parent, category, group) {
   state.paths = paths;
   const fields = await api.form(op.id, paths);
   renderForm(op, paths, fields);
-  setHeader(op.label, op.color, { back: true });
+  setHeader(op.label, op.color, { back: true, depth: operationDepth() });
   showView("form");
   fit();
 }
@@ -289,7 +311,7 @@ async function runOperation(values) {
     $("error").textContent = "Já existe um processo em andamento.";
     return;
   }
-  setHeader(state.op.label, state.op.color);
+  setHeader(state.op.label, state.op.color, { depth: operationDepth() });
   $("progress-text").textContent = "Processando…";
   showView("progress");
   fit();
@@ -312,6 +334,10 @@ function pollJob() {
 function showResult(job) {
   const icon = $("result-icon");
   const text = $("result-text");
+  const canOpen = job.state === "done" && Boolean(job.path);
+  $("open-error").textContent = "";
+  $("open-result").classList.toggle("hidden", !canOpen);
+  $("close-result").className = canOpen ? "btn ghost" : "btn primary";
   if (job.state === "done") {
     setIcon(icon, "circle-check");
     icon.style.color = "#4ADE80";
@@ -321,7 +347,7 @@ function showResult(job) {
     icon.style.color = "#F87171";
     text.textContent = job.message || "Não foi possível concluir.";
   }
-  setHeader(state.op.label, state.op.color);
+  setHeader(state.op.label, state.op.color, { depth: operationDepth() });
   showView("result");
   fit();
 }
@@ -372,7 +398,7 @@ async function openSettings() {
     list.append(row);
   }
   $("folder-path").textContent = data.download_dir;
-  setHeader("Configurações", "multi", { back: true });
+  setHeader("Configurações", "multi", { back: true, depth: 1 });
   showView("settings");
   fit();
 }
@@ -425,6 +451,14 @@ const booted = ready.then(async (bridge) => {
   $("minimize").addEventListener("click", () => api.hide_window());
   $("cancel").addEventListener("click", returnTo);
   $("close-result").addEventListener("click", () => api.hide_window());
+  $("open-result").addEventListener("click", async () => {
+    $("open-error").textContent = "";
+    try {
+      await api.open_result();
+    } catch (error) {
+      $("open-error").textContent = `Não foi possível abrir o resultado: ${error.message || error}`;
+    }
+  });
   $("pick-folder").addEventListener("click", pickFolder);
   $("form").addEventListener("submit", (event) => {
     event.preventDefault();

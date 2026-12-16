@@ -2,6 +2,7 @@
 
 import ctypes
 import json
+import os
 import sys
 import threading
 from contextlib import contextmanager
@@ -160,6 +161,15 @@ class WebApi:
     def job_status(self) -> dict:
         with self._lock:
             return dict(self._job)
+
+    def open_result(self) -> None:
+        with self._lock:
+            if self._job.get("state") != "done" or not self._job.get("path"):
+                raise ValueError("Não há resultado disponível para abrir.")
+            path = Path(self._job["path"])
+        if not path.exists():
+            raise FileNotFoundError(f"O resultado não foi encontrado: {path}")
+        os.startfile(path)
 
     def _work(self, operation, paths: list[str], values: dict[str, str]) -> None:
         try:

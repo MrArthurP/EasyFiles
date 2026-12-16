@@ -49,6 +49,9 @@ select {
 .card {
   position: relative;
   width: 260px;
+  height: 388px;
+  display: flex;
+  flex-direction: column;
   padding: 16px 16px 10px;
   background: var(--panel);
   border-radius: 12px;
@@ -75,7 +78,40 @@ select {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
+  flex: none;
+}
+
+.navigation-depth {
+  height: 12px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.navigation-depth span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4F5361;
+}
+
+.navigation-depth span.active {
+  background: var(--accent);
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+#view-main,
+#view-category {
+  overflow: visible;
 }
 
 .bar-side {
@@ -128,6 +164,10 @@ select {
   visibility: hidden;
 }
 
+#gear:disabled {
+  display: none;
+}
+
 .fa {
   font-family: "FA";
   font-weight: 900;
@@ -143,6 +183,7 @@ select {
   grid-template-columns: repeat(2, 88px);
   justify-content: center;
   gap: 14px 16px;
+  padding-top: 4px;
 }
 
 .tile {
@@ -331,6 +372,10 @@ select {
   font-size: 12px;
 }
 
+.error:empty {
+  display: none;
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -343,6 +388,7 @@ select {
   border-radius: 10px;
   font: inherit;
   cursor: pointer;
+  transition: background 0.15s ease, filter 0.15s ease;
 }
 
 .btn.primary {
@@ -352,10 +398,18 @@ select {
   font-weight: 600;
 }
 
+.btn.primary:hover {
+  filter: brightness(1.08);
+}
+
 .btn.ghost {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text);
+}
+
+.btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 /* ----- progress and result ----- */
@@ -399,11 +453,35 @@ select {
   white-space: pre-line;
 }
 
+#view-progress:not(.hidden),
+#view-result:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+}
+
+#view-progress:not(.hidden) {
+  justify-content: center;
+}
+
+#view-result:not(.hidden) .result {
+  margin-top: auto;
+}
+
+#view-result:not(.hidden) .actions {
+  justify-content: center;
+  margin-bottom: auto;
+}
+
+#open-error {
+  text-align: center;
+}
+
 /* ----- hint line: typed text under the grid, always reserves its height ----- */
 
 .hint {
   height: 18px;
-  margin: 12px 0 0;
+  flex: none;
+  margin: 8px 0 0;
   overflow: hidden;
   color: var(--muted);
   font-size: 12px;
