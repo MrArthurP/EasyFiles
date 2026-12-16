@@ -107,6 +107,9 @@ arquivos, como "Juntar PDFs" e "Imagens para PDF"). Nas operações de PDF que a
 páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas); o **?** ao
 lado mostra essa dica. Em **Girar**, escolha 90, 180 ou 270 graus. Enquanto um arquivo
 é processado, uma barra de progresso mostra o andamento. Use as setas para voltar.
+As telas mantêm o tamanho da janela principal; quando necessário, role o conteúdo.
+Os pontos abaixo do título indicam a profundidade da navegação. Ao concluir uma
+operação, use **Abrir** para abrir o arquivo ou a pasta gerada no aplicativo padrão.
 
 A engrenagem no topo da janela abre as **configurações**, onde é possível desligar
 cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e

@@ -19,6 +19,7 @@
         <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar"></button>
       </div>
     </header>
+    <div id="navigation-depth" class="navigation-depth" aria-label="Nível de navegação"></div>
 
     <section id="view-main" class="view">
       <div id="grid" class="grid"></div>
@@ -60,8 +61,10 @@
         <i id="result-icon" class="fa result-icon"></i>
         <p id="result-text" class="message"></p>
       </div>
+      <p id="open-error" class="error" role="alert"></p>
       <div class="actions">
-        <button id="close-result" class="btn primary" type="button">Fechar</button>
+        <button id="close-result" class="btn ghost" type="button">Fechar</button>
+        <button id="open-result" class="btn primary hidden" type="button">Abrir</button>
       </div>
     </section>
 
