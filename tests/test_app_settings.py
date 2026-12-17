@@ -13,9 +13,20 @@ import app_settings
 class AppSettingsTests(unittest.TestCase):
     def test_saved_settings_are_loaded_back(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
-            app_settings.save({**app_settings.DEFAULTS, "window_animation": False})
-            self.assertFalse(app_settings.load()["window_animation"])
-            self.assertTrue(app_settings.load()["icon_hover_animation"])
+            app_settings.save({**app_settings.DEFAULTS, "window_animation": False, "icon_size": 64})
+            loaded = app_settings.load()
+            self.assertFalse(loaded["window_animation"])
+            self.assertTrue(loaded["icon_hover_animation"])
+            self.assertEqual(loaded["icon_size"], 64)
+
+    def test_icon_size_is_clamped_to_bounds_and_ignores_booleans(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            app_settings.save({"icon_size": 10})
+            self.assertEqual(app_settings.load()["icon_size"], app_settings.MIN_ICON_SIZE)
+            app_settings.save({"icon_size": 999})
+            self.assertEqual(app_settings.load()["icon_size"], app_settings.MAX_ICON_SIZE)
+            app_settings.save({"icon_size": True})
+            self.assertEqual(app_settings.load()["icon_size"], app_settings.DEFAULT_ICON_SIZE)
 
     def test_corrupt_file_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):

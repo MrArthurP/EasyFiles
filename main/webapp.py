@@ -189,13 +189,23 @@ class WebApi:
             folder = ""
         return {
             "settings": app_settings.load(),
+            "icon_size_bounds": {
+                "min": app_settings.MIN_ICON_SIZE,
+                "max": app_settings.MAX_ICON_SIZE,
+                "default": app_settings.DEFAULT_ICON_SIZE,
+            },
             "download_dir": folder,
             "custom_download_dir": app_settings.download_dir() is not None,
         }
 
-    def set_setting(self, key: str, value: bool) -> None:
+    def set_setting(self, key: str, value: bool | int) -> None:
         if key not in app_settings.DEFAULTS:
             raise ValueError(f"configuração desconhecida: {key}")
+        if key == "icon_size":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("tamanho de ícone inválido")
+            app_settings.save({key: app_settings.clamp_icon_size(round(value))})
+            return
         app_settings.save({key: bool(value)})
 
     def pick_download_dir(self) -> str:
@@ -218,7 +228,12 @@ class WebApi:
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".ttf": "font/ttf", ".js": "text/javascript"}
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".ttf": "font/ttf",
+        ".js": "text/javascript",
+        ".ico": "image/x-icon",
+    }
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - base class signature
         pass

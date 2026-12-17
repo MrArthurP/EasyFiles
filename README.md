@@ -8,7 +8,7 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
   arquivos, gravação em Downloads, gravação de tabelas e imagens extraídas,
   configurações, catálogo de operações e a janela do app).
 - `pdf/` — scripts e operações focados em PDF: organizar (juntar, dividir, remover,
-  extrair e reordenar páginas), otimizar (comprimir, reparar), editar (girar, numerar
+  extrair e reordenar páginas), otimizar (comprimir, reparar, OCR PDF), editar (girar, numerar
   páginas, marca d'água, recortar) e segurança (proteger, desbloquear, assinar,
   ocultar texto, comparar), além de extrair texto.
 - `word/` — scripts e operações focados em Word `.docx` (substituir texto,
@@ -113,7 +113,8 @@ operação, use **Abrir** para abrir o arquivo ou a pasta gerada no aplicativo p
 
 A engrenagem no topo da janela abre as **configurações**, onde é possível desligar
 cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
-texto digitando), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
+texto digitando), ajustar o **Tamanho dos ícones** (com controle deslizante entre
+48 px e 96 px e pré-visualização em tamanho real com a logo do app), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
 Windows) e, futuramente, o idioma. As preferências ficam em
 `%APPDATA%\EasyFiles\settings.json`. O botão de minimizar, ao lado da engrenagem no
 canto superior direito, esconde o app na bandeja. A linha colorida abaixo do título muda conforme
@@ -150,11 +151,14 @@ saem vazias nas posições repetidas. PDF para Excel (no Conversor) usa o mesmo 
 Em **Organizar**, "Organizar páginas" aceita a nova ordem escrita (`3, 1, 2-4`; `5-1`
 inverte; páginas não citadas são removidas). **Comprimir** tem os níveis Baixa (só
 otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
+**OCR PDF** (em **Otimizar**, usando **RapidOCR** localmente) adiciona uma camada de
+texto pesquisável e selecionável a PDFs digitalizados sem alterar a aparência das páginas;
+é possível pular páginas que já têm texto ou forçar OCR em todas.
 **Recortar** corta margens em milímetros (esquerda, direita, superior, inferior).
 **Assinar** carimba um texto e a data (assinatura visual, não criptográfica).
 **Ocultar texto** remove definitivamente os trechos informados (separados por `;`).
 **Comparar** gera uma página HTML com os textos de dois PDFs lado a lado.
-Não estão incluídos: recursos de IA (resumir e traduzir), OCR, digitalizar, PDF para PDF/A
+Não estão incluídos: recursos de IA (resumir e traduzir), digitalizar, PDF para PDF/A
 (precisa do Ghostscript), editar PDF e formulários.
 
 Para converter Word, PowerPoint ou Excel em PDF, instale o LibreOffice no Windows.
@@ -166,7 +170,7 @@ na pasta `dist` original:
 
 ```powershell
 py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
+py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --collect-all rapidocr --collect-all onnxruntime --exclude-module tensorflow --exclude-module keras --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
 ```
 
 Gere novamente o executável após atualizar o código ou as dependências. Feche o

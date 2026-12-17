@@ -15,6 +15,7 @@ const ICONS = {
   "arrow-right-arrow-left": "f0ec",
   "arrow-up-right-from-square": "f08e",
   "box-open": "f49e",
+  "chevron-down": "f078",
   "circle-check": "f058",
   "circle-question": "f059",
   "code": "f121",
@@ -37,10 +38,11 @@ const ICONS = {
   "hashtag": "f292",
   "image": "f03e",
   "layer-group": "f5fd",
-  "minus": "f068",
-  "images": "f302",
   "list-ol": "f0cb",
   "lock": "f023",
+  "magnifying-glass": "f002",
+  "minus": "f068",
+  "images": "f302",
   "object-group": "f247",
   "pen-to-square": "f044",
   "rotate-right": "f2f9",
@@ -66,10 +68,13 @@ const SETTINGS = [
 const $ = (id) => document.getElementById(id);
 const card = $("card");
 const state = { view: "main", op: null, paths: [], parent: "main", category: null, group: null, poll: null };
+const DEFAULT_ICON_SIZE = 88;
 let api = null;
 let catalog = [];
 let operations = {};
 let typeTimer = null;
+let iconSizeTimer = null;
+let iconSizeBounds = { min: 48, max: 96, default: DEFAULT_ICON_SIZE };
 
 function setIcon(element, name) {
   element.textContent = String.fromCodePoint(parseInt(ICONS[name], 16));
@@ -354,8 +359,44 @@ function showResult(job) {
 
 // ----- settings -----
 
+function applyIconSize(size) {
+  const parsed = Number.isFinite(Number(size)) ? Math.round(Number(size)) : iconSizeBounds.default;
+  const clamped = Math.max(iconSizeBounds.min, Math.min(iconSizeBounds.max, parsed));
+  card.style.setProperty("--tile-size", `${clamped}px`);
+  card.classList.toggle("large-icons", clamped > DEFAULT_ICON_SIZE);
+  $("icon-size-value").textContent = `${clamped} px`;
+  $("icon-size-slider").value = String(clamped);
+  return clamped;
+}
+
+function applySettings(data) {
+  if (data.icon_size_bounds) iconSizeBounds = data.icon_size_bounds;
+  const slider = $("icon-size-slider");
+  slider.min = String(iconSizeBounds.min);
+  slider.max = String(iconSizeBounds.max);
+  $("icon-size-min").textContent = `${iconSizeBounds.min} px`;
+  $("icon-size-max").textContent = `${iconSizeBounds.max} px`;
+  for (const [key, , bodyClass] of SETTINGS) {
+    document.body.classList.toggle(bodyClass, !Boolean(data.settings[key]));
+  }
+  applyIconSize(data.settings.icon_size);
+}
+
+function setIconSizePanelOpen(open) {
+  $("icon-size-toggle").setAttribute("aria-expanded", String(open));
+  $("icon-size-panel").classList.toggle("open", open);
+  $("icon-size-panel").setAttribute("aria-hidden", String(!open));
+  if (open) {
+    setTimeout(() => {
+      $("icon-size-panel").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, 180);
+  }
+}
+
 async function openSettings() {
   const data = await api.get_settings();
+  applySettings(data);
+  setIconSizePanelOpen(false);
   const list = $("setting-list");
   list.innerHTML = "";
   for (const [key, label, bodyClass] of SETTINGS) {
@@ -391,7 +432,6 @@ async function openSettings() {
       document.body.classList.toggle(bodyClass, !input.checked);
       await api.set_setting(key, input.checked);
     });
-    document.body.classList.toggle(bodyClass, !on);
 
     right.append(state_text, switchLabel);
     row.append(name, right);
@@ -444,10 +484,25 @@ const booted = ready.then(async (bridge) => {
   }
   setIcon($("back"), "arrow-left");
   setIcon($("gear"), "gear");
+  setIcon($("icon-size-chevron"), "chevron-down");
   setIcon($("pick-folder"), "folder-open");
   setIcon($("minimize"), "minus");
   $("back").addEventListener("click", goBack);
   $("gear").addEventListener("click", openSettings);
+  $("icon-size-toggle").addEventListener("click", () => {
+    const isOpen = $("icon-size-toggle").getAttribute("aria-expanded") === "true";
+    setIconSizePanelOpen(!isOpen);
+  });
+  $("icon-size-slider").addEventListener("input", (event) => {
+    const size = applyIconSize(event.target.value);
+    clearTimeout(iconSizeTimer);
+    iconSizeTimer = setTimeout(() => api.set_setting("icon_size", size), 150);
+  });
+  $("icon-size-slider").addEventListener("change", async (event) => {
+    clearTimeout(iconSizeTimer);
+    const size = applyIconSize(event.target.value);
+    await api.set_setting("icon_size", size);
+  });
   $("minimize").addEventListener("click", () => api.hide_window());
   $("cancel").addEventListener("click", returnTo);
   $("close-result").addEventListener("click", () => api.hide_window());
@@ -472,5 +527,6 @@ const booted = ready.then(async (bridge) => {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") api.hide_window();
   });
+  applySettings(await api.get_settings());
   renderMain();
 });

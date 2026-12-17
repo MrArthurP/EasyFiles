@@ -5,7 +5,10 @@ Conversions between file types (e.g. images <-> PDF) live in convert/conversions
 """
 
 import difflib
+import math
+import os
 import sys
+import threading
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -27,6 +30,11 @@ MM = 72 / 25.4  # PDF points per millimeter
 SIGNATURE_POSITIONS = ("Inferior direita", "Inferior esquerda", "Inferior centro", "Superior direita")
 # level -> (rewrite images above this dpi, down to this dpi, JPEG quality); None keeps images untouched
 COMPRESSION_LEVELS = {"Baixa": None, "Recomendada": (150, 110, 75), "Extrema": (110, 72, 50)}
+OCR_MODES = ("Pular páginas com texto", "Forçar OCR em todas")
+OCR_DPI = 200
+OCR_MAX_PIXELS = 3200
+_OCR_LOCK = threading.Lock()
+_OCR_ENGINE = None
 
 
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
@@ -261,6 +269,107 @@ def repair_pdf(source: Path, output_name: str) -> Path:
     with _open_unlocked(source) as document:
         data = document.tobytes(garbage=4, clean=True, deflate=True)
     return _write_bytes(data, output_name)
+
+
+def ocr_pdf(source: Path, output_name: str, mode: str = OCR_MODES[0], pages: str = "") -> Path:
+    """Add an invisible, selectable OCR text layer to scanned PDF pages using RapidOCR."""
+    import numpy as np
+    import pymupdf
+
+    if mode not in OCR_MODES:
+        raise ValueError("modo de OCR inválido")
+    font = _ocr_font(pymupdf)
+    added_text = False
+    with _open_unlocked(source) as document:
+        selected = parse_pages(pages, document.page_count)
+        engine = _ocr_engine()
+        for number in selected:
+            page = document[number - 1]
+            existing_text = page.get_text().strip()
+            if mode == OCR_MODES[0] and existing_text:
+                continue
+            longest = max(page.rect.width, page.rect.height, 1.0)
+            effective_dpi = max(72, min(OCR_DPI, int(OCR_MAX_PIXELS * 72 / longest)))
+            pix = page.get_pixmap(dpi=effective_dpi, colorspace=pymupdf.csRGB, alpha=False)
+            if existing_text and not _has_visible_text(page):
+                # Strip broken invisible OCR text before writing fresh OCR, while preserving images and drawings.
+                page.add_redact_annot(page.rect, fill=False)
+                page.apply_redactions(
+                    images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                    graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                )
+            image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)[:, :, ::-1]
+            with _OCR_LOCK:
+                result = engine(image)
+            if result is None or result.boxes is None or result.txts is None or len(result.boxes) == 0:
+                continue
+            scale_x = page.rect.width / pix.width
+            scale_y = page.rect.height / pix.height
+            if _insert_ocr_layer(page, result.boxes, result.txts, scale_x, scale_y, font, pymupdf):
+                added_text = True
+        if added_text:
+            document.subset_fonts()
+        data = document.tobytes(garbage=4, deflate=True)
+    return _write_bytes(data, output_name)
+
+
+def _ocr_engine():
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        if _OCR_ENGINE is None:
+            from rapidocr import RapidOCR
+
+            _OCR_ENGINE = RapidOCR(params={"Global.log_level": "warning"})
+        return _OCR_ENGINE
+
+
+def _ocr_font(pymupdf):
+    windir = Path(os.environ.get("WINDIR", "C:/Windows"))
+    for name in ("segoeui.ttf", "arial.ttf"):
+        candidate = windir / "Fonts" / name
+        if candidate.is_file():
+            return pymupdf.Font(fontfile=str(candidate))
+    return pymupdf.Font("helv")
+
+
+def _has_visible_text(page) -> bool:
+    for block in page.get_text("dict")["blocks"]:
+        if block["type"] != 0:
+            continue
+        for line in block["lines"]:
+            for span in line["spans"]:
+                if span["text"].strip() and span.get("alpha", 255) > 0:
+                    return True
+    return False
+
+
+def _insert_ocr_layer(page, boxes, texts, scale_x: float, scale_y: float, font, pymupdf) -> bool:
+    inserted = False
+    for box, text in zip(boxes, texts):
+        clean = text.strip()
+        if not clean:
+            continue
+        p0 = (float(box[0][0]) * scale_x, float(box[0][1]) * scale_y)
+        p1 = (float(box[1][0]) * scale_x, float(box[1][1]) * scale_y)
+        p3 = (float(box[3][0]) * scale_x, float(box[3][1]) * scale_y)
+        box_width = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        box_height = math.hypot(p3[0] - p0[0], p3[1] - p0[1])
+        if box_width <= 0 or box_height <= 0:
+            continue
+        fontsize = max(4.0, box_height * 0.82)
+        origin = pymupdf.Point(p3[0] + 0.15 * (p0[0] - p3[0]), p3[1] + 0.15 * (p0[1] - p3[1]))
+        angle_deg = math.degrees(math.atan2(p1[1] - p0[1], p1[0] - p0[0]))
+        measured = max(1.0, font.text_length(clean, fontsize=fontsize))
+        sx = max(0.5, min(2.0, box_width / measured))
+        writer = pymupdf.TextWriter(page.rect)
+        writer.append(origin, clean, font=font, fontsize=fontsize)
+        writer.write_text(
+            page,
+            render_mode=3,
+            morph=(origin, pymupdf.Matrix(sx, 1) * pymupdf.Matrix(-angle_deg)),
+        )
+        inserted = True
+    return inserted
 
 
 def redact_pdf(source: Path, output_name: str, texts: str, pages: str = "") -> Path:
