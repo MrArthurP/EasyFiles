@@ -28,12 +28,34 @@ class WebApiTests(unittest.TestCase):
 
         self.assertIn('id="navigation-depth"', html)
         self.assertIn('id="open-result"', html)
+        self.assertIn('id="icon-size-toggle"', html)
+        self.assertIn('id="icon-size-panel"', html)
+        self.assertIn('id="icon-size-slider"', html)
+        self.assertIn('id="icon-size-preview"', html)
+        self.assertIn('src="../assets/EF.ico"', html)
         self.assertIn("width: 260px;", css)
         self.assertIn("height: 388px;", css)
         self.assertIn(".navigation-depth span.active", css)
         self.assertIn("#view-main,\n#view-category {\n  overflow: visible;\n}", css)
+        self.assertIn(".size-panel.open", css)
+        self.assertIn("--tile-size", css)
         self.assertIn("api.open_result()", js)
         self.assertIn("operationDepth()", js)
+        self.assertIn("applyIconSize(", js)
+
+    def test_get_and_set_icon_size_setting(self):
+        import os
+        import app_settings
+
+        api = webapp.WebApi()
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            api.set_setting("icon_size", 20)
+            data = api.get_settings()
+            self.assertEqual(data["settings"]["icon_size"], app_settings.MIN_ICON_SIZE)
+            self.assertEqual(data["icon_size_bounds"]["min"], app_settings.MIN_ICON_SIZE)
+            self.assertEqual(data["icon_size_bounds"]["max"], app_settings.MAX_ICON_SIZE)
+            with self.assertRaisesRegex(ValueError, "tamanho de ícone"):
+                api.set_setting("icon_size", True)
 
 
 class OpenResultTests(unittest.TestCase):

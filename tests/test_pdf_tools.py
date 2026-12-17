@@ -142,6 +142,44 @@ class PdfToolsTests(unittest.TestCase):
         self.assertIn("DOIS&nbsp;alterado", html)  # difflib writes spaces as &nbsp;
         self.assertIn("entrada.pdf", html)
 
+    def test_ocr_pdf_adds_searchable_portuguese_text_and_respects_modes(self):
+        import io
+        from PIL import Image, ImageDraw, ImageFont
+
+        image = Image.new("RGB", (1240, 1754), "white")
+        draw = ImageDraw.Draw(image)
+        font_path = Path("C:/Windows/Fonts/arial.ttf")
+        font = ImageFont.truetype(str(font_path), 36) if font_path.is_file() else ImageFont.load_default()
+        draw.text((100, 140), "Atenção: informação jurídica nº 123", fill="black", font=font)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+
+        scanned_path = self.root / "digitalizado.pdf"
+        doc = pymupdf.open()
+        page_scan = doc.new_page(width=595, height=842)
+        page_scan.insert_image(page_scan.rect, stream=buffer.getvalue())
+        page_broken = doc.new_page(width=595, height=842)
+        page_broken.insert_image(page_broken.rect, stream=buffer.getvalue())
+        page_broken.insert_text((80, 120), "Texto quebrado antigo", fontsize=14, render_mode=3)
+        doc.save(str(scanned_path))
+        doc.close()
+
+        skipped = operations.ocr_pdf(scanned_path, "ocr_pular")
+        with pymupdf.open(skipped) as out:
+            self.assertIn("Atenção", out[0].get_text())
+            self.assertIn("jurídica", out[0].get_text())
+            self.assertEqual(len(out[0].get_images()), 1)
+            self.assertIn("Texto quebrado antigo", out[1].get_text())
+
+        forced = operations.ocr_pdf(scanned_path, "ocr_forcar", mode="Forçar OCR em todas", pages="2")
+        with pymupdf.open(forced) as out:
+            self.assertEqual(out[0].get_text().strip(), "")
+            self.assertNotIn("Texto quebrado antigo", out[1].get_text())
+            self.assertIn("jurídica", out[1].get_text())
+            self.assertEqual(len(out[1].get_images()), 1)
+
+        with self.assertRaisesRegex(ValueError, "modo de OCR"):
+            operations.ocr_pdf(scanned_path, "erro", mode="invalido")
 
     def test_new_commands_save_results_to_downloads(self):
         import importlib
@@ -157,6 +195,7 @@ class PdfToolsTests(unittest.TestCase):
             ("organize_pages", [source, "c.pdf", "--order", "3-1"]),
             ("compress", [source, "d.pdf", "--level", "Baixa"]),
             ("repair", [source, "e.pdf"]),
+            ("ocr", [source, "ocr.pdf"]),
             ("crop", [source, "f.pdf", "--margins", "5", "5", "5", "5"]),
             ("unlock", [str(locked), "g.pdf"]),
             ("sign", [source, "h.pdf", "--text", "Ana", "--pages", "1"]),

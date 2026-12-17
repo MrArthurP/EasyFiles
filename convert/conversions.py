@@ -110,7 +110,7 @@ def pdf_to_markdown(source: Path, name: str) -> Path:
                 if lines:
                     blocks.append(lines)
     if not blocks:
-        raise ValueError("o PDF não contém texto (documentos digitalizados precisam de OCR)")
+        raise ValueError("o PDF não contém texto (use PDF > Otimizar > OCR PDF antes, se for digitalizado)")
     body_size = sizes.most_common(1)[0][0]
     paragraphs = [_markdown_block(lines, body_size) for lines in blocks]
     with output_file(name) as (output, file):

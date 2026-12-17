@@ -4,11 +4,16 @@ import json
 import os
 from pathlib import Path
 
-DEFAULTS: dict[str, bool] = {
+DEFAULT_ICON_SIZE = 88
+MIN_ICON_SIZE = 48
+MAX_ICON_SIZE = 96
+
+DEFAULTS: dict[str, bool | int] = {
     "window_animation": True,
     "icon_appear_animation": True,
     "icon_hover_animation": True,
     "tooltip_typing_animation": True,
+    "icon_size": DEFAULT_ICON_SIZE,
 }
 
 
@@ -25,12 +30,20 @@ def _read_raw() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def load() -> dict[str, bool]:
+def clamp_icon_size(value: int) -> int:
+    return max(MIN_ICON_SIZE, min(MAX_ICON_SIZE, value))
+
+
+def load() -> dict[str, bool | int]:
     settings = dict(DEFAULTS)
     data = _read_raw()
-    for key in DEFAULTS:
-        if isinstance(data.get(key), bool):
-            settings[key] = data[key]
+    for key, default in DEFAULTS.items():
+        raw = data.get(key)
+        if isinstance(default, bool):
+            if isinstance(raw, bool):
+                settings[key] = raw
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            settings[key] = clamp_icon_size(round(raw))
     return settings
 
 
@@ -43,10 +56,14 @@ def _write(data: dict) -> None:
         pass  # the app keeps working with the in-memory setting
 
 
-def save(settings: dict[str, bool]) -> None:
+def save(settings: dict[str, bool | int]) -> None:
     # Merge with the stored file so other keys (such as the download folder) are kept.
     data = _read_raw()
-    data.update(settings)
+    for key, value in settings.items():
+        if key == "icon_size" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            data[key] = clamp_icon_size(round(value))
+        else:
+            data[key] = value
     _write(data)
 
 

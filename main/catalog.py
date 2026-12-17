@@ -211,6 +211,10 @@ def _repair(paths: list[Path], values: dict[str, str]) -> Path:
     return operations.repair_pdf(paths[0], _name(values["name"]))
 
 
+def _ocr(paths: list[Path], values: dict[str, str]) -> Path:
+    return operations.ocr_pdf(paths[0], _name(values["name"]), values["mode"], values["pages"])
+
+
 def _crop(paths: list[Path], values: dict[str, str]) -> Path:
     return operations.crop_pdf(paths[0], _name(values["name"]), _margins(values["margins"]), values["pages"])
 
@@ -320,6 +324,15 @@ _OPERATION_LIST = (
     Operation(
         "repair", "Reparar PDF", "screwdriver-wrench", "pdf", Pick(False, PDF_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_reparado.pdf"),), _repair,
+    ),
+    Operation(
+        "ocr_pdf", "OCR PDF", "magnifying-glass", "pdf", Pick(False, PDF_TYPES),
+        (
+            Field("mode", "Páginas com texto", "choice", operations.OCR_MODES[0], operations.OCR_MODES),
+            PAGES,
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_ocr.pdf"),
+        ),
+        _ocr,
     ),
     Operation(
         "crop", "Recortar PDF", "crop-simple", "pdf", Pick(False, PDF_TYPES),
@@ -516,7 +529,7 @@ CATEGORIES: tuple[Category, ...] = (
         Group("organize", "Organizar", "layer-group", (
             "merge", "split", "remove_pages", "extract_pages", "organize_pages", "extract_text",
         )),
-        Group("optimize", "Otimizar", "compress", ("compress", "repair")),
+        Group("optimize", "Otimizar", "compress", ("compress", "repair", "ocr_pdf")),
         Group("edit", "Editar", "pen-to-square", ("rotate", "page_numbers", "watermark", "crop")),
         Group("security", "Segurança", "shield-halved", ("protect", "unlock", "sign", "redact", "compare")),
     )),

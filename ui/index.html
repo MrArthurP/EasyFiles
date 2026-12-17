@@ -31,6 +31,33 @@
 
     <section id="view-settings" class="view hidden">
       <div id="setting-list" class="list"></div>
+      <div class="setting-group">
+        <button id="icon-size-toggle" class="row row-button" type="button" aria-expanded="false" aria-controls="icon-size-panel">
+          <span class="label">Tamanho dos ícones</span>
+          <span class="right">
+            <span id="icon-size-value" class="state">88 px</span>
+            <span id="icon-size-chevron" class="fa chevron" aria-hidden="true"></span>
+          </span>
+        </button>
+        <div id="icon-size-panel" class="size-panel" aria-hidden="true">
+          <div class="size-panel-inner">
+            <div class="size-controls">
+              <div class="slider-wrap">
+                <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
+                <div class="size-bounds">
+                  <span id="icon-size-min">48 px</span>
+                  <span id="icon-size-max">96 px</span>
+                </div>
+              </div>
+              <div class="preview-slot" title="Pré-visualização real">
+                <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
+                  <img src="../assets/EF.ico" alt="Logo EasyFiles">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="row column">
         <div class="row-top">
           <span class="label">Pasta de downloads</span>
