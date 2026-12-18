@@ -12,18 +12,25 @@ DEFAULT_TEXT_SIZE = 13
 MIN_TEXT_SIZE = 11
 MAX_TEXT_SIZE = 16
 
+VIEWER_MODES = ("Apps locais", "EasyFiles")
+DEFAULT_VIEWER_MODE = "Apps locais"
+
 _NUMERIC_BOUNDS: dict[str, tuple[int, int, int]] = {
     "icon_size": (MIN_ICON_SIZE, MAX_ICON_SIZE, DEFAULT_ICON_SIZE),
     "text_size": (MIN_TEXT_SIZE, MAX_TEXT_SIZE, DEFAULT_TEXT_SIZE),
 }
+_CHOICE_OPTIONS: dict[str, tuple[str, ...]] = {
+    "viewer_mode": VIEWER_MODES,
+}
 
-DEFAULTS: dict[str, bool | int] = {
+DEFAULTS: dict[str, bool | int | str] = {
     "window_animation": True,
     "icon_appear_animation": True,
     "icon_hover_animation": True,
     "tooltip_typing_animation": True,
     "icon_size": DEFAULT_ICON_SIZE,
     "text_size": DEFAULT_TEXT_SIZE,
+    "viewer_mode": DEFAULT_VIEWER_MODE,
 }
 
 
@@ -53,12 +60,15 @@ def _clamp_numeric(key: str, value: int | float) -> int:
     return max(low, min(high, round(value)))
 
 
-def load() -> dict[str, bool | int]:
-    settings = dict(DEFAULTS)
+def load() -> dict[str, bool | int | str]:
+    settings: dict[str, bool | int | str] = dict(DEFAULTS)
     data = _read_raw()
     for key, default in DEFAULTS.items():
         raw = data.get(key)
-        if isinstance(default, bool):
+        if key in _CHOICE_OPTIONS:
+            if isinstance(raw, str) and raw in _CHOICE_OPTIONS[key]:
+                settings[key] = raw
+        elif isinstance(default, bool):
             if isinstance(raw, bool):
                 settings[key] = raw
         elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
@@ -75,11 +85,14 @@ def _write(data: dict) -> None:
         pass  # the app keeps working with the in-memory setting
 
 
-def save(settings: dict[str, bool | int]) -> None:
+def save(settings: dict[str, bool | int | str]) -> None:
     # Merge with the stored file so other keys (such as the download folder) are kept.
     data = _read_raw()
     for key, value in settings.items():
-        if key in _NUMERIC_BOUNDS and isinstance(value, (int, float)) and not isinstance(value, bool):
+        if key in _CHOICE_OPTIONS:
+            if isinstance(value, str) and value in _CHOICE_OPTIONS[key]:
+                data[key] = value
+        elif key in _NUMERIC_BOUNDS and isinstance(value, (int, float)) and not isinstance(value, bool):
             data[key] = _clamp_numeric(key, value)
         else:
             data[key] = value

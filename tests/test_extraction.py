@@ -202,6 +202,57 @@ class ExtractionTests(unittest.TestCase):
                 result = catalog.OPERATIONS[operation_id].run([source], values)
                 self.assertEqual(result.name, expected)
 
+    def test_image_text_and_table_extraction(self):
+        from PIL import ImageDraw, ImageFont
+        import extraction
+
+        img_path = self.root / "tabela.png"
+        img = Image.new("RGB", (700, 300), "white")
+        draw = ImageDraw.Draw(img)
+        font = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 20)
+        xs = [30, 210, 420, 520]
+        draw.line([(20, 30), (660, 30)], fill="black", width=2)
+        for col, text in zip(xs, ["Produto", "Categoria", "Qtd", "Valor"]):
+            draw.text((col, 40), text, fill="black", font=font)
+        draw.line([(20, 72), (660, 72)], fill="black", width=2)
+        for r_idx, row in enumerate([
+            ["Notebook", "Eletronicos", "3", "4500"],
+            ["Mouse", "Perifericos", "12", "120"],
+        ]):
+            y = 90 + r_idx * 45
+            for col, text in zip(xs, row):
+                draw.text((col, y), text, fill="black", font=font)
+        img.save(img_path)
+
+        txt_out = catalog.OPERATIONS["image_extract_text"].run([img_path], {"name": "img_texto"})
+        self.assertEqual(txt_out.name, "img_texto.txt")
+        text_content = txt_out.read_text(encoding="utf-8")
+        self.assertIn("Produto", text_content)
+        self.assertIn("Notebook", text_content)
+        self.assertIn("4500", text_content)
+
+        json_out = catalog.OPERATIONS["image_tables"].run([img_path], {"format": "json", "name": "img_tab"})
+        self.assertEqual(json_out.name, "img_tab.json")
+        payload = json.loads(json_out.read_text(encoding="utf-8"))
+        rows = payload[0]["linhas"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows[0]), 4)
+        self.assertEqual(rows[0][0], "Produto")
+        self.assertEqual(rows[1][0], "Notebook")
+        self.assertEqual(rows[2][3], "120")
+
+        csv_dir = catalog.OPERATIONS["image_tables"].run([img_path], {"format": "csv", "name": "img_csv"})
+        self.assertTrue((csv_dir / "tabela_001.csv").is_file())
+
+        blank_path = self.root / "vazia.png"
+        Image.new("RGB", (200, 120), "white").save(blank_path)
+        with self.assertRaisesRegex(ValueError, "nenhum texto"):
+            extraction.extract_image_text(blank_path, "vazio")
+        with self.assertRaisesRegex(ValueError, "nenhuma tabela"):
+            extraction.extract_image_tables(blank_path, "vazio_tab", "xlsx")
+        with self.assertRaisesRegex(ValueError, "formato inválido"):
+            extraction.extract_image_tables(img_path, "bad", "xml")
+
 
     def test_extraction_commands_save_results_to_downloads(self):
         import importlib

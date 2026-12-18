@@ -19,6 +19,7 @@ const ICONS = {
   "chevron-left": "f053",
   "chevron-right": "f054",
   "circle-check": "f058",
+  "circle-info": "f05a",
   "circle-question": "f059",
   "clock-rotate-left": "f1da",
   "code": "f121",
@@ -28,6 +29,7 @@ const ICONS = {
   "display": "e163",
   "droplet": "f043",
   "eraser": "f12d",
+  "eye": "f06e",
   "eye-slash": "f070",
   "file-excel": "f1c3",
   "file-export": "f56e",
@@ -50,6 +52,7 @@ const ICONS = {
   "images": "f302",
   "object-group": "f247",
   "pen-to-square": "f044",
+  "power-off": "f011",
   "rotate-right": "f2f9",
   "scissors": "f0c4",
   "screwdriver-wrench": "f7d9",
@@ -72,7 +75,7 @@ const SETTINGS = [
 
 const $ = (id) => document.getElementById(id);
 const card = $("card");
-const state = { view: "main", op: null, paths: [], trail: [], poll: null };
+const state = { view: "main", op: null, paths: [], trail: [], poll: null, lastResultPath: "" };
 const DEFAULT_ICON_SIZE = 88;
 const DEFAULT_TEXT_SIZE = 13;
 let api = null;
@@ -96,8 +99,13 @@ let redactDrag = null;
 let cropDrag = null;
 let stagePan = null;
 let hidingTimer = null;
+let viewerMode = "Apps locais";
 let compareReturnView = "result";
 let compareZoom = 1.0;
+let wordReturnView = "result";
+let wordZoom = 1.0;
+let mdPreviewData = null;
+let pdfViewerState = null;
 let zoomRenderTimer = null;
 
 const MIN_ZOOM = 0.5;
@@ -125,13 +133,13 @@ function layoutZoomedPdfPage(stageId, pageId, meta, zoom) {
   pageEl.style.height = `${Math.floor(meta.height * scale)}px`;
 }
 
-function schedulePdfZoomImageRefresh(imgId, pageNumber, zoom, meta) {
-  if (!meta) return;
+function schedulePdfZoomImageRefresh(imgId, pageNumber, zoom, meta, sourcePath = state.paths[0]) {
+  if (!meta || !sourcePath) return;
   clearTimeout(zoomRenderTimer);
   zoomRenderTimer = setTimeout(async () => {
     const targetMaxWidth = Math.round(Math.min(2400, 900 * Math.max(1, zoom)));
     try {
-      const pageData = await api.pdf_page_image(state.paths[0], pageNumber, targetMaxWidth);
+      const pageData = await api.pdf_page_image(sourcePath, pageNumber, targetMaxWidth);
       $(imgId).src = pageData.src;
     } catch {
       // Keep the current rendered bitmap if the viewer closes mid-request.
@@ -186,11 +194,22 @@ function fit() {
   });
 }
 
+function closeMinimizeMenu() {
+  $("minimize-menu").classList.add("hidden");
+}
+
+function toggleMinimizeMenu(forceOpen = null) {
+  const menu = $("minimize-menu");
+  const nextOpen = forceOpen === null ? menu.classList.contains("hidden") : Boolean(forceOpen);
+  menu.classList.toggle("hidden", !nextOpen);
+}
+
 function showView(view) {
-  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "redact-viewer" && view !== "crop-viewer") {
+  closeMinimizeMenu();
+  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer") {
     card.classList.remove("viewer-mode");
   }
-  for (const name of ["main", "category", "history", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "progress", "result"]) {
+  for (const name of ["main", "category", "history", "about", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "word-viewer", "pdf-viewer", "progress", "result"]) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
@@ -198,35 +217,24 @@ function showView(view) {
   clearHint();
 }
 
-function minimizeWindow({ viewer = false } = {}) {
+async function minimizeWindow({ viewer = false } = {}) {
   if (state.view === "settings" && !viewer && warnUnsavedSettings()) {
     return;
   }
+  if (card.classList.contains("sink")) return;
   clearTimeout(hidingTimer);
-  if (document.body.classList.contains("no-window-anim")) {
-    card.classList.remove("rise", "sink");
-    if (viewer) card.classList.remove("viewer-mode");
-    api.hide_window();
-    return;
-  }
+  const animate = !document.body.classList.contains("no-window-anim");
   card.classList.remove("rise", "sink");
-  void card.offsetWidth;
-  card.classList.add("sink");
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    clearTimeout(hidingTimer);
-    card.removeEventListener("animationend", onEnd);
+  if (animate) {
+    void card.offsetWidth;
+    card.classList.add("sink");
+  }
+  try {
+    if (api) await api.hide_window(animate);
+  } finally {
     card.classList.remove("sink");
     if (viewer) card.classList.remove("viewer-mode");
-    api.hide_window();
-  };
-  const onEnd = (event) => {
-    if (event.target === card && event.animationName === "sink") finish();
-  };
-  card.addEventListener("animationend", onEnd);
-  hidingTimer = setTimeout(finish, 320);
+  }
 }
 
 function setHeader(title, color, { back = false, gear = false, history = false, depth = 0 } = {}) {
@@ -328,6 +336,7 @@ function renderMain() {
   catalog.forEach((category, index) => {
     grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
   });
+  grid.append(tile("Visualizar", "eye", "multi", catalog.length, openQuickViewer));
   setHeader("EasyFiles", "multi", { gear: true, history: true });
   showView("main");
   fit();
@@ -394,6 +403,10 @@ function goBack() {
     exitCropViewer();
   } else if (state.view === "compare-viewer") {
     exitCompareViewer();
+  } else if (state.view === "word-viewer") {
+    exitWordViewer();
+  } else if (state.view === "pdf-viewer") {
+    exitPdfViewer();
   } else if (state.view === "form" || state.view === "result") {
     returnTo();
   } else if (state.view === "category") {
@@ -405,7 +418,7 @@ function goBack() {
   } else if (state.view === "settings") {
     if (warnUnsavedSettings()) return;
     renderMain();
-  } else if (state.view === "history") {
+  } else if (state.view === "history" || state.view === "about") {
     renderMain();
   }
 }
@@ -1096,7 +1109,7 @@ async function openSignViewer() {
   updateZoomUi("viewer", 1.0);
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer();
+  await api.fit_viewer(preview.viewer_width || null);
   setHeader("Assinar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("sign-viewer");
   $("viewer-error").textContent = "";
@@ -1457,7 +1470,7 @@ async function openRedactViewer() {
   setRedactTool("text");
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer();
+  await api.fit_viewer(preview.viewer_width || null);
   setHeader("Anonimizar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("redact-viewer");
   $("redact-error").textContent = "";
@@ -1811,7 +1824,7 @@ async function openCropViewer() {
   updateZoomUi("crop", 1.0);
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer();
+  await api.fit_viewer(preview.viewer_width || null);
   setHeader("Recortar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("crop-viewer");
   $("crop-error").textContent = "";
@@ -1947,21 +1960,31 @@ function applyCompareZoom(nextZoom) {
   frame.style.transform = `scale(${compareZoom})`;
 }
 
+function viewerDepth(returnView) {
+  if (returnView === "main") return 1;
+  if (returnView === "history") return 2;
+  return operationDepth();
+}
+
 async function openCompareViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const html = targetPath ? await api.read_result_html(targetPath) : await api.read_result_html();
   compareReturnView = returnView;
   $("compare-frame").srcdoc = styledCompareHtml(html);
   applyCompareZoom(1.0);
   card.classList.add("viewer-mode");
-  await api.fit_viewer();
+  await api.fit_viewer(null);
   const label = title || (state.op ? state.op.label : "Comparar PDFs");
   const accent = color || (state.op ? state.op.color : "multi");
-  setHeader(label, accent, { back: true, depth: returnView === "history" ? 2 : operationDepth() });
+  setHeader(label, accent, { back: true, depth: viewerDepth(returnView) });
   showView("compare-viewer");
 }
 
 function exitCompareViewer() {
   card.classList.remove("viewer-mode");
+  if (compareReturnView === "main") {
+    renderMain();
+    return;
+  }
   if (compareReturnView === "history") {
     openHistory();
     return;
@@ -1969,6 +1992,299 @@ function exitCompareViewer() {
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("result");
   fit();
+}
+
+function applyWordZoom(nextZoom) {
+  wordZoom = clampZoom(nextZoom);
+  updateZoomUi("word", wordZoom);
+  const frame = $("word-frame");
+  frame.style.width = `${(100 / wordZoom).toFixed(4)}%`;
+  frame.style.height = `${(100 / wordZoom).toFixed(4)}%`;
+  frame.style.transform = `scale(${wordZoom})`;
+}
+
+async function presentWordFrame({
+  srcdoc,
+  pageLabel,
+  title,
+  accent,
+  returnView,
+  viewerWidth = null,
+  htmlMode = false,
+  showMdTabs = false,
+}) {
+  wordReturnView = returnView;
+  $("md-mode-tabs").classList.toggle("hidden", !showMdTabs);
+  const frame = $("word-frame");
+  frame.classList.toggle("html-mode", htmlMode);
+  if (srcdoc !== undefined) frame.srcdoc = srcdoc;
+  $("word-page-label").textContent = pageLabel;
+  applyWordZoom(1.0);
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(viewerWidth || null);
+  setHeader(title, accent, { back: true, depth: viewerDepth(returnView) });
+  showView("word-viewer");
+}
+
+async function openWordViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const preview = targetPath ? await api.read_word_html(targetPath) : await api.read_word_html();
+  mdPreviewData = null;
+  const count = preview.page_count || 1;
+  await presentWordFrame({
+    srcdoc: preview.html,
+    pageLabel: count === 1 ? "1 página" : `${count} páginas`,
+    title: title || preview.name || (state.op ? state.op.label : "Word"),
+    accent: color || (state.op ? state.op.color : "word"),
+    returnView,
+    viewerWidth: preview.viewer_width,
+  });
+}
+
+async function openPowerPointViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const preview = targetPath ? await api.read_powerpoint_html(targetPath) : await api.read_powerpoint_html();
+  mdPreviewData = null;
+  const count = preview.page_count || 1;
+  await presentWordFrame({
+    srcdoc: preview.html,
+    pageLabel: count === 1 ? "1 slide" : `${count} slides`,
+    title: title || preview.name || (state.op ? state.op.label : "PowerPoint"),
+    accent: color || (state.op ? state.op.color : "powerpoint"),
+    returnView,
+    viewerWidth: preview.viewer_width,
+  });
+}
+
+function styledPlainHtml(rawHtml) {
+  const base = '<style>html, body { background: #ffffff; color: #111827; }</style>';
+  if (/<head[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head[^>]*>/i, (match) => `${match}${base}`);
+  }
+  if (/<html[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<html[^>]*>/i, (match) => `${match}<head>${base}</head>`);
+  }
+  return `${base}${rawHtml}`;
+}
+
+async function openHtmlViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const html = targetPath ? await api.read_result_html(targetPath) : await api.read_result_html();
+  mdPreviewData = null;
+  await presentWordFrame({
+    srcdoc: styledPlainHtml(html),
+    pageLabel: "Página HTML",
+    title: title || (state.op ? state.op.label : "HTML"),
+    accent: color || (state.op ? state.op.color : "multi"),
+    returnView,
+    htmlMode: true,
+  });
+}
+
+function setMarkdownTab(tab) {
+  if (!mdPreviewData) return;
+  const isCode = tab === "code";
+  $("md-tab-preview").classList.toggle("active", !isCode);
+  $("md-tab-code").classList.toggle("active", isCode);
+  $("word-frame").srcdoc = isCode ? mdPreviewData.code_html : mdPreviewData.html;
+}
+
+async function openMarkdownViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const preview = targetPath ? await api.read_markdown_html(targetPath) : await api.read_markdown_html();
+  mdPreviewData = { html: preview.html, code_html: preview.code_html || preview.html };
+  setMarkdownTab("preview");
+  await presentWordFrame({
+    pageLabel: preview.name || "Markdown (.md)",
+    title: title || preview.name || (state.op ? state.op.label : "Markdown"),
+    accent: color || (state.op ? state.op.color : "multi"),
+    returnView,
+    viewerWidth: preview.viewer_width,
+    showMdTabs: true,
+  });
+}
+
+function exitWordViewer() {
+  card.classList.remove("viewer-mode");
+  if (wordReturnView === "main") {
+    renderMain();
+    return;
+  }
+  if (wordReturnView === "history") {
+    openHistory();
+    return;
+  }
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("result");
+  fit();
+}
+
+async function loadPdfViewerPage(pageNumber) {
+  if (!pdfViewerState) return;
+  const clamped = Math.max(1, Math.min(pdfViewerState.pageCount, pageNumber));
+  pdfViewerState.page = clamped;
+  $("pdf-page-label").textContent = `Página ${clamped} / ${pdfViewerState.pageCount}`;
+  $("pdf-prev").disabled = clamped <= 1;
+  $("pdf-next").disabled = clamped >= pdfViewerState.pageCount;
+
+  const maxW = Math.round(Math.min(2400, 900 * Math.max(1, pdfViewerState.zoom || 1)));
+  const pageData = await api.pdf_page_image(pdfViewerState.path, clamped, maxW);
+  const img = $("pdf-img");
+  await new Promise((resolve) => {
+    img.onload = resolve;
+    img.src = pageData.src;
+  });
+  layoutPdfViewerPage();
+}
+
+function layoutPdfViewerPage() {
+  if (!pdfViewerState || state.view !== "pdf-viewer") return;
+  const meta = pdfViewerState.pagesInfo[pdfViewerState.page - 1];
+  if (!meta) return;
+  layoutZoomedPdfPage("pdf-stage", "pdf-page", meta, pdfViewerState.zoom || 1);
+}
+
+function setPdfViewerZoom(nextZoom) {
+  if (!pdfViewerState) return;
+  pdfViewerState.zoom = clampZoom(nextZoom);
+  updateZoomUi("pdf", pdfViewerState.zoom);
+  layoutPdfViewerPage();
+  if (pdfViewerState.zoom > 1.05) {
+    schedulePdfZoomImageRefresh(
+      "pdf-img", pdfViewerState.page, pdfViewerState.zoom,
+      pdfViewerState.pagesInfo[pdfViewerState.page - 1], pdfViewerState.path,
+    );
+  }
+}
+
+async function openPdfViewer(targetPath, returnView = "result", title = null, color = null) {
+  const info = await api.pdf_info(targetPath);
+  pdfViewerState = {
+    path: targetPath,
+    returnView,
+    page: 1,
+    pageCount: info.page_count,
+    pagesInfo: info.pages,
+    zoom: 1.0,
+  };
+  updateZoomUi("pdf", 1.0);
+  const first = info.pages[0];
+  const widthHint = first && first.width > first.height ? Math.round(first.width * 1.1) : null;
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(widthHint);
+  const label = title || (state.op ? state.op.label : "Visualizar PDF");
+  const accent = color || (state.op ? state.op.color : "pdf");
+  setHeader(label, accent, { back: true, depth: viewerDepth(returnView) });
+  showView("pdf-viewer");
+  $("pdf-error").textContent = "";
+  await loadPdfViewerPage(1);
+}
+
+function exitPdfViewer() {
+  const ret = pdfViewerState ? pdfViewerState.returnView : "result";
+  pdfViewerState = null;
+  card.classList.remove("viewer-mode");
+  if (ret === "main") {
+    renderMain();
+    return;
+  }
+  if (ret === "history") {
+    openHistory();
+    return;
+  }
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("result");
+  fit();
+}
+
+async function openQuickViewer() {
+  try {
+    const pickedPath = await api.pick_viewer_file();
+    if (!pickedPath) return;
+    const name = pickedPath.split(/[\\/]/).pop() || "Visualizar";
+    await openOutputFile(pickedPath, {
+      returnView: "main",
+      title: name,
+      fromHistory: false,
+      forceInternal: true,
+    });
+  } catch (error) {
+    typeHint(error.message || "Não foi possível abrir o visualizador.");
+  }
+}
+
+async function openOutputFile(targetPath, { returnView = "result", opId = null, title = null, color = null, fromHistory = false, forceInternal = false } = {}) {
+  const lower = (targetPath || "").toLowerCase();
+  const useEasyFiles = forceInternal || viewerMode === "EasyFiles";
+  if (opId === "compare") {
+    await openCompareViewer(fromHistory ? targetPath : null, returnView, title, color);
+    return;
+  }
+  if (lower.endsWith(".docx") && (useEasyFiles || !(await api.has_external_word_app()))) {
+    await openWordViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if (lower.endsWith(".pptx") && (useEasyFiles || !(await api.has_external_powerpoint_app()))) {
+    await openPowerPointViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if ((lower.endsWith(".md") || lower.endsWith(".markdown")) && (useEasyFiles || !(await api.has_external_markdown_app()))) {
+    await openMarkdownViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if (lower.endsWith(".pdf") && (useEasyFiles || !(await api.has_external_pdf_app()))) {
+    await openPdfViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if ((lower.endsWith(".html") || lower.endsWith(".htm")) && useEasyFiles) {
+    await openHtmlViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if (forceInternal) {
+    throw new Error("Formato sem visualizador interno (use PDF, DOCX, PPTX, MD ou HTML).");
+  }
+  if (fromHistory) {
+    await api.open_history_item(targetPath);
+  } else {
+    await api.open_result();
+  }
+}
+
+async function openAbout() {
+  closeMinimizeMenu();
+  if (state.view === "settings" && warnUnsavedSettings()) return;
+  const info = await api.get_app_info();
+  const list = $("about-list");
+  list.replaceChildren();
+  const versionText = info.commit ? `${info.version} (${info.commit})` : info.version;
+  const rows = [
+    ["Versão", versionText],
+    ["Última atualização", info.last_updated],
+    ["Ferramentas disponíveis", `${info.operations_count} funções em ${info.categories_count} categorias`],
+    ["Motor OCR", info.ocr_engine],
+    ["Conversão Office", info.office_status],
+    ["Abrir arquivos via", info.viewer_mode],
+    ["Ambiente", info.runtime],
+    ["Pasta de downloads", info.download_dir || "Padrão do sistema"],
+  ];
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    row.className = "about-row";
+    const keyEl = document.createElement("span");
+    keyEl.className = "about-key";
+    keyEl.textContent = label;
+    const valEl = document.createElement("span");
+    valEl.className = "about-val";
+    valEl.textContent = value;
+    row.append(keyEl, valEl);
+    list.append(row);
+  }
+  card.classList.remove("viewer-mode");
+  setHeader("Informações", "multi", { back: true, depth: 1 });
+  showView("about");
+  fit();
+}
+
+function quitApplication() {
+  closeMinimizeMenu();
+  if (state.view === "settings" && warnUnsavedSettings()) return;
+  api.quit();
 }
 
 async function openHistory() {
@@ -2009,11 +2325,13 @@ async function openHistory() {
       openBtn.addEventListener("click", async () => {
         $("history-error").textContent = "";
         try {
-          if (item.op_id === "compare") {
-            await openCompareViewer(item.path, "history", item.op_label, item.color);
-          } else {
-            await api.open_history_item(item.path);
-          }
+          await openOutputFile(item.path, {
+            returnView: "history",
+            opId: item.op_id,
+            title: item.op_label,
+            color: item.color,
+            fromHistory: true,
+          });
         } catch (error) {
           $("history-error").textContent = `Não foi possível abrir o resultado: ${error.message || error}`;
         }
@@ -2076,6 +2394,7 @@ function showResult(job) {
   const icon = $("result-icon");
   const text = $("result-text");
   const canOpen = job.state === "done" && Boolean(job.path);
+  state.lastResultPath = canOpen ? job.path : "";
   $("open-error").textContent = "";
   $("open-result").classList.toggle("hidden", !canOpen);
   $("close-result").className = canOpen ? "btn ghost" : "btn primary";
@@ -2163,6 +2482,7 @@ function snapshotFromSettings(data) {
     tooltip_typing_animation: Boolean(data.settings.tooltip_typing_animation),
     icon_size: Number(data.settings.icon_size ?? iconSizeBounds.default),
     text_size: Number(data.settings.text_size ?? textSizeBounds.default),
+    viewer_mode: data.settings.viewer_mode || "Apps locais",
     download_dir: data.download_dir || "",
   };
 }
@@ -2203,8 +2523,17 @@ function paintDraftSettings() {
   }
   updateIconSizePreview(draftSettings.icon_size);
   updateTextSizePreview(draftSettings.text_size);
+  paintViewerModeButtons(draftSettings.viewer_mode);
   $("folder-path").textContent = draftSettings.download_dir;
   syncSettingsDirtyUi();
+}
+
+function paintViewerModeButtons(mode) {
+  for (const btn of document.querySelectorAll("#viewer-mode-segmented .seg-btn")) {
+    const active = btn.dataset.viewerMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
 }
 
 function applySettings(data) {
@@ -2225,6 +2554,8 @@ function applySettings(data) {
   for (const [key, , bodyClass] of SETTINGS) {
     document.body.classList.toggle(bodyClass, !Boolean(data.settings[key]));
   }
+  viewerMode = data.settings.viewer_mode || "Apps locais";
+  paintViewerModeButtons(viewerMode);
   applyIconSize(data.settings.icon_size);
   applyTextSize(data.settings.text_size);
 }
@@ -2350,19 +2681,26 @@ const booted = ready.then(async (bridge) => {
   setIcon($("gear"), "gear");
   setIcon($("pick-folder"), "folder-open");
   setIcon($("minimize"), "minus");
+  setIcon($("menu-about-icon"), "circle-info");
+  setIcon($("menu-quit-icon"), "power-off");
   setIcon($("viewer-prev"), "chevron-left");
   setIcon($("viewer-next"), "chevron-right");
   setIcon($("redact-prev"), "chevron-left");
   setIcon($("redact-next"), "chevron-right");
   setIcon($("crop-prev"), "chevron-left");
   setIcon($("crop-next"), "chevron-right");
+  setIcon($("pdf-prev"), "chevron-left");
+  setIcon($("pdf-next"), "chevron-right");
   bindZoomControls("viewer", () => (signState ? signState.zoom || 1 : 1), setSignZoom, "viewer-stage");
   bindZoomControls("redact", () => (redactState ? redactState.zoom || 1 : 1), setRedactZoom, "redact-stage");
   bindZoomControls("crop", () => (cropState ? cropState.zoom || 1 : 1), setCropZoom, "crop-stage");
   bindZoomControls("compare", () => compareZoom, applyCompareZoom);
+  bindZoomControls("word", () => wordZoom, applyWordZoom);
+  bindZoomControls("pdf", () => (pdfViewerState ? pdfViewerState.zoom || 1 : 1), setPdfViewerZoom, "pdf-stage");
   bindStagePan("viewer-stage");
   bindStagePan("redact-stage");
   bindStagePan("crop-stage");
+  bindStagePan("pdf-stage");
   $("back").addEventListener("click", goBack);
   $("history-btn").addEventListener("click", openHistory);
   $("history-btn").addEventListener("mouseenter", () => typeHint("Histórico"));
@@ -2384,10 +2722,32 @@ const booted = ready.then(async (bridge) => {
       syncSettingsDirtyUi();
     }
   });
+  for (const btn of document.querySelectorAll("#viewer-mode-segmented .seg-btn")) {
+    btn.addEventListener("click", () => {
+      if (!draftSettings) return;
+      draftSettings.viewer_mode = btn.dataset.viewerMode;
+      paintViewerModeButtons(draftSettings.viewer_mode);
+      syncSettingsDirtyUi();
+    });
+  }
   $("settings-apply").addEventListener("click", applyDraftSettings);
   $("settings-discard").addEventListener("click", discardDraftSettings);
   $("minimize").addEventListener("click", () => {
+    closeMinimizeMenu();
     minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
+  });
+  $("minimize").addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    toggleMinimizeMenu();
+  });
+  $("menu-about-btn").addEventListener("click", openAbout);
+  $("menu-quit-btn").addEventListener("click", quitApplication);
+  document.addEventListener("mousedown", (event) => {
+    const menu = $("minimize-menu");
+    if (menu.classList.contains("hidden")) return;
+    if (!event.target.closest("#minimize-menu") && !event.target.closest("#minimize")) {
+      closeMinimizeMenu();
+    }
   });
   $("cancel").addEventListener("click", returnTo);
   $("back-result").addEventListener("click", returnTo);
@@ -2395,17 +2755,28 @@ const booted = ready.then(async (bridge) => {
   $("open-result").addEventListener("click", async () => {
     $("open-error").textContent = "";
     try {
-      if (state.op && state.op.id === "compare") {
-        await openCompareViewer();
-      } else {
-        await api.open_result();
-      }
+      await openOutputFile(state.lastResultPath, {
+        returnView: "result",
+        opId: state.op ? state.op.id : null,
+        title: state.op ? state.op.label : null,
+        color: state.op ? state.op.color : null,
+        fromHistory: false,
+      });
     } catch (error) {
       $("open-error").textContent = `Não foi possível abrir o resultado: ${error.message || error}`;
     }
   });
   $("compare-back").addEventListener("click", exitCompareViewer);
   $("compare-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("word-back").addEventListener("click", exitWordViewer);
+  $("word-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  for (const btn of document.querySelectorAll("#md-mode-tabs .tool-btn")) {
+    btn.addEventListener("click", () => setMarkdownTab(btn.dataset.mdTab));
+  }
+  $("pdf-prev").addEventListener("click", () => loadPdfViewerPage(pdfViewerState.page - 1));
+  $("pdf-next").addEventListener("click", () => loadPdfViewerPage(pdfViewerState.page + 1));
+  $("pdf-back").addEventListener("click", exitPdfViewer);
+  $("pdf-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
   $("pick-folder").addEventListener("click", pickFolder);
   $("form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2697,23 +3068,33 @@ const booted = ready.then(async (bridge) => {
     } else if (state.view === "crop-viewer") {
       layoutCropPage();
       renderCropOverlay();
+    } else if (state.view === "pdf-viewer") {
+      layoutPdfViewerPage();
     }
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (!$("minimize-menu").classList.contains("hidden")) {
+        closeMinimizeMenu();
+        return;
+      }
       minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
     } else if (event.ctrlKey && card.classList.contains("viewer-mode")) {
       const applyZoom =
         state.view === "sign-viewer" ? setSignZoom
         : state.view === "redact-viewer" ? setRedactZoom
         : state.view === "crop-viewer" ? setCropZoom
+        : state.view === "pdf-viewer" ? setPdfViewerZoom
         : state.view === "compare-viewer" ? applyCompareZoom
+        : state.view === "word-viewer" ? applyWordZoom
         : null;
       const current =
         state.view === "sign-viewer" ? (signState?.zoom || 1)
         : state.view === "redact-viewer" ? (redactState?.zoom || 1)
         : state.view === "crop-viewer" ? (cropState?.zoom || 1)
+        : state.view === "pdf-viewer" ? (pdfViewerState?.zoom || 1)
+        : state.view === "word-viewer" ? wordZoom
         : compareZoom;
       if (applyZoom && (event.key === "+" || event.key === "=")) {
         event.preventDefault();
@@ -2746,6 +3127,12 @@ const booted = ready.then(async (bridge) => {
         loadCropPage(cropState.page - 1);
       } else if (event.key === "ArrowRight" && cropState.page < cropState.pageCount) {
         loadCropPage(cropState.page + 1);
+      }
+    } else if (state.view === "pdf-viewer" && pdfViewerState) {
+      if (event.key === "ArrowLeft" && pdfViewerState.page > 1) {
+        loadPdfViewerPage(pdfViewerState.page - 1);
+      } else if (event.key === "ArrowRight" && pdfViewerState.page < pdfViewerState.pageCount) {
+        loadPdfViewerPage(pdfViewerState.page + 1);
       }
     }
   });

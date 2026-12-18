@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime
@@ -18,9 +19,12 @@ from typing import Iterator
 import webview
 from PIL import Image
 
+import app_info
 import app_settings
 import conversions
+import docx_viewer
 import operations
+import pptx_viewer
 from catalog import CATEGORIES, OPERATIONS, form_fields
 from downloads import downloads_dir
 
@@ -57,6 +61,59 @@ def _work_area() -> tuple[float, float, float, float]:
     return 0.0, 0.0, 1280.0, 720.0
 
 
+def _native_form(window) -> tuple[object | None, int]:
+    """Return ``(native_form, hwnd)`` for a real WinForms pywebview window, else ``(None, 0)``."""
+    native = getattr(window, "native", None)
+    if native is None:
+        return None, 0
+    if not isinstance(getattr(native, "Opacity", None), (int, float)):
+        return None, 0
+    handle = getattr(native, "Handle", None)
+    if handle is None:
+        return None, 0
+    try:
+        hwnd = int(handle.ToInt32())
+    except (AttributeError, TypeError, ValueError):
+        return None, 0
+    return (native, hwnd) if hwnd > 0 else (None, 0)
+
+
+def _invoke_native(native, callback):
+    """Run ``callback`` on the WinForms UI thread when required and return its result."""
+    if getattr(native, "InvokeRequired", False):
+        from System import Func, Object
+
+        return native.Invoke(Func[Object](callback))
+    return callback()
+
+
+def _step_native(native, opacity: float | None = None, top: int | None = None) -> None:
+    def _apply() -> None:
+        if top is not None:
+            native.Top = int(top)
+        if opacity is not None:
+            native.Opacity = float(opacity)
+
+    _invoke_native(native, _apply)
+
+
+def _apply_rounded_corners(window, width: int, height: int, radius: int = 12) -> None:
+    """Clip the native Win32 HWND to rounded corners matching `.card` border-radius."""
+    native, hwnd = _native_form(window)
+    if native is None or not hwnd:
+        return
+    scale = float(getattr(native, "_scale", None) or _scale())
+    phys_w = max(1, int(width * scale))
+    phys_h = max(1, int(height * scale))
+    diam = max(2, round(radius * scale) * 2)
+    try:
+        hrgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, diam, diam)
+        if hrgn and not ctypes.windll.user32.SetWindowRgn(hwnd, hrgn, True):
+            ctypes.windll.gdi32.DeleteObject(hrgn)
+    except (AttributeError, OSError):
+        pass
+
+
 
 
 
@@ -69,9 +126,17 @@ class WebApi:
         self._window: webview.Window | None = None
         self.quitting = False
         self._lock = threading.Lock()
+        self._anim_lock = threading.Lock()
+        self._anim_gen = 0
+        self._fit_event = threading.Event()
         self._holds = 0  # > 0 while a native dialog is open, so losing focus does not hide the window
         self._job: dict = {"state": "idle"}
         self._history: list[dict] = []
+        self._viewed_paths: set[str] = set()
+        self._on_quit = None
+
+    def set_quit_callback(self, callback) -> None:
+        self._on_quit = callback
 
     def attach(self, window: webview.Window) -> None:
         self._window = window
@@ -86,30 +151,95 @@ class WebApi:
         width, height = int(width), int(height)
         self._window.resize(width, height)
         self._window.move(int(right - width - MARGIN), int(bottom - height - MARGIN))
+        _apply_rounded_corners(self._window, width, height)
+        self._fit_event.set()
 
-    def fit_viewer(self) -> dict[str, int]:
-        """Resize the window to a centered square (~50% of screen) for the PDF viewer."""
+    def fit_viewer(self, target_width: int | None = None) -> dict[str, int]:
+        """Resize the window centered on screen; expand width up to the document width when requested."""
         left, top, right, bottom = _work_area()
         work_w = max(460.0, right - left)
         work_h = max(460.0, bottom - top)
-        size = max(460, min(int(work_w * 0.5), int(work_h * 0.72)))
+        base = max(460, min(int(work_w * 0.5), int(work_h * 0.72)))
+        width = base
+        if target_width is not None:
+            max_w = max(base, int(work_w - 2 * MARGIN))
+            width = max(base, min(int(target_width), max_w))
+        height = base
         if self._window is not None:
-            x = int(left + (work_w - size) / 2)
-            y = int(top + (work_h - size) / 2)
-            self._window.resize(size, size)
+            x = int(left + (work_w - width) / 2)
+            y = int(top + (work_h - height) / 2)
+            self._window.resize(width, height)
             self._window.move(x, y)
-        return {"width": size, "height": size}
+            _apply_rounded_corners(self._window, width, height)
+        return {"width": width, "height": height}
 
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""
         if self._window is None:
             return
+        with self._anim_lock:
+            self._anim_gen += 1
+            gen = self._anim_gen
+        native, _hwnd = _native_form(self._window)
+        was_visible = bool(_invoke_native(native, lambda: native.Visible)) if native is not None else False
+        animate = bool(app_settings.load().get("window_animation", True)) and not was_visible
+        self._fit_event.clear()
+        if native is not None and not was_visible:
+            _step_native(native, 0.0, None)
         self._window.show()
         self._window.evaluate_js(f"openFrom({json.dumps(operation)})")
+        if native is None or was_visible:
+            return
+        self._fit_event.wait(0.25)
+        if gen != self._anim_gen:
+            return
+        target_top = int(_invoke_native(native, lambda: native.Top) or 0)
+        if animate:
+            scale = float(getattr(native, "_scale", None) or _scale())
+            slide_px = max(16, int(24 * scale))
+            steps = 9
+            for idx in range(1, steps + 1):
+                if gen != self._anim_gen:
+                    return
+                progress = idx / steps
+                eased = 1.0 - (1.0 - progress) ** 3
+                _step_native(native, eased, target_top + round(slide_px * (1.0 - eased)))
+                if idx < steps:
+                    time.sleep(0.015)
+        if gen == self._anim_gen:
+            _step_native(native, 1.0, target_top)
 
-    def hide_window(self) -> None:
-        if self._window is not None:
+    def hide_window(self, animate: bool = True) -> None:
+        if self._window is None:
+            return
+        with self._anim_lock:
+            self._anim_gen += 1
+            gen = self._anim_gen
+        native, _hwnd = _native_form(self._window)
+        if native is None:
             self._window.hide()
+            return
+        was_visible = bool(_invoke_native(native, lambda: native.Visible))
+        should_anim = bool(animate) and bool(app_settings.load().get("window_animation", True)) and was_visible
+        start_top = int(_invoke_native(native, lambda: native.Top) or 0)
+        if should_anim:
+            scale = float(getattr(native, "_scale", None) or _scale())
+            slide_px = max(16, int(24 * scale))
+            steps = 9
+            for idx in range(1, steps + 1):
+                if gen != self._anim_gen:
+                    return
+                progress = idx / steps
+                eased = progress ** 2
+                _step_native(native, max(0.0, 1.0 - eased), start_top + round(slide_px * eased))
+                if idx < steps:
+                    time.sleep(0.015)
+        if gen != self._anim_gen:
+            return
+        _step_native(native, 0.0, None)
+        self._window.hide()
+        if gen == self._anim_gen:
+            _step_native(native, 1.0, start_top)
 
     def on_blur(self) -> None:
         """Kept as a no-op so clicking outside never hides the window or PDF viewer."""
@@ -125,8 +255,28 @@ class WebApi:
         self.quitting = True
         with self._lock:
             self._history.clear()
+        if self._on_quit is not None:
+            try:
+                self._on_quit()
+            except Exception:
+                pass
         if self._window is not None:
             self._window.destroy()
+
+    def get_app_info(self) -> dict:
+        try:
+            folder = str(downloads_dir())
+        except OSError:
+            folder = ""
+        settings = app_settings.load()
+        return app_info.collect_app_info(
+            root=BASE,
+            operations_count=len(OPERATIONS),
+            categories_count=len(CATEGORIES),
+            download_folder=folder,
+            viewer_mode=str(settings.get("viewer_mode", app_settings.DEFAULT_VIEWER_MODE)),
+            conversions=conversions,
+        )
 
     # ----- catalog and operations -----
 
@@ -275,7 +425,7 @@ class WebApi:
     def _resolve_recorded_path(self, target_path: str | None, empty_message: str) -> Path:
         with self._lock:
             if target_path is not None:
-                allowed = {item["path"] for item in self._history}
+                allowed = {item["path"] for item in self._history} | self._viewed_paths
                 if self._job.get("path"):
                     allowed.add(self._job["path"])
                 if target_path not in allowed:
@@ -288,6 +438,28 @@ class WebApi:
         if not path.exists():
             raise FileNotFoundError(f"O resultado não foi encontrado: {path}")
         return path
+
+    def pick_viewer_file(self) -> str:
+        """Pick a file to open in EasyFiles' built-in viewers."""
+        file_types = (
+            "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.md;*.markdown;*.html;*.htm)",
+            "Documentos PDF (*.pdf)",
+            "Documentos Word (*.docx)",
+            "Apresentações PowerPoint (*.pptx)",
+            "Arquivos Markdown (*.md;*.markdown)",
+            "Páginas HTML (*.html;*.htm)",
+            "Todos os arquivos (*.*)",
+        )
+        with self._dialog():
+            selected = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False, file_types=file_types,
+            )
+        if not selected:
+            return ""
+        chosen = str(Path(selected[0]))
+        with self._lock:
+            self._viewed_paths.add(chosen)
+        return chosen
 
     def open_result(self) -> None:
         os.startfile(self._resolve_recorded_path(None, "Não há resultado disponível para abrir."))
@@ -304,6 +476,36 @@ class WebApi:
         if path.suffix.lower() not in (".html", ".htm"):
             raise ValueError("O resultado não é uma página HTML.")
         return path.read_text(encoding="utf-8")
+
+    def has_external_word_app(self) -> bool:
+        return conversions.has_external_word_app()
+
+    def has_external_powerpoint_app(self) -> bool:
+        return conversions.has_external_powerpoint_app()
+
+    def has_external_markdown_app(self) -> bool:
+        return conversions.has_external_markdown_app()
+
+    def has_external_pdf_app(self) -> bool:
+        return conversions.has_external_pdf_app()
+
+    def read_word_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há documento Word disponível para visualizar.")
+        if path.suffix.lower() != ".docx":
+            raise ValueError("O visualizador interno suporta apenas arquivos .docx.")
+        return docx_viewer.render_docx_preview(path)
+
+    def read_powerpoint_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há apresentação disponível para visualizar.")
+        if path.suffix.lower() != ".pptx":
+            raise ValueError("O visualizador interno suporta apenas apresentações .pptx.")
+        return pptx_viewer.render_pptx_preview(path)
+
+    def read_markdown_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há arquivo Markdown disponível para visualizar.")
+        if path.suffix.lower() not in (".md", ".markdown"):
+            raise ValueError("O visualizador interno suporta apenas arquivos .md.")
+        return conversions.render_markdown_preview(path)
 
     def _update_job_progress(self, message: str, percent: int | None = None) -> None:
         with self._lock:
@@ -352,37 +554,36 @@ class WebApi:
                 "max": app_settings.MAX_TEXT_SIZE,
                 "default": app_settings.DEFAULT_TEXT_SIZE,
             },
+            "viewer_modes": list(app_settings.VIEWER_MODES),
             "download_dir": folder,
             "custom_download_dir": app_settings.download_dir() is not None,
         }
 
-    def set_setting(self, key: str, value: bool | int) -> None:
-        if key not in app_settings.DEFAULTS:
-            raise ValueError(f"configuração desconhecida: {key}")
+    def _validate_setting_value(self, key: str, value) -> bool | int | str:
+        if key == "viewer_mode":
+            if not isinstance(value, str) or value not in app_settings.VIEWER_MODES:
+                raise ValueError("modo de visualizador inválido")
+            return value
         if key in ("icon_size", "text_size"):
             label = "tamanho de ícone" if key == "icon_size" else "tamanho de texto"
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"{label} inválido")
-            app_settings.save({key: round(value)})
-            return
-        app_settings.save({key: bool(value)})
+            return round(value)
+        return bool(value)
+
+    def set_setting(self, key: str, value: bool | int | str) -> None:
+        if key not in app_settings.DEFAULTS:
+            raise ValueError(f"configuração desconhecida: {key}")
+        app_settings.save({key: self._validate_setting_value(key, value)})
 
     def set_settings(self, updates: dict) -> dict:
         """Validate and persist a batch of settings (used by Aplicar in Configurações)."""
         if not isinstance(updates, dict):
             raise ValueError("configurações inválidas")
-        to_save: dict[str, bool | int] = {}
+        to_save: dict[str, bool | int | str] = {}
         for key in app_settings.DEFAULTS:
-            if key not in updates:
-                continue
-            value = updates[key]
-            if key in ("icon_size", "text_size"):
-                label = "tamanho de ícone" if key == "icon_size" else "tamanho de texto"
-                if isinstance(value, bool) or not isinstance(value, (int, float)):
-                    raise ValueError(f"{label} inválido")
-                to_save[key] = round(value)
-            else:
-                to_save[key] = bool(value)
+            if key in updates:
+                to_save[key] = self._validate_setting_value(key, updates[key])
         if to_save:
             app_settings.save(to_save)
         download_dir_value = updates.get("download_dir")

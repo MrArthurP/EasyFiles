@@ -1,9 +1,9 @@
 """Conversions between file types (images, PDF, Word, PowerPoint, Excel, HTML, Markdown)."""
 
+import base64
 import csv
 import html as html_lib
 import io
-import json
 import os
 import re
 import shutil
@@ -463,20 +463,27 @@ _DIFF_LEGEND_HTML = (
 )
 
 
+_HTML_ROW_RE = re.compile(r"<tr\b[^>]*>(.*?)</tr>", flags=re.I | re.S)
+_HTML_CELL_RE = re.compile(r"<t[dh]\b", flags=re.I)
+_SCRIPT_TAG_RE = re.compile(r"<(script|noscript)\b[^>]*>.*?</\1>", flags=re.I | re.S)
+_NOWRAP_ATTR_RE = re.compile(r"\snowrap(?:\s*=\s*(['\"]).*?\1|\s*=\s*\S+)?", flags=re.I)
+_COLGROUP_TAG_RE = re.compile(r"<colgroup>.*?</colgroup>", flags=re.I | re.S)
+
+
 def _has_wide_table(html_text: str) -> bool:
-    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", html_text, flags=re.I | re.S):
-        if len(re.findall(r"<t[dh]\b", row, flags=re.I)) >= 7:
+    for row in _HTML_ROW_RE.findall(html_text):
+        if len(_HTML_CELL_RE.findall(row)) >= 7:
             return True
     return False
 
 
 def _prepare_html_for_pdf(html_text: str) -> tuple[str, str, bool]:
-    cleaned = re.sub(r"<(script|noscript)\b[^>]*>.*?</\1>", "", html_text, flags=re.I | re.S)
-    cleaned = re.sub(r"\snowrap(?:\s*=\s*(['\"]).*?\1|\s*=\s*\S+)?", "", cleaned, flags=re.I)
+    cleaned = _SCRIPT_TAG_RE.sub("", html_text)
+    cleaned = _NOWRAP_ATTR_RE.sub("", cleaned)
 
     is_diff = ('class="diff"' in cleaned or "table.diff" in cleaned) and "diff_header" in cleaned
     if is_diff:
-        cleaned = re.sub(r"<colgroup>.*?</colgroup>", "", cleaned, flags=re.I | re.S)
+        cleaned = _COLGROUP_TAG_RE.sub("", cleaned)
         cleaned = re.sub(r'<t[hd]\b[^>]*class="diff_next"[^>]*>.*?</t[hd]>', "", cleaned, flags=re.I | re.S)
         cleaned = re.sub(r"<tbody>.*?</tbody>", lambda m: m.group(0).replace("&nbsp;", " "), cleaned, flags=re.S)
         cleaned = re.sub(r'<th\b[^>]*colspan="2"[^>]*class="diff_header"', '<th colspan="2" class="diff_header" width="50%"', cleaned, flags=re.I)
@@ -551,6 +558,9 @@ def txt_to_pdf(source: Path, name: str) -> Path:
     return output
 
 
+_TXT_PARAGRAPH_SPLIT_RE = re.compile(r"\r?\n\s*\r?\n")
+
+
 def txt_to_word(source: Path, name: str) -> Path:
     """Convert a plain-text (.txt) file into a Word (.docx) document."""
     from docx import Document
@@ -559,7 +569,7 @@ def txt_to_word(source: Path, name: str) -> Path:
     if not text.strip():
         raise ValueError("o arquivo de texto está vazio")
     document = Document()
-    for block in re.split(r"\r?\n\s*\r?\n", text.strip()):
+    for block in _TXT_PARAGRAPH_SPLIT_RE.split(text.strip()):
         document.add_paragraph(block.strip())
     name = with_extension(name, ".docx")
     with output_file(name) as (output, file):
@@ -746,6 +756,321 @@ def markdown_to_html(source: Path, name: str) -> Path:
     return output
 
 
+def _inline_local_images(html_text: str, base_dir: Path) -> str:
+    root = base_dir.resolve()
+    mimes = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".bmp": "image/bmp",
+        ".svg": "image/svg+xml",
+    }
+
+    def replace_src(match: re.Match[str]) -> str:
+        raw_src = html_lib.unescape(match.group(1))
+        if raw_src.startswith(("http://", "https://", "data:")):
+            return match.group(0)
+        candidate = (root / unquote(raw_src)).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return match.group(0)
+        if not candidate.is_file():
+            return match.group(0)
+        mime = mimes.get(candidate.suffix.lower())
+        if not mime:
+            return match.group(0)
+        encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
+        return f'src="data:{mime};base64,{encoded}"'
+
+    return re.sub(r'src="([^"]+)"', replace_src, html_text)
+
+
+_HTML_TAG_RE = re.compile(r"^(</?)([A-Za-z][A-Za-z0-9-]*)([\s\S]*?)(/?>)$")
+_HTML_ATTR_RE = re.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+_MD_CODE_TOKEN_RE = re.compile(
+    r"`[^`\n]+`"
+    r"|<!--[\s\S]*?-->"
+    r"|</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>"
+    r"|!?\[[^\]\n]*\]\([^)\n]*\)"
+    r"|\*\*\*[^*\n]+\*\*\*"
+    r"|\*\*[^*\n]+\*\*|__[^_\n]+__"
+    r"|(?<!\*)\*[^*\n]+\*(?!\*)|(?<!\w)_[^_\n]+_(?!\w)"
+    r"|~~[^~\n]+~~"
+    r"|\|"
+)
+
+
+def _highlight_html_tag(raw_tag: str) -> str:
+    match = _HTML_TAG_RE.match(raw_tag)
+    if not match:
+        return html_lib.escape(raw_tag)
+    open_br, tag_name, attrs_raw, close_br = match.groups()
+    out = [
+        f'<span class="tok-punct">{html_lib.escape(open_br)}</span>',
+        f'<span class="tok-html-tag">{html_lib.escape(tag_name)}</span>',
+    ]
+    pos = 0
+    for attr in _HTML_ATTR_RE.finditer(attrs_raw):
+        if attr.start() > pos:
+            out.append(html_lib.escape(attrs_raw[pos : attr.start()]))
+        attr_name, attr_val = attr.group(1), attr.group(2)
+        out.append(f'<span class="tok-html-attr">{html_lib.escape(attr_name)}</span>')
+        if attr_val is not None:
+            between = attrs_raw[attr.start(1) + len(attr_name) : attr.start(2)]
+            out.append(f'<span class="tok-punct">{html_lib.escape(between)}</span>')
+            out.append(f'<span class="tok-html-val">{html_lib.escape(attr_val)}</span>')
+        pos = attr.end()
+    if pos < len(attrs_raw):
+        out.append(html_lib.escape(attrs_raw[pos:]))
+    out.append(f'<span class="tok-punct">{html_lib.escape(close_br)}</span>')
+    return "".join(out)
+
+
+def _highlight_html_line(line: str) -> str:
+    pattern = re.compile(r"<!--[\s\S]*?-->|</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>")
+    out: list[str] = []
+    pos = 0
+    for match in pattern.finditer(line):
+        if match.start() > pos:
+            out.append(html_lib.escape(line[pos : match.start()]))
+        tok = match.group(0)
+        if tok.startswith("<!--"):
+            out.append(f'<span class="tok-comment">{html_lib.escape(tok)}</span>')
+        else:
+            out.append(_highlight_html_tag(tok))
+        pos = match.end()
+    if pos < len(line):
+        out.append(html_lib.escape(line[pos:]))
+    return "".join(out)
+
+
+def _highlight_md_inline(text: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for match in _MD_CODE_TOKEN_RE.finditer(text):
+        if match.start() > pos:
+            out.append(html_lib.escape(text[pos : match.start()]))
+        tok = match.group(0)
+        if tok.startswith("`"):
+            out.append(f'<span class="tok-code">{html_lib.escape(tok)}</span>')
+        elif tok.startswith("<!--"):
+            out.append(f'<span class="tok-comment">{html_lib.escape(tok)}</span>')
+        elif tok.startswith("<"):
+            out.append(_highlight_html_tag(tok))
+        elif tok.startswith(("![", "[")):
+            split_idx = tok.rfind("](")
+            prefix_end = 2 if tok.startswith("![") else 1
+            label = tok[prefix_end:split_idx]
+            url = tok[split_idx + 2 : -1]
+            out.append(
+                f'<span class="tok-punct">{html_lib.escape(tok[:prefix_end])}</span>'
+                f'<span class="tok-link-text">{html_lib.escape(label)}</span>'
+                f'<span class="tok-punct">](</span>'
+                f'<span class="tok-link-url">{html_lib.escape(url)}</span>'
+                f'<span class="tok-punct">)</span>'
+            )
+        elif tok.startswith("***") and tok.endswith("***"):
+            out.append(
+                f'<span class="tok-punct">***</span>'
+                f'<span class="tok-bold-italic">{html_lib.escape(tok[3:-3])}</span>'
+                f'<span class="tok-punct">***</span>'
+            )
+        elif (tok.startswith("**") and tok.endswith("**")) or (tok.startswith("__") and tok.endswith("__")):
+            marker = tok[:2]
+            out.append(
+                f'<span class="tok-punct">{marker}</span>'
+                f'<span class="tok-bold">{html_lib.escape(tok[2:-2])}</span>'
+                f'<span class="tok-punct">{marker}</span>'
+            )
+        elif (tok.startswith("*") and tok.endswith("*")) or (tok.startswith("_") and tok.endswith("_")):
+            marker = tok[0]
+            out.append(
+                f'<span class="tok-punct">{marker}</span>'
+                f'<span class="tok-italic">{html_lib.escape(tok[1:-1])}</span>'
+                f'<span class="tok-punct">{marker}</span>'
+            )
+        elif tok.startswith("~~") and tok.endswith("~~"):
+            out.append(
+                f'<span class="tok-punct">~~</span>'
+                f'<span class="tok-strike">{html_lib.escape(tok[2:-2])}</span>'
+                f'<span class="tok-punct">~~</span>'
+            )
+        elif tok == "|":
+            out.append('<span class="tok-pipe">|</span>')
+        else:
+            out.append(html_lib.escape(tok))
+        pos = match.end()
+    if pos < len(text):
+        out.append(html_lib.escape(text[pos:]))
+    return "".join(out)
+
+
+_MD_CODE_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+_MD_CODE_HEADING_RE = re.compile(r"^(\s*#{1,6})(\s+)(.*)$")
+_MD_CODE_QUOTE_RE = re.compile(r"^(\s*>+\s?)(.*)$")
+_MD_CODE_HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
+_MD_CODE_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?)?\s*\|?\s*$")
+_MD_CODE_TABLE_PIPE_RE = re.compile(r"(\||:?-{3,}:?)")
+_MD_CODE_LIST_RE = re.compile(r"^(\s*(?:[-*+]|\d+\.)\s+)(.*)$")
+
+
+def _render_markdown_code_html(md_text: str, page_w: int) -> str:
+    rows: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_lang = ""
+
+    for line_no, line in enumerate(md_text.splitlines() or [""], start=1):
+        row_class = "code-row"
+        stripped_line = line.strip()
+        fence_match = None if in_fence else _MD_CODE_FENCE_RE.match(line)
+        if not in_fence and fence_match:
+            seq, rest = fence_match.groups()
+            in_fence = True
+            fence_char, fence_len = seq[0], len(seq)
+            fence_lang = rest.strip().split()[0].lower() if rest.strip() else ""
+            row_class += " in-fence"
+            rendered = (
+                f'<span class="tok-fence">{html_lib.escape(seq)}</span>'
+                f'<span class="tok-fence-lang">{html_lib.escape(rest)}</span>'
+            )
+        elif in_fence and len(stripped_line) >= fence_len and set(stripped_line) == {fence_char}:
+            in_fence = False
+            fence_lang = ""
+            row_class += " in-fence"
+            rendered = f'<span class="tok-fence">{html_lib.escape(line)}</span>'
+        elif in_fence:
+            row_class += " in-fence"
+            rendered = (
+                _highlight_html_line(line)
+                if fence_lang in ("html", "htm", "xml", "svg")
+                else f'<span class="tok-code-block">{html_lib.escape(line)}</span>'
+            )
+        elif heading_match := _MD_CODE_HEADING_RE.match(line):
+            hashes, spaces, body = heading_match.groups()
+            level = min(6, len(hashes.strip()))
+            rendered = (
+                f'<span class="tok-h-mark">{html_lib.escape(hashes)}{html_lib.escape(spaces)}</span>'
+                f'<span class="tok-h-text tok-h-{level}">{_highlight_md_inline(body)}</span>'
+            )
+        elif quote_match := _MD_CODE_QUOTE_RE.match(line):
+            mark, body = quote_match.groups()
+            rendered = (
+                f'<span class="tok-quote-mark">{html_lib.escape(mark)}</span>'
+                f'<span class="tok-quote">{_highlight_md_inline(body)}</span>'
+            )
+        elif _MD_CODE_HR_RE.match(line):
+            rendered = f'<span class="tok-hr">{html_lib.escape(line)}</span>'
+        elif _MD_CODE_TABLE_SEP_RE.match(line):
+            rendered = _MD_CODE_TABLE_PIPE_RE.sub(
+                lambda m: (
+                    '<span class="tok-pipe">|</span>'
+                    if m.group(0) == "|"
+                    else f'<span class="tok-table-sep">{html_lib.escape(m.group(0))}</span>'
+                ),
+                html_lib.escape(line),
+            )
+        elif list_match := _MD_CODE_LIST_RE.match(line):
+            bullet, body = list_match.groups()
+            rendered = (
+                f'<span class="tok-list-mark">{html_lib.escape(bullet)}</span>'
+                f"{_highlight_md_inline(body)}"
+            )
+        else:
+            rendered = _highlight_md_inline(line)
+
+        if not rendered:
+            rendered = "&nbsp;"
+        rows.append(
+            f'<div class="{row_class}"><span class="line-no">{line_no}</span>'
+            f'<span class="line-code">{rendered}</span></div>'
+        )
+
+    return (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+        "html,body{margin:0;padding:12px;background:#16171C;color:#E5E7EB;"
+        "font:12.5px/1.6 'Consolas','Cascadia Mono','Courier New',monospace;}"
+        ".code-canvas{display:flex;justify-content:center;}"
+        f".code-sheet{{box-sizing:border-box;width:{page_w}px;min-height:760px;padding:14px 0;"
+        "background:#1E2028;border:1px solid #303440;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.45);}"
+        ".code-row{display:flex;align-items:flex-start;padding:0 14px 0 0;}"
+        ".code-row.in-fence{background:rgba(255,255,255,.03);}"
+        ".line-no{flex:none;width:42px;padding-right:12px;text-align:right;color:#64748B;user-select:none;}"
+        ".line-code{flex:1;min-width:0;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;}"
+        ".tok-h-mark{color:#C084FC;font-weight:700;}"
+        ".tok-h-text{color:#60A5FA;font-weight:700;}"
+        ".tok-h-1{color:#7DD3FC;}"
+        ".tok-h-2{color:#60A5FA;}"
+        ".tok-h-3{color:#93C5FD;}"
+        ".tok-bold{color:#FACC15;font-weight:700;}"
+        ".tok-italic{color:#67E8F9;font-style:italic;}"
+        ".tok-bold-italic{color:#FDE68A;font-weight:700;font-style:italic;}"
+        ".tok-strike{color:#FDA4AF;text-decoration:line-through;}"
+        ".tok-code{color:#A7F3D0;background:rgba(167,243,208,.1);padding:0 3px;border-radius:3px;}"
+        ".tok-code-block{color:#CBD5E1;}"
+        ".tok-fence{color:#FBBF24;font-weight:700;}"
+        ".tok-fence-lang{color:#38BDF8;font-style:italic;}"
+        ".tok-html-tag{color:#F87171;}"
+        ".tok-html-attr{color:#FDBA74;}"
+        ".tok-html-val{color:#4ADE80;}"
+        ".tok-comment{color:#6EE7B7;opacity:.68;font-style:italic;}"
+        ".tok-link-text{color:#38BDF8;}"
+        ".tok-link-url{color:#4ADE80;text-decoration:underline;}"
+        ".tok-list-mark{color:#FB923C;font-weight:700;}"
+        ".tok-quote-mark{color:#C084FC;font-weight:700;}"
+        ".tok-quote{color:#CBD5E1;font-style:italic;}"
+        ".tok-pipe{color:#38BDF8;font-weight:700;}"
+        ".tok-table-sep,.tok-hr{color:#F472B6;font-weight:700;}"
+        ".tok-punct{color:#94A3B8;}"
+        "</style></head><body><div class='code-canvas'><div class='code-sheet'>"
+        + "".join(rows)
+        + "</div></div></body></html>"
+    )
+
+
+def render_markdown_preview(source: Path) -> dict:
+    """Render a local .md/.markdown file as styled HTML and syntax-highlighted code for the in-app viewer."""
+    if source.suffix.lower() not in (".md", ".markdown"):
+        raise ValueError("somente arquivos .md são suportados no visualizador Markdown")
+    md_text = _read_text_file(source)
+    body_html = _markdown_to_html_string(md_text or " ", title=source.stem)
+    body_match = re.search(r"<body>(.*)</body>", body_html, flags=re.I | re.S)
+    inner = body_match.group(1) if body_match else f"<pre>{html_lib.escape(md_text)}</pre>"
+    inner = _inline_local_images(inner, source.parent)
+    page_w = 684
+    doc_html = (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+        "html,body{margin:0;padding:12px;background:#16171C;color:#1A1C23;"
+        "font:10.5pt/1.55 'Segoe UI',Calibri,Arial,sans-serif;}"
+        ".md-canvas{display:flex;justify-content:center;}"
+        f".md-page{{box-sizing:border-box;width:{page_w}px;min-height:760px;padding:34px 40px;"
+        "background:#FFFFFF;color:#1A1C23;box-shadow:0 6px 24px rgba(0,0,0,.45);border-radius:3px;}"
+        "h1,h2,h3,h4{margin:12pt 0 6pt 0;color:#111827;line-height:1.25;}"
+        "h1{font-size:18pt;}h2{font-size:14pt;}h3{font-size:12pt;}"
+        "p{margin:0 0 8pt 0;word-wrap:break-word;overflow-wrap:anywhere;}"
+        "ul,ol{margin:0 0 8pt 18pt;padding:0;}"
+        "table{border-collapse:collapse;width:100%;margin:10pt 0;}"
+        "th,td{border:1px solid #CBD5E1;padding:5px 8px;text-align:left;vertical-align:top;word-wrap:break-word;}"
+        "th{background:#F1F5F9;}"
+        "pre{background:#F4F4F6;padding:8px 10px;border-radius:4px;white-space:pre-wrap;word-wrap:break-word;font-size:9.5pt;}"
+        "code{font-family:'Consolas','Courier New',monospace;}"
+        "a{color:#2563EB;text-decoration:underline;}"
+        "img{max-width:100%;height:auto;}"
+        f"</style></head><body><div class='md-canvas'><article class='md-page'>{inner}</article></div></body></html>"
+    )
+    return {
+        "html": doc_html,
+        "code_html": _render_markdown_code_html(md_text, page_w),
+        "page_count": 1,
+        "name": source.name,
+        "viewer_width": page_w + 64,
+    }
+
+
 def markdown_to_pdf(source: Path, name: str) -> Path:
     """Convert a Markdown (.md) file (including tables and local images) to PDF."""
     md_text = _read_text_file(source)
@@ -879,6 +1204,10 @@ def _read_excel_sheets(source: Path) -> list[tuple[str, list[list[object]]]]:
     return sheets
 
 
+_CSV_EXT_RE = re.compile(r"\.csv$", flags=re.IGNORECASE)
+_SHEET_FILENAME_RE = re.compile(r'[\\/:*?"<>|]+')
+
+
 def excel_to_csv(source: Path, name: str) -> Path:
     """Convert .xlsx to a .csv file (1 sheet) or a folder of UTF-8 BOM CSV files (multiple sheets)."""
     sheets = _read_excel_sheets(source)
@@ -890,10 +1219,10 @@ def excel_to_csv(source: Path, name: str) -> Path:
             file.write(buf.getvalue().encode("utf-8-sig"))
         return output
 
-    folder_name = re.sub(r"\.csv$", "", output_name(name), flags=re.IGNORECASE) or output_name(name)
+    folder_name = _CSV_EXT_RE.sub("", output_name(name)) or output_name(name)
     folder = output_directory(folder_name)
     for index, (title, rows) in enumerate(sheets, start=1):
-        safe_title = re.sub(r'[\\/:*?"<>|]+', "_", title).strip() or f"planilha_{index}"
+        safe_title = _SHEET_FILENAME_RE.sub("_", title).strip() or f"planilha_{index}"
         with (folder / f"{index:02}_{safe_title}.csv").open("w", encoding="utf-8-sig", newline="") as file:
             csv.writer(file).writerows(rows)
     return folder
@@ -1062,6 +1391,221 @@ def _ms_office_progid(suffix: str) -> str | None:
     if ext in (".xls", ".xlsx", ".ods"):
         return "Excel.Application"
     return None
+
+
+_EXTERNAL_WORD_PROGIDS = (
+    "Word.Application",
+    "KWPS.Application",
+    "Wps.Application",
+    "ONLYOFFICE.Document",
+)
+_EXTERNAL_WORD_BINS = (
+    "winword",
+    "soffice",
+    "swriter",
+    "DesktopEditors",
+    "wps",
+    "ksolaunch",
+    "TextMaker",
+    "abiword",
+)
+_EXTERNAL_WORD_APP_PATHS = (
+    "WINWORD.EXE",
+    "soffice.exe",
+    "swriter.exe",
+    "DesktopEditors.exe",
+    "wps.exe",
+    "ksolaunch.exe",
+    "TextMaker.exe",
+    "abiword.exe",
+)
+_EXTERNAL_WORD_REL_PATHS = (
+    "LibreOffice/program/soffice.exe",
+    "OpenOffice 4/program/soffice.exe",
+    "ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Programs/ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Kingsoft/WPS Office/ksolaunch.exe",
+    "SoftMaker FreeOffice 2024/TextMaker.exe",
+    "SoftMaker FreeOffice 2021/TextMaker.exe",
+    "SoftMaker FreeOffice 2018/TextMaker.exe",
+    "SoftMaker Office/TextMaker.exe",
+)
+_EXTERNAL_PPT_PROGIDS = (
+    "PowerPoint.Application",
+    "KWPS.Application",
+    "Wps.Application",
+    "ONLYOFFICE.Document",
+)
+_EXTERNAL_PPT_BINS = (
+    "powerpnt",
+    "soffice",
+    "simpress",
+    "DesktopEditors",
+    "wpp",
+    "ksolaunch",
+    "Presentations",
+)
+_EXTERNAL_PPT_APP_PATHS = (
+    "POWERPNT.EXE",
+    "soffice.exe",
+    "simpress.exe",
+    "DesktopEditors.exe",
+    "wpp.exe",
+    "ksolaunch.exe",
+    "Presentations.exe",
+)
+_EXTERNAL_PPT_REL_PATHS = (
+    "LibreOffice/program/soffice.exe",
+    "OpenOffice 4/program/soffice.exe",
+    "ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Programs/ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Kingsoft/WPS Office/ksolaunch.exe",
+    "SoftMaker FreeOffice 2024/Presentations.exe",
+    "SoftMaker FreeOffice 2021/Presentations.exe",
+    "SoftMaker FreeOffice 2018/Presentations.exe",
+    "SoftMaker Office/Presentations.exe",
+)
+
+
+def _has_app_path(exe_name: str) -> bool:
+    if os.name != "nt":
+        return False
+    import winreg
+
+    subkey = f"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{exe_name}"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, subkey):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+_EXTERNAL_MD_BINS = (
+    "typora",
+    "obsidian",
+    "marktext",
+    "ghostwriter",
+    "zettlr",
+    "logseq",
+)
+_EXTERNAL_MD_APP_PATHS = (
+    "Typora.exe",
+    "Obsidian.exe",
+    "MarkText.exe",
+    "ghostwriter.exe",
+    "Zettlr.exe",
+    "Logseq.exe",
+)
+_EXTERNAL_MD_REL_PATHS = (
+    "Typora/Typora.exe",
+    "Obsidian/Obsidian.exe",
+    "Programs/Obsidian/Obsidian.exe",
+    "MarkText/MarkText.exe",
+    "Programs/MarkText/MarkText.exe",
+    "Zettlr/Zettlr.exe",
+    "Programs/Zettlr/Zettlr.exe",
+    "Logseq/Logseq.exe",
+    "Programs/Logseq/Logseq.exe",
+)
+_BROWSER_PROGIDS = ("MSEdgeHTM", "MSEdgePDF", "ChromeHTML", "FirefoxURL", "OperaStable", "BraveHTML", "IE.HTTP")
+
+
+def _has_desktop_app(
+    *,
+    progids: tuple[str, ...] = (),
+    bins: tuple[str, ...] = (),
+    app_paths: tuple[str, ...] = (),
+    rel_paths: tuple[str, ...] = (),
+) -> bool:
+    if any(_has_com_progid(progid) for progid in progids):
+        return True
+    if any(shutil.which(binary) for binary in bins):
+        return True
+    if any(_has_app_path(exe) for exe in app_paths):
+        return True
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(variable, "").strip()
+        if not base:
+            continue
+        root = Path(base)
+        if any((root / rel).is_file() for rel in rel_paths):
+            return True
+    return False
+
+
+def _windows_extension_progid(ext: str) -> str:
+    if os.name != "nt":
+        return ""
+    import winreg
+
+    try:
+        subkey = rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+            value, _ = winreg.QueryValueEx(key, "ProgId")
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    except OSError:
+        pass
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ext) as key:
+            value, _ = winreg.QueryValueEx(key, "")
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def has_external_word_app() -> bool:
+    """Return True when Word, LibreOffice, OnlyOffice, WPS Office, OpenOffice, FreeOffice or AbiWord is installed."""
+    return _has_desktop_app(
+        progids=_EXTERNAL_WORD_PROGIDS,
+        bins=_EXTERNAL_WORD_BINS,
+        app_paths=_EXTERNAL_WORD_APP_PATHS,
+        rel_paths=_EXTERNAL_WORD_REL_PATHS,
+    )
+
+
+def has_external_powerpoint_app() -> bool:
+    """Return True when PowerPoint, LibreOffice Impress, OnlyOffice, WPS Presentation or FreeOffice is installed."""
+    return _has_desktop_app(
+        progids=_EXTERNAL_PPT_PROGIDS,
+        bins=_EXTERNAL_PPT_BINS,
+        app_paths=_EXTERNAL_PPT_APP_PATHS,
+        rel_paths=_EXTERNAL_PPT_REL_PATHS,
+    )
+
+
+def has_external_markdown_app() -> bool:
+    """Return True when a local Markdown app or explicit .md Windows association is present."""
+    if _has_desktop_app(
+        bins=_EXTERNAL_MD_BINS,
+        app_paths=_EXTERNAL_MD_APP_PATHS,
+        rel_paths=_EXTERNAL_MD_REL_PATHS,
+    ):
+        return True
+    for ext in (".md", ".markdown"):
+        progid = _windows_extension_progid(ext)
+        if progid and not progid.startswith(_BROWSER_PROGIDS) and progid.lower() not in ("txtfile", "unknown"):
+            return True
+    return False
+
+
+def has_external_pdf_app() -> bool:
+    """Return True when the system has a handler registered or installed for PDF files."""
+    if _windows_extension_progid(".pdf"):
+        return True
+    return _has_desktop_app(
+        bins=("AcroRd32", "Acrobat", "SumatraPDF", "FoxitPDFReader", "msedge", "chrome"),
+        app_paths=("AcroRd32.exe", "Acrobat.exe", "SumatraPDF.exe", "FoxitPDFReader.exe", "msedge.exe", "chrome.exe"),
+        rel_paths=(
+            "Microsoft/Edge/Application/msedge.exe",
+            "Google/Chrome/Application/chrome.exe",
+            "SumatraPDF/SumatraPDF.exe",
+        ),
+    )
 
 
 def _has_com_progid(progid: str) -> bool:

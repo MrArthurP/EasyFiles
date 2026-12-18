@@ -8,7 +8,6 @@ import difflib
 import math
 import os
 import sys
-import threading
 from datetime import date
 from io import BytesIO
 from pathlib import Path
@@ -30,7 +29,7 @@ from anonymizer import (
     rects_for_spans,
 )
 from downloads import output_directory, output_file, with_extension
-from extraction import extract_pdf_page_tables, save_images, save_tables
+from extraction import extract_pdf_page_tables, get_ocr_engine, run_ocr_on_bgr, save_images, save_tables
 from page_ranges import parse_page_order, parse_pages
 
 MM = 72 / 25.4  # PDF points per millimeter
@@ -84,8 +83,6 @@ COMPRESSION_LEVELS = {"Baixa": None, "Recomendada": (150, 110, 75), "Extrema": (
 OCR_MODES = ("Pular páginas com texto", "Forçar OCR em todas")
 OCR_DPI = 200
 OCR_MAX_PIXELS = 3200
-_OCR_LOCK = threading.Lock()
-_OCR_ENGINE = None
 
 
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
@@ -554,7 +551,7 @@ def ocr_pdf(source: Path, output_name: str, mode: str = OCR_MODES[0], pages: str
     added_text = False
     with _open_unlocked(source) as document:
         selected = parse_pages(pages, document.page_count)
-        engine = _ocr_engine()
+        get_ocr_engine()
         for number in selected:
             page = document[number - 1]
             existing_text = page.get_text().strip()
@@ -571,8 +568,7 @@ def ocr_pdf(source: Path, output_name: str, mode: str = OCR_MODES[0], pages: str
                     graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                 )
             image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)[:, :, ::-1]
-            with _OCR_LOCK:
-                result = engine(image)
+            result = run_ocr_on_bgr(image)
             if result is None or result.boxes is None or result.txts is None or len(result.boxes) == 0:
                 continue
             scale_x = page.rect.width / pix.width
@@ -583,16 +579,6 @@ def ocr_pdf(source: Path, output_name: str, mode: str = OCR_MODES[0], pages: str
             document.subset_fonts()
         data = document.tobytes(garbage=4, deflate=True)
     return _write_bytes(data, output_name)
-
-
-def _ocr_engine():
-    global _OCR_ENGINE
-    with _OCR_LOCK:
-        if _OCR_ENGINE is None:
-            from rapidocr import RapidOCR
-
-            _OCR_ENGINE = RapidOCR(params={"Global.log_level": "warning"})
-        return _OCR_ENGINE
 
 
 def _ocr_font(pymupdf):
