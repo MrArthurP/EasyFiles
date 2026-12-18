@@ -30,7 +30,7 @@ from anonymizer import (
     rects_for_spans,
 )
 from downloads import output_directory, output_file, with_extension
-from extraction import save_images, save_tables
+from extraction import extract_pdf_page_tables, save_images, save_tables
 from page_ranges import parse_page_order, parse_pages
 
 MM = 72 / 25.4  # PDF points per millimeter
@@ -346,11 +346,12 @@ def _unrotate(rotation: int, left: float, right: float, top: float, bottom: floa
 
 def extract_tables(source: Path, output_name: str, fmt: str, pages: str = "") -> Path:
     """Tables with ruling lines, one sheet / CSV file / JSON entry each."""
+    import pymupdf
+
     tables = []
     with _open_unlocked(source) as document:
         for number in parse_pages(pages, document.page_count):
-            for index, table in enumerate(document[number - 1].find_tables().tables, start=1):
-                rows = [["" if cell is None else cell for cell in row] for row in table.extract()]
+            for index, (_bbox, rows) in enumerate(extract_pdf_page_tables(document[number - 1], pymupdf), start=1):
                 tables.append((f"Pág {number} Tab {index}", rows))
     return save_tables(tables, output_name, fmt)
 

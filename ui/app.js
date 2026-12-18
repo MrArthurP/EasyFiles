@@ -72,7 +72,7 @@ const SETTINGS = [
 
 const $ = (id) => document.getElementById(id);
 const card = $("card");
-const state = { view: "main", op: null, paths: [], parent: "main", category: null, group: null, poll: null };
+const state = { view: "main", op: null, paths: [], trail: [], poll: null };
 const DEFAULT_ICON_SIZE = 88;
 const DEFAULT_TEXT_SIZE = 13;
 let api = null;
@@ -252,20 +252,41 @@ function setHeader(title, color, { back = false, gear = false, history = false, 
   }
 }
 
-function operationDepth() {
-  if (state.parent === "category_root") return 2;
-  if (state.parent !== "category" || !state.category) return 1;
-  return state.category.groups.length > 1 ? 3 : 2;
+function visibleDepth(trail) {
+  if (!trail.length) return 0;
+  if (
+    trail.length >= 2
+    && trail[0].groups.length === 1
+    && !(trail[0].groups[0].groups && trail[0].groups[0].groups.length)
+  ) {
+    return trail.length - 1;
+  }
+  return trail.length;
 }
 
-function tile(label, icon, color, index, onClick) {
+function operationDepth() {
+  return visibleDepth(state.trail) + 1;
+}
+
+function tile(label, icon, color, index, onClick, badge = null) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "tile pop";
   button.style.setProperty("--c", COLORS[color] || COLORS.multi);
   button.style.setProperty("--i", index);
   button.setAttribute("aria-label", label);
-  setIcon(button, icon);
+  if (badge) {
+    button.classList.add("has-badge");
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "tile-icon fa";
+    setIcon(iconSpan, icon);
+    const badgeSpan = document.createElement("span");
+    badgeSpan.className = "tile-badge";
+    badgeSpan.textContent = badge;
+    button.append(iconSpan, badgeSpan);
+  } else {
+    setIcon(button, icon);
+  }
   button.addEventListener("mouseenter", () => typeHint(label));
   button.addEventListener("mouseleave", clearHint);
   button.addEventListener("click", onClick);
@@ -299,6 +320,7 @@ function clearHint() {
 function renderMain() {
   const grid = $("grid");
   grid.innerHTML = "";
+  state.trail = [];
   catalog.forEach((category, index) => {
     grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
   });
@@ -308,51 +330,52 @@ function renderMain() {
 }
 
 function openCategory(category) {
-  // A category with one group skips the group screen.
   if (category.groups.length === 1) {
-    openGroup(category, category.groups[0]);
+    openTrail([category, category.groups[0]]);
     return;
   }
-  const grid = $("cat-grid");
-  grid.innerHTML = "";
-  category.groups.forEach((group, index) => {
-    grid.append(tile(group.label, group.icon, group.color || category.color, index, () => openGroup(category, group)));
-  });
-  $("view-category").classList.toggle("scrollable", category.groups.length > 6);
-  state.category = category;
-  state.group = null;
-  setHeader(category.label, category.color, { back: true, depth: 1 });
-  showView("category");
-  fit();
+  openTrail([category]);
 }
 
-function openGroup(category, group) {
-  // A group with a single operation goes straight to its file picker.
-  if (group.operations.length === 1) {
-    const parent = category.groups.length > 1 ? "category_root" : "main";
-    beginOperation(group.operations[0], parent, parent === "category_root" ? category : null, null);
+function openTrail(trail) {
+  if (!trail.length) {
+    renderMain();
     return;
   }
+  const node = trail[trail.length - 1];
+  const subgroups = node.groups || [];
+  const ops = node.operations || [];
+
+  // A group with a single operation and no nested groups goes straight to its file picker.
+  if (!subgroups.length && ops.length === 1) {
+    const parentTrail = trail.length > 2 ? trail.slice(0, -1) : (trail[0].groups.length > 1 ? trail.slice(0, 1) : []);
+    beginOperation(ops[0], parentTrail);
+    return;
+  }
+
   const grid = $("cat-grid");
   grid.innerHTML = "";
-  group.operations.forEach((op, index) => {
-    grid.append(tile(op.label, op.icon, op.color, index, () => beginOperation(op, "category", category, group)));
-  });
-  $("view-category").classList.toggle("scrollable", group.operations.length > 6);
-  state.category = category;
-  state.group = group;
-  setHeader(category.groups.length > 1 ? group.label : category.label, group.color || category.color, {
-    back: true, depth: category.groups.length > 1 ? 2 : 1,
-  });
+  let idx = 0;
+  for (const child of subgroups) {
+    grid.append(tile(
+      child.label, child.icon, child.color || node.color, idx++, () => openTrail([...trail, child]), child.badge,
+    ));
+  }
+  for (const op of ops) {
+    grid.append(tile(op.label, op.icon, op.color, idx++, () => beginOperation(op, trail), op.badge));
+  }
+  $("view-category").classList.toggle("scrollable", subgroups.length + ops.length > 6);
+  state.trail = trail;
+  const isSingleWrapper = trail.length === 2 && trail[0].groups.length === 1 && !subgroups.length;
+  const title = isSingleWrapper ? trail[0].label : node.label;
+  setHeader(title, node.color || trail[0].color, { back: true, depth: visibleDepth(trail) });
   showView("category");
   fit();
 }
 
 function returnTo() {
-  if (state.parent === "category" && state.category && state.group) {
-    openGroup(state.category, state.group);
-  } else if (state.parent === "category_root" && state.category) {
-    openCategory(state.category);
+  if (state.trail.length) {
+    openTrail(state.trail);
   } else {
     renderMain();
   }
@@ -369,23 +392,25 @@ function goBack() {
     exitCompareViewer();
   } else if (state.view === "form" || state.view === "result") {
     returnTo();
-  } else if (state.view === "category" && state.group && state.category.groups.length > 1) {
-    openCategory(state.category);
+  } else if (state.view === "category") {
+    if (visibleDepth(state.trail) <= 1) {
+      renderMain();
+    } else {
+      openTrail(state.trail.slice(0, -1));
+    }
   } else if (state.view === "settings") {
     if (warnUnsavedSettings()) return;
     renderMain();
-  } else if (state.view === "category" || state.view === "history") {
+  } else if (state.view === "history") {
     renderMain();
   }
 }
 
 // ----- operations: file picker, form, progress and result -----
 
-async function beginOperation(op, parent, category, group) {
+async function beginOperation(op, trail = []) {
   state.op = op;
-  state.parent = parent;
-  state.category = category;
-  state.group = group;
+  state.trail = trail;
   const paths = await api.pick(op.id);
   if (!paths.length) {
     returnTo();
@@ -468,6 +493,30 @@ function buildFieldElement(field) {
   }
 
   let control;
+  if (field.kind === "choice" && field.key === "format") {
+    control = document.createElement("input");
+    control.type = "hidden";
+    control.value = field.value;
+    control.dataset.key = field.key;
+    const chips = document.createElement("div");
+    chips.className = "format-chips";
+    const buttons = [];
+    for (const option of field.options) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "format-chip";
+      btn.textContent = option.toUpperCase();
+      btn.classList.toggle("active", option === field.value);
+      btn.addEventListener("click", () => {
+        control.value = option;
+        for (const other of buttons) other.classList.toggle("active", other === btn);
+      });
+      buttons.push(btn);
+      chips.append(btn);
+    }
+    wrapper.append(control, chips);
+    return wrapper;
+  }
   if (field.kind === "choice") {
     control = document.createElement("select");
     for (const option of field.options) {
@@ -2230,11 +2279,16 @@ window.openFrom = async (opId) => {
   void card.offsetWidth; // restart the slide-up animation
   card.classList.add("rise");
   if (opId && operations[opId]) {
-    beginOperation(operations[opId], "main", null, null);
+    beginOperation(operations[opId], []);
   } else {
     renderMain();
   }
 };
+
+function registerOperations(node) {
+  for (const op of node.operations || []) operations[op.id] = op;
+  for (const child of node.groups || []) registerOperations(child);
+}
 
 const ready = new Promise((resolve) => {
   if (window.pywebview && window.pywebview.api) {
@@ -2250,11 +2304,7 @@ const booted = ready.then(async (bridge) => {
   signatureFonts = await api.get_signature_fonts();
   textFonts = await api.get_text_fonts();
   anonymizeEntities = await api.get_anonymize_entities();
-  for (const category of catalog) {
-    for (const group of category.groups) {
-      for (const op of group.operations) operations[op.id] = op;
-    }
-  }
+  for (const category of catalog) registerOperations(category);
   setIcon($("back"), "arrow-left");
   setIcon($("history-btn"), "clock-rotate-left");
   setIcon($("gear"), "gear");

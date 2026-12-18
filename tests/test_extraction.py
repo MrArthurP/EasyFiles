@@ -87,6 +87,50 @@ class ExtractionTests(unittest.TestCase):
         data = json.loads(operations.extract_tables(pdf, "dados", "json").read_text(encoding="utf-8"))
         self.assertEqual(data, [{"tabela": "Pág 1 Tab 1", "linhas": [["r0c0", "r0c1"], ["r1c0", "r1c1"]]}])
 
+        md = operations.extract_tables(pdf, "tabelas_md", "md").read_text(encoding="utf-8")
+        self.assertIn("## Pág 1 Tab 1", md)
+        self.assertIn("| r0c0 | r0c1 |\n| --- | --- |\n| r1c0 | r1c1 |", md)
+
+        html = operations.extract_tables(pdf, "tabelas_html", "html").read_text(encoding="utf-8")
+        self.assertIn("<td>r1c1</td>", html)
+
+        txt = operations.extract_tables(pdf, "tabelas_txt", "txt").read_text(encoding="utf-8")
+        self.assertIn("r1c0\tr1c1", txt)
+
+    def test_rotated_vertical_pdf_tables_are_reoriented_and_spacer_cols_dropped(self):
+        pdf_path = self.root / "tabela_vertical.pdf"
+        document = pymupdf.open()
+        # 90-deg CCW vertical table (e.g., wide landscape table placed sideways on a portrait page)
+        p1 = document.new_page(width=400, height=600)
+        cells = [
+            (100, 100, 150, 200), (100, 200, 150, 300),
+            (150, 100, 200, 200), (150, 200, 200, 300),
+        ]
+        for x0, y0, x1, y1 in cells:
+            p1.draw_rect(pymupdf.Rect(x0, y0, x1, y1))
+        # Spacer empty column strip on the bottom (y=300..312)
+        p1.draw_rect(pymupdf.Rect(100, 300, 200, 312))
+        p1.insert_text((130, 270), "Seal", fontsize=11, rotate=90)
+        p1.insert_text((130, 170), "Trip", fontsize=11, rotate=90)
+        p1.insert_text((180, 270), "1545", fontsize=11, rotate=90)
+        p1.insert_text((180, 170), "11", fontsize=11, rotate=90)
+
+        # 90-deg CW vertical table (top-to-bottom text)
+        p2 = document.new_page(width=400, height=600)
+        for x0, y0, x1, y1 in cells:
+            p2.draw_rect(pymupdf.Rect(x0, y0, x1, y1))
+        p2.insert_text((180, 130), "ColA", fontsize=11, rotate=270)
+        p2.insert_text((180, 230), "ColB", fontsize=11, rotate=270)
+        p2.insert_text((130, 130), "V1", fontsize=11, rotate=270)
+        p2.insert_text((130, 230), "V2", fontsize=11, rotate=270)
+
+        document.save(str(pdf_path))
+        document.close()
+
+        data = json.loads(operations.extract_tables(pdf_path, "rotacionadas", "json").read_text(encoding="utf-8"))
+        self.assertEqual(data[0]["linhas"], [["Seal", "Trip"], ["1545", "11"]])
+        self.assertEqual(data[1]["linhas"], [["ColA", "ColB"], ["V1", "V2"]])
+
     def test_tables_report_unknown_formats_and_missing_tables(self):
         with self.assertRaisesRegex(ValueError, "formato inválido"):
             operations.extract_tables(self._pdf(), "x", "pdf")
@@ -122,6 +166,9 @@ class ExtractionTests(unittest.TestCase):
         jpgs = operations.extract_images(pdf, "jpgs", "jpg")
         with Image.open(jpgs / "imagem_001.jpg") as image:
             self.assertEqual(image.format, "JPEG")
+        icos = operations.extract_images(pdf, "icos", "ico")
+        with Image.open(icos / "imagem_001.ico") as image:
+            self.assertEqual(image.format, "ICO")
         with self.assertRaisesRegex(ValueError, "nenhuma imagem"):
             operations.extract_images(self._pdf_without_images(), "nada", "png")
 

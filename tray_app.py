@@ -33,11 +33,16 @@ def build_menu(api: WebApi) -> pystray.Menu:
     def operation_items(operation_ids: tuple[str, ...]) -> list[pystray.MenuItem]:
         return [pystray.MenuItem(OPERATIONS[op_id].label, open_operation(op_id)) for op_id in operation_ids]
 
+    def group_menu(group) -> pystray.Menu:
+        items = [pystray.MenuItem(child.label, group_menu(child)) for child in group.groups]
+        items.extend(operation_items(group.operations))
+        return pystray.Menu(*items)
+
     def category_menu(category) -> pystray.Menu:
-        if len(category.groups) == 1:
+        if len(category.groups) == 1 and not category.groups[0].groups:
             return pystray.Menu(*operation_items(category.operations))
         return pystray.Menu(*(
-            pystray.MenuItem(group.label, pystray.Menu(*operation_items(group.operations)))
+            pystray.MenuItem(group.label, group_menu(group))
             for group in category.groups
         ))
 

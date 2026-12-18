@@ -6,6 +6,7 @@ The HTML interface reads this catalog; it has no tkinter or pywebview dependency
 import argparse
 import json
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -34,9 +35,15 @@ PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = 
 
 PDF_TYPES = ("Arquivos PDF (*.pdf)", "Todos os arquivos (*.*)")
 IMAGE_TYPES = ("Imagens (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp)", "Todos os arquivos (*.*)")
+PNG_TYPES = ("Imagens PNG (*.png)", "Todos os arquivos (*.*)")
+JPG_TYPES = ("Imagens JPG (*.jpg;*.jpeg)", "Todos os arquivos (*.*)")
+WEBP_TYPES = ("Imagens WEBP (*.webp)", "Todos os arquivos (*.*)")
+TIFF_TYPES = ("Imagens TIFF (*.tif;*.tiff)", "Todos os arquivos (*.*)")
+BMP_TYPES = ("Imagens BMP (*.bmp)", "Todos os arquivos (*.*)")
 WORD_TYPES = ("Documentos Word (*.docx;*.doc)", "Todos os arquivos (*.*)")
 POWERPOINT_TYPES = ("Apresentações PowerPoint (*.pptx;*.ppt)", "Todos os arquivos (*.*)")
 EXCEL_TYPES = ("Planilhas Excel (*.xlsx;*.xls)", "Todos os arquivos (*.*)")
+XLSX_TYPES = ("Planilhas Excel (*.xlsx)", "Todos os arquivos (*.*)")
 HTML_TYPES = ("Páginas HTML (*.html;*.htm)", "Todos os arquivos (*.*)")
 TXT_TYPES = ("Arquivos de texto (*.txt)", "Todos os arquivos (*.*)")
 MD_TYPES = ("Arquivos Markdown (*.md;*.markdown)", "Todos os arquivos (*.*)")
@@ -44,7 +51,7 @@ DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
 
 PAGES_REQUIRED_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo"
-TABLE_FORMAT_HELP = "xlsx e json geram um arquivo\ncsv gera uma pasta, com um arquivo por tabela"
+TABLE_FORMAT_HELP = "xlsx, json, md, html e txt geram um arquivo\ncsv gera uma pasta, com um arquivo por tabela"
 ORDER_HELP = "Ex.: 3, 1, 2-4\nas páginas saem na ordem escrita; 5-1 inverte\npáginas não citadas são removidas"
 MARGINS_HELP = "Ex.: 10, 10, 5, 5\nesquerda, direita, superior, inferior (mm)\num só número vale para os quatro lados"
 
@@ -78,6 +85,7 @@ class Operation:
     pick: Pick
     fields: tuple[Field, ...]
     run: Callable[[list[Path], dict[str, str]], Path]
+    badge: str | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +97,14 @@ class Group:
     icon: str
     operations: tuple[str, ...]
     color: str | None = None
+    groups: tuple["Group", ...] = ()
+    badge: str | None = None
+    op_icons: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def all_operations(self) -> tuple[str, ...]:
+        nested = tuple(op_id for child in self.groups for op_id in child.all_operations)
+        return (*self.operations, *nested)
 
 
 @dataclass(frozen=True)
@@ -101,7 +117,7 @@ class Category:
 
     @property
     def operations(self) -> tuple[str, ...]:
-        return tuple(operation_id for group in self.groups for operation_id in group.operations)
+        return tuple(op_id for group in self.groups for op_id in group.all_operations)
 
 
 def _name(value: str) -> str:
@@ -399,6 +415,57 @@ def _markdown_to_html(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.markdown_to_html(paths[0], _name(values["name"]))
 
 
+def _image_convert(paths: list[Path], values: dict[str, str], target_format: str) -> Path:
+    return conversions.convert_image(paths[0], _name(values["name"]), target_format)
+
+
+def _excel_convert(paths: list[Path], values: dict[str, str], target_format: str) -> Path:
+    fn = {
+        "csv": conversions.excel_to_csv,
+        "json": conversions.excel_to_json,
+        "md": conversions.excel_to_markdown,
+        "html": conversions.excel_to_html,
+        "txt": conversions.excel_to_txt,
+    }[target_format]
+    return fn(paths[0], _name(values["name"]))
+
+
+_IMAGE_SOURCE_SPECS: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("png", "PNG", PNG_TYPES, ("pdf", "jpg", "webp", "tiff", "bmp", "ico")),
+    ("jpg", "JPG", JPG_TYPES, ("pdf", "png", "webp", "tiff", "bmp", "ico")),
+    ("webp", "WEBP", WEBP_TYPES, ("pdf", "png", "jpg", "tiff", "bmp", "ico")),
+    ("tiff", "TIFF", TIFF_TYPES, ("pdf", "png", "jpg", "webp", "bmp", "ico")),
+    ("bmp", "BMP", BMP_TYPES, ("pdf", "png", "jpg", "webp", "tiff", "ico")),
+)
+
+
+def _build_image_conversions() -> tuple[tuple[Operation, ...], tuple[Group, ...]]:
+    ops: list[Operation] = []
+    subgroups: list[Group] = []
+    for src_id, src_label, file_types, targets in _IMAGE_SOURCE_SPECS:
+        op_ids: list[str] = []
+        for tgt in targets:
+            op_id = f"{src_id}_to_{tgt}"
+            op_ids.append(op_id)
+            ops.append(Operation(
+                op_id,
+                f"{src_label} para {tgt.upper()}",
+                "file-pdf" if tgt == "pdf" else "file-image",
+                "multi",
+                Pick(False, file_types),
+                (Field("name", "Nome do arquivo em Downloads", "name", f"{{stem}}.{tgt}"),),
+                partial(_image_convert, target_format=tgt),
+                badge=tgt.upper(),
+            ))
+        subgroups.append(Group(
+            f"img_{src_id}", src_label, "file-image", tuple(op_ids), color="multi", badge=src_label,
+        ))
+    return tuple(ops), tuple(subgroups)
+
+
+_IMAGE_OPS, _IMAGE_SUBGROUPS = _build_image_conversions()
+
+
 PAGES = Field("pages", "Páginas", "pages", help=PAGES_HELP)
 NAME_PDF = Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf")
 TABLE_FORMAT = Field("format", "Formato das tabelas", "choice", TABLE_FORMATS[0], TABLE_FORMATS, help=TABLE_FORMAT_HELP)
@@ -513,8 +580,38 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _pdf_to_markdown,
     ),
     Operation(
-        "excel_to_pdf", "Excel para PDF", "file-excel", "excel", Pick(False, EXCEL_TYPES),
-        (NAME_PDF,), _office_to_pdf,
+        "excel_to_pdf", "Excel para PDF", "file-pdf", "excel", Pick(False, EXCEL_TYPES),
+        (NAME_PDF,), _office_to_pdf, badge="PDF",
+    ),
+    Operation(
+        "excel_to_csv", "Excel para CSV", "table", "excel", Pick(False, XLSX_TYPES),
+        (Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}.csv"),),
+        partial(_excel_convert, target_format="csv"),
+        badge="CSV",
+    ),
+    Operation(
+        "excel_to_json", "Excel para JSON", "code", "excel", Pick(False, XLSX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.json"),),
+        partial(_excel_convert, target_format="json"),
+        badge="JSON",
+    ),
+    Operation(
+        "excel_to_markdown", "Excel para Markdown", "hashtag", "excel", Pick(False, XLSX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),),
+        partial(_excel_convert, target_format="md"),
+        badge="MD",
+    ),
+    Operation(
+        "excel_to_html", "Excel para HTML", "code", "excel", Pick(False, XLSX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),),
+        partial(_excel_convert, target_format="html"),
+        badge="HTML",
+    ),
+    Operation(
+        "excel_to_txt", "Excel para TXT", "file-lines", "excel", Pick(False, XLSX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),),
+        partial(_excel_convert, target_format="txt"),
+        badge="TXT",
     ),
     Operation(
         "html_to_pdf", "HTML para PDF", "code", "multi", Pick(False, HTML_TYPES),
@@ -596,27 +693,27 @@ _OPERATION_LIST = (
         _page_numbers,
     ),
     Operation(
-        "pdf_tables", "Extrair tabelas do PDF", "table", "pdf", Pick(False, PDF_TYPES),
+        "pdf_tables", "Extrair tabelas do PDF", "file-pdf", "pdf", Pick(False, PDF_TYPES),
         (TABLE_FORMAT, PAGES, TABLE_NAME), _pdf_tables,
     ),
     Operation(
-        "word_tables", "Extrair tabelas do Word", "table", "word", Pick(False, DOCX_TYPES),
+        "word_tables", "Extrair tabelas do Word", "file-word", "word", Pick(False, DOCX_TYPES),
         (TABLE_FORMAT, TABLE_NAME), _word_tables,
     ),
     Operation(
-        "powerpoint_tables", "Extrair tabelas do PowerPoint", "table", "powerpoint", Pick(False, PPTX_TYPES),
+        "powerpoint_tables", "Extrair tabelas do PowerPoint", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
         (TABLE_FORMAT, TABLE_NAME), _powerpoint_tables,
     ),
     Operation(
-        "pdf_images", "Extrair imagens do PDF", "images", "pdf", Pick(False, PDF_TYPES),
+        "pdf_images", "Extrair imagens do PDF", "file-pdf", "pdf", Pick(False, PDF_TYPES),
         (IMAGE_FORMAT, PAGES, IMAGE_FOLDER), _pdf_images,
     ),
     Operation(
-        "word_images", "Extrair imagens do Word", "images", "word", Pick(False, DOCX_TYPES),
+        "word_images", "Extrair imagens do Word", "file-word", "word", Pick(False, DOCX_TYPES),
         (IMAGE_FORMAT, IMAGE_FOLDER), _word_images,
     ),
     Operation(
-        "powerpoint_images", "Extrair imagens do PowerPoint", "images", "powerpoint", Pick(False, PPTX_TYPES),
+        "powerpoint_images", "Extrair imagens do PowerPoint", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
         (IMAGE_FORMAT, IMAGE_FOLDER), _powerpoint_images,
     ),
     Operation(
@@ -683,6 +780,7 @@ _OPERATION_LIST = (
         "powerpoint_to_pdf", "PowerPoint para PDF", "file-powerpoint", "powerpoint", Pick(False, POWERPOINT_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf"),), _office_to_pdf,
     ),
+    *_IMAGE_OPS,
 )
 
 OPERATIONS: dict[str, Operation] = {operation.id: operation for operation in _OPERATION_LIST}
@@ -710,7 +808,15 @@ CATEGORIES: tuple[Category, ...] = (
     Category("extract", "Extrair", "box-open", "multi", (
         Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables")),
         Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images")),
-        Group("text", "Texto", "file-lines", ("extract_text", "word_extract_text", "powerpoint_extract_text")),
+        Group(
+            "text", "Texto", "file-lines",
+            ("extract_text", "word_extract_text", "powerpoint_extract_text"),
+            op_icons=(
+                ("extract_text", "file-pdf"),
+                ("word_extract_text", "file-word"),
+                ("powerpoint_extract_text", "file-powerpoint"),
+            ),
+        ),
     )),
     Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
         Group("conv_pdf", "PDF", "file-pdf", (
@@ -718,8 +824,10 @@ CATEGORIES: tuple[Category, ...] = (
         ), color="pdf"),
         Group("conv_word", "Word", "file-word", ("word_to_pdf", "word_to_markdown"), color="word"),
         Group("conv_powerpoint", "PowerPoint", "file-powerpoint", ("powerpoint_to_pdf",), color="powerpoint"),
-        Group("conv_excel", "Excel", "file-excel", ("excel_to_pdf",), color="excel"),
-        Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="multi"),
+        Group("conv_excel", "Excel", "file-excel", (
+            "excel_to_pdf", "excel_to_csv", "excel_to_json", "excel_to_markdown", "excel_to_html", "excel_to_txt",
+        ), color="excel"),
+        Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="multi", groups=_IMAGE_SUBGROUPS),
         Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word"), color="multi"),
         Group("conv_markdown", "Markdown", "hashtag", (
             "markdown_to_pdf", "markdown_to_word", "markdown_to_html",
