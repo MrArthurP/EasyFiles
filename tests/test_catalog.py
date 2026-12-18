@@ -22,9 +22,14 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(len(category.operations), len(set(category.operations)), category.id)
 
     def test_groups_keep_the_screens_small(self):
+        def check_group(group, prefix):
+            self.assertLessEqual(len(group.groups) + len(group.operations), 6, prefix)
+            for child in group.groups:
+                check_group(child, f"{prefix}/{child.id}")
+
         for category in CATEGORIES:
             for group in category.groups:
-                self.assertLessEqual(len(group.operations), 6, f"{category.id}/{group.id}")
+                check_group(group, f"{category.id}/{group.id}")
 
     def test_compare_needs_exactly_two_pdfs(self):
         with self.assertRaisesRegex(ValueError, "exatamente 2"):
@@ -59,6 +64,37 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(
             labels,
             ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "TXT", "Markdown", "HTML"],
+        )
+        imagens = next(g for g in conversor.groups if g.id == "conv_images")
+        self.assertEqual([sub.label for sub in imagens.groups], ["PNG", "JPG", "WEBP", "TIFF", "BMP"])
+        self.assertIn("images_to_pdf", imagens.operations)
+        png_group = next(sub for sub in imagens.groups if sub.id == "img_png")
+        self.assertEqual(
+            png_group.operations,
+            ("png_to_pdf", "png_to_jpg", "png_to_webp", "png_to_tiff", "png_to_bmp", "png_to_ico"),
+        )
+        excel_group = next(g for g in conversor.groups if g.id == "conv_excel")
+        self.assertEqual(
+            excel_group.operations,
+            ("excel_to_pdf", "excel_to_csv", "excel_to_json", "excel_to_markdown", "excel_to_html", "excel_to_txt"),
+        )
+
+    def test_extract_operations_use_source_file_icons(self):
+        extract = next(c for c in CATEGORIES if c.id == "extract")
+        self.assertEqual(OPERATIONS["pdf_images"].icon, "file-pdf")
+        self.assertEqual(OPERATIONS["word_images"].icon, "file-word")
+        self.assertEqual(OPERATIONS["powerpoint_images"].icon, "file-powerpoint")
+        self.assertEqual(OPERATIONS["pdf_tables"].icon, "file-pdf")
+        self.assertEqual(OPERATIONS["word_tables"].icon, "file-word")
+        self.assertEqual(OPERATIONS["powerpoint_tables"].icon, "file-powerpoint")
+        text_group = next(g for g in extract.groups if g.id == "text")
+        self.assertEqual(
+            dict(text_group.op_icons),
+            {
+                "extract_text": "file-pdf",
+                "word_extract_text": "file-word",
+                "powerpoint_extract_text": "file-powerpoint",
+            },
         )
 
 

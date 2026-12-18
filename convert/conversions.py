@@ -1,7 +1,9 @@
 """Conversions between file types (images, PDF, Word, PowerPoint, Excel, HTML, Markdown)."""
 
+import csv
 import html as html_lib
 import io
+import json
 import os
 import re
 import shutil
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from datetime import date, datetime, time
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -17,8 +20,29 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_directory, output_file, output_name, with_extension
+from extraction import _encode as encode_image, extract_pdf_page_tables, save_tables
 
 BULLETS = ("•", "▪", "●", "◦", "·")
+
+
+_IMAGE_TARGETS = ("pdf", "png", "jpg", "webp", "tiff", "bmp", "ico")
+
+
+def convert_image(source: Path, name: str, target_format: str) -> Path:
+    """Convert an image file into PDF or another image format (PNG, JPG, WEBP, TIFF, BMP, ICO)."""
+    fmt = target_format.strip().lower().lstrip(".")
+    fmt = {"jpeg": "jpg", "tif": "tiff"}.get(fmt, fmt)
+    if fmt not in _IMAGE_TARGETS:
+        raise ValueError(f"formato de imagem inválido: {target_format}")
+    if fmt == "pdf":
+        return images_to_pdf([source], name)
+
+    out_name = with_extension(name, f".{fmt}")
+    with Image.open(source) as image:
+        data = encode_image(image, fmt)
+    with output_file(out_name) as (output, file):
+        file.write(data)
+    return output
 
 
 def images_to_pdf(sources: list[Path], name: str) -> Path:
@@ -194,11 +218,11 @@ def pdf_to_markdown(source: Path, name: str) -> Path:
         for page in document:
             entries: list[tuple[float, float, str, object]] = []
             table_rects = []
-            for table in page.find_tables().tables:
-                table_md = _markdown_table(table.extract())
+            for bbox, rows in extract_pdf_page_tables(page, pymupdf):
+                table_md = _markdown_table(rows)
                 if table_md:
-                    table_rects.append(pymupdf.Rect(table.bbox))
-                    entries.append((float(table.bbox[1]), float(table.bbox[0]), "md", table_md))
+                    table_rects.append(pymupdf.Rect(bbox))
+                    entries.append((float(bbox[1]), float(bbox[0]), "md", table_md))
 
             raw_blocks = page.get_text("dict")["blocks"]
             inline_image_blocks = [block for block in raw_blocks if block["type"] == 1]
@@ -742,6 +766,131 @@ def markdown_to_word(source: Path, name: str) -> Path:
     name = with_extension(name, ".docx")
     with output_file(name) as (output, file):
         document.save(file)
+    return output
+
+
+def _excel_cell_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.date().isoformat() if value.time() == time(0, 0) else value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+def _read_excel_sheets(source: Path) -> list[tuple[str, list[list[object]]]]:
+    from openpyxl import load_workbook
+
+    if source.suffix.lower() not in (".xlsx", ".xlsm"):
+        raise ValueError("somente arquivos .xlsx são suportados (salve o .xls como .xlsx)")
+
+    workbook = load_workbook(source, data_only=True, read_only=True)
+    sheets: list[tuple[str, list[list[object]]]] = []
+    try:
+        for sheet in workbook.worksheets:
+            raw_rows: list[list[object]] = []
+            for row in sheet.iter_rows(values_only=True):
+                converted = [_excel_cell_value(cell) for cell in row]
+                while converted and converted[-1] == "":
+                    converted.pop()
+                if converted:
+                    raw_rows.append(converted)
+            if not raw_rows:
+                continue
+            width = max(len(r) for r in raw_rows)
+            normalized = [r + [""] * (width - len(r)) for r in raw_rows]
+            sheets.append((sheet.title, normalized))
+    finally:
+        workbook.close()
+
+    if not sheets:
+        raise ValueError("a planilha Excel está vazia")
+    return sheets
+
+
+def excel_to_csv(source: Path, name: str) -> Path:
+    """Convert .xlsx to a .csv file (1 sheet) or a folder of UTF-8 BOM CSV files (multiple sheets)."""
+    sheets = _read_excel_sheets(source)
+    if len(sheets) == 1:
+        _title, rows = sheets[0]
+        with output_file(with_extension(name, ".csv")) as (output, file):
+            buf = io.StringIO()
+            csv.writer(buf).writerows(rows)
+            file.write(buf.getvalue().encode("utf-8-sig"))
+        return output
+
+    folder_name = re.sub(r"\.csv$", "", output_name(name), flags=re.IGNORECASE) or output_name(name)
+    folder = output_directory(folder_name)
+    for index, (title, rows) in enumerate(sheets, start=1):
+        safe_title = re.sub(r'[\\/:*?"<>|]+', "_", title).strip() or f"planilha_{index}"
+        with (folder / f"{index:02}_{safe_title}.csv").open("w", encoding="utf-8-sig", newline="") as file:
+            csv.writer(file).writerows(rows)
+    return folder
+
+
+def excel_to_json(source: Path, name: str) -> Path:
+    """Convert all non-empty sheets of a .xlsx workbook into structured JSON."""
+    sheets = _read_excel_sheets(source)
+    tables = [(title, rows) for title, rows in sheets]
+    return save_tables(tables, output_name(name), "json")
+
+
+def excel_to_markdown(source: Path, name: str) -> Path:
+    """Convert all non-empty sheets of a .xlsx workbook into Markdown tables."""
+    sheets = _read_excel_sheets(source)
+    items: list[tuple[str, object]] = []
+    for title, rows in sheets:
+        if len(sheets) > 1:
+            items.append(("md", f"## {title}"))
+        table_md = _markdown_table(rows)
+        if table_md:
+            items.append(("md", table_md))
+    return _write_markdown_document(name, items)
+
+
+def excel_to_html(source: Path, name: str) -> Path:
+    """Convert all non-empty sheets of a .xlsx workbook into a styled standalone HTML page."""
+    sheets = _read_excel_sheets(source)
+    sections: list[str] = []
+    for title, rows in sheets:
+        heading = f"<h2>{html_lib.escape(title)}</h2>" if len(sheets) > 1 else ""
+        ths = "".join(f"<th>{html_lib.escape(str(c))}</th>" for c in rows[0])
+        trs = "".join(
+            "<tr>" + "".join(f"<td>{html_lib.escape(str(c))}</td>" for c in row) + "</tr>"
+            for row in rows[1:]
+        )
+        sections.append(f"{heading}<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>")
+
+    doc_html = (
+        f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+        f"<title>{html_lib.escape(source.stem)}</title><style>"
+        "body{font-family:sans-serif;font-size:11pt;color:#111;max-width:960px;margin:24px auto;padding:0 16px;}"
+        "h2{margin:16pt 0 8pt 0;}"
+        "table{border-collapse:collapse;width:100%;margin:8pt 0 16pt 0;}"
+        "th,td{border:1px solid #bbb;padding:5px 8px;text-align:left;vertical-align:top;}"
+        "th{background:#f2f3f5;}"
+        "</style></head><body>" + "\n".join(sections) + "</body></html>"
+    )
+    out_name = with_extension(name, ".html")
+    with output_file(out_name) as (output, file):
+        file.write(doc_html.encode("utf-8"))
+    return output
+
+
+def excel_to_txt(source: Path, name: str) -> Path:
+    """Convert all non-empty sheets of a .xlsx workbook into tab-separated plain text."""
+    sheets = _read_excel_sheets(source)
+    blocks: list[str] = []
+    for title, rows in sheets:
+        lines = [f"--- {title} ---"] if len(sheets) > 1 else []
+        lines.extend("\t".join(str(cell) for cell in row) for row in rows)
+        blocks.append("\n".join(lines))
+    out_name = with_extension(name, ".txt")
+    with output_file(out_name) as (output, file):
+        file.write("\n\n".join(blocks).encode("utf-8"))
     return output
 
 

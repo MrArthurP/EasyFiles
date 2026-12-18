@@ -585,6 +585,87 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(word_doc.tables[0].cell(1, 1).text, "V2")
         self.assertGreater(len(word_doc.inline_shapes), 0)
 
+    def test_convert_image_between_all_formats(self):
+        src_png = self.root / "logo_rgba.png"
+        Image.new("RGBA", (64, 48), (20, 120, 220, 180)).save(src_png)
+
+        out_webp = conversions.convert_image(src_png, "foto_w", "webp")
+        self.assertEqual(out_webp.suffix, ".webp")
+        with Image.open(out_webp) as im:
+            self.assertEqual(im.format, "WEBP")
+
+        out_tiff = conversions.convert_image(out_webp, "foto_t", "tiff")
+        self.assertEqual(out_tiff.suffix, ".tiff")
+        with Image.open(out_tiff) as im:
+            self.assertEqual(im.format, "TIFF")
+
+        out_jpg = conversions.convert_image(src_png, "foto_j", "jpg")
+        self.assertEqual(out_jpg.suffix, ".jpg")
+        with Image.open(out_jpg) as im:
+            self.assertEqual(im.format, "JPEG")
+            self.assertEqual(im.mode, "RGB")
+
+        out_bmp = conversions.convert_image(src_png, "foto_b", "bmp")
+        self.assertEqual(out_bmp.suffix, ".bmp")
+        with Image.open(out_bmp) as im:
+            self.assertEqual(im.format, "BMP")
+
+        out_ico = conversions.convert_image(src_png, "foto_i", "ico")
+        self.assertEqual(out_ico.suffix, ".ico")
+        with Image.open(out_ico) as im:
+            self.assertEqual(im.format, "ICO")
+            self.assertEqual(im.size[0], im.size[1])
+
+        out_pdf = conversions.convert_image(out_tiff, "foto_p", "pdf")
+        self.assertEqual(out_pdf.suffix, ".pdf")
+        self.assertEqual(len(PdfReader(out_pdf).pages), 1)
+
+    def test_excel_conversions_to_csv_json_markdown_html_and_txt(self):
+        import json
+        from datetime import date
+        from openpyxl import Workbook
+
+        wb_single = Workbook()
+        ws = wb_single.active
+        ws.title = "Dados"
+        ws.append(["Produto", "Qtd", "Data"])
+        ws.append(["Caneta", 12, date(2026, 5, 10)])
+        single_xlsx = self.root / "vendas.xlsx"
+        wb_single.save(single_xlsx)
+
+        csv_out = conversions.excel_to_csv(single_xlsx, "vendas.csv")
+        self.assertTrue(csv_out.is_file())
+        self.assertEqual(csv_out.name, "vendas.csv")
+        self.assertIn("Caneta,12,2026-05-10", csv_out.read_text(encoding="utf-8-sig"))
+
+        json_out = conversions.excel_to_json(single_xlsx, "vendas")
+        parsed = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertEqual(parsed[0]["tabela"], "Dados")
+        self.assertEqual(parsed[0]["linhas"][1], ["Caneta", 12, "2026-05-10"])
+
+        md_out = conversions.excel_to_markdown(single_xlsx, "vendas")
+        self.assertIn("| Produto | Qtd | Data |\n| --- | --- | --- |\n| Caneta | 12 | 2026-05-10 |", md_out.read_text(encoding="utf-8"))
+
+        html_out = conversions.excel_to_html(single_xlsx, "vendas")
+        self.assertIn("<td>Caneta</td><td>12</td><td>2026-05-10</td>", html_out.read_text(encoding="utf-8"))
+
+        txt_out = conversions.excel_to_txt(single_xlsx, "vendas")
+        self.assertIn("Caneta\t12\t2026-05-10", txt_out.read_text(encoding="utf-8"))
+
+        wb_multi = Workbook()
+        ws1 = wb_multi.active
+        ws1.title = "Aba 1"
+        ws1.append(["A", 1])
+        ws2 = wb_multi.create_sheet("Aba 2")
+        ws2.append(["B", 2])
+        multi_xlsx = self.root / "multi.xlsx"
+        wb_multi.save(multi_xlsx)
+
+        csv_dir = conversions.excel_to_csv(multi_xlsx, "multi.csv")
+        self.assertTrue(csv_dir.is_dir())
+        self.assertEqual(csv_dir.name, "multi")
+        self.assertEqual(sorted(p.name for p in csv_dir.iterdir()), ["01_Aba 1.csv", "02_Aba 2.csv"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -130,25 +130,36 @@ class WebApi:
     # ----- catalog and operations -----
 
     def get_catalog(self) -> list[dict]:
+        def serialize_op(op_id: str, icon_overrides: dict[str, str]) -> dict:
+            op = OPERATIONS[op_id]
+            return {
+                "id": op.id,
+                "label": op.label,
+                "icon": icon_overrides.get(op.id, op.icon),
+                "color": op.color,
+                "badge": op.badge,
+            }
+
+        def serialize_group(group, fallback_color: str) -> dict:
+            color = group.color or fallback_color
+            overrides = dict(group.op_icons)
+            return {
+                "id": group.id,
+                "label": group.label,
+                "icon": group.icon,
+                "color": color,
+                "badge": group.badge,
+                "groups": [serialize_group(child, color) for child in group.groups],
+                "operations": [serialize_op(operation_id, overrides) for operation_id in group.operations],
+            }
+
         return [
             {
                 "id": category.id,
                 "label": category.label,
                 "icon": category.icon,
                 "color": category.color,
-                "groups": [
-                    {
-                        "id": group.id,
-                        "label": group.label,
-                        "icon": group.icon,
-                        "color": group.color or category.color,
-                        "operations": [
-                            {"id": op.id, "label": op.label, "icon": op.icon, "color": op.color}
-                            for op in (OPERATIONS[operation_id] for operation_id in group.operations)
-                        ],
-                    }
-                    for group in category.groups
-                ],
+                "groups": [serialize_group(group, category.color) for group in category.groups],
             }
             for category in CATEGORIES
         ]

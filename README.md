@@ -127,7 +127,7 @@ encerrado.
 
 O conversor é organizado pelo tipo do arquivo de origem: **PDF** (para PNG, JPG, Word,
 PowerPoint, Excel e Markdown), **Word** (para PDF e Markdown), **PowerPoint** (para PDF),
-**Excel** (para PDF), **Imagens** (para PDF), **TXT** (para PDF e Word), **Markdown**
+**Excel** (para PDF, CSV, JSON, Markdown, HTML e TXT), **Imagens** (submenu com formatos **PNG**, **JPG**, **WEBP**, **TIFF** e **BMP** para converter entre si, para **ICO** ou para **PDF**, além de várias imagens para PDF), **TXT** (para PDF e Word), **Markdown**
 (para PDF, Word e HTML) e **HTML** (para PDF).
 Em PNG e JPG, cada página gera uma imagem em uma nova pasta em Downloads. Imagens
 para PDF aceita múltiplos arquivos na ordem selecionada.
@@ -141,11 +141,11 @@ preservam títulos, negrito, itálico, listas, tabelas (em formato Markdown) e i
 (salvas em uma subpasta ao lado do arquivo `.md`); HTML para PDF aceita páginas simples, usando
 imagens e estilos que estejam na mesma pasta do arquivo, sem acessar a internet.
 
-Em **Extrair** (na tela principal), escolha o conteúdo e depois o tipo de arquivo:
-**Tabelas**, **Imagens** ou **Texto**, do PDF, do Word ou do PowerPoint. As tabelas saem
-em `xlsx` ou `json` (um arquivo, com uma planilha/entrada por tabela) ou `csv` (uma pasta,
-com um arquivo por tabela, em UTF-8 com BOM para abrir bem no Excel). As imagens saem em
-`png`, `jpg`, `webp`, `bmp` ou `tiff`, em uma nova pasta (`imagem_001.png`, ...); no PDF
+Em **Extrair** (na tela principal), escolha o conteúdo (**Tabelas**, **Imagens** ou **Texto**) e
+depois o ícone do tipo de arquivo a extrair (**PDF**, **Word** ou **PowerPoint**). As tabelas
+permitem selecionar o formato de saída em `xlsx`, `json`, `md`, `html` ou `txt` (um arquivo) ou
+`csv` (uma pasta com um arquivo por tabela, em UTF-8 com BOM). As imagens permitem selecionar
+`png`, `jpg`, `webp`, `bmp`, `tiff` ou `ico`, em uma nova pasta (`imagem_001.png`, ...); no PDF
 são as imagens embutidas, não as páginas (para páginas, use PDF para PNG/JPG no
 Conversor), e transparência vira fundo branco em `jpg` e `bmp`. O texto sai em `txt`. No
 PDF, tabelas e imagens aceitam o campo **Páginas**. No PDF só tabelas com linhas de grade
