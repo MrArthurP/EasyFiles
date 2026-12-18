@@ -546,11 +546,43 @@ class ConversionTests(unittest.TestCase):
             conversions.word_to_markdown(bad_doc, "x")
 
     def test_html_to_pdf_renders_the_text(self):
+        import pymupdf
+
         html = self.root / "pagina.html"
-        html.write_text("<html><body><h1>Olá mundo</h1><p>Texto da página.</p></body></html>", encoding="utf-8")
+        html.write_text(
+            "<html><head><style>h1{font-size:20pt;color:#cc0000;}</style></head>"
+            "<body><h1>Olá mundo</h1><p>Texto da página.</p></body></html>",
+            encoding="utf-8",
+        )
         result = conversions.html_to_pdf(html, "pagina")
         self.assertEqual(result.name, "pagina.pdf")
         self.assertIn("Olá mundo", page_texts(result)[0])
+
+        first = self.root / "cmp_a.pdf"
+        second = self.root / "cmp_b.pdf"
+        doc_a = pymupdf.open()
+        doc_a.new_page().insert_text((40, 80), "Texto antigo muito longo para testar quebra lado a lado sem cortar")
+        doc_a.save(str(first))
+        doc_a.close()
+        doc_b = pymupdf.open()
+        doc_b.new_page().insert_text((40, 80), "Texto atualizado muito longo para validar a coluna da direita visivel")
+        doc_b.save(str(second))
+        doc_b.close()
+
+        diff_html = operations.compare_pdfs(first, second, "comparacao")
+        diff_pdf = conversions.html_to_pdf(diff_html, "comparacao_pdf")
+        with pymupdf.open(diff_pdf) as rendered:
+            page = rendered[0]
+            self.assertGreater(page.rect.width, page.rect.height)
+            text = page.get_text()
+            self.assertIn("cmp_a.pdf", text)
+            self.assertIn("cmp_b.pdf", text)
+            self.assertIn("visivel", text)
+            self.assertIn("Legenda", text)
+            # Right-side content must live cleanly in the right half, not squeezed off-center.
+            right_hits = page.search_for("visivel")
+            self.assertTrue(right_hits)
+            self.assertGreater(right_hits[0].x0, page.rect.width * 0.45)
 
     def test_txt_and_markdown_conversions(self):
         from docx import Document

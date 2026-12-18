@@ -173,9 +173,14 @@ em **Abrir**, exibe a comparação diretamente no visualizador interno do app.
 Não estão incluídos: recursos de IA (resumir e traduzir), digitalizar, PDF para PDF/A
 (precisa do Ghostscript), editar PDF e formulários.
 
-Para converter Word, PowerPoint ou Excel em PDF, instale o LibreOffice no Windows.
-Ele é executado localmente em segundo plano; as outras conversões não exigem
-o LibreOffice. O executável distribuído também precisa dele para essas operações.
+Para converter Word, PowerPoint ou Excel em PDF, o app procura automaticamente uma
+cópia portátil do LibreOffice (por exemplo em `%LOCALAPPDATA%\EasyFiles\libreoffice` ou
+`tools\libreoffice`), uma instalação padrão do LibreOffice no Windows ou o Microsoft Office
+já instalado (via COM em segundo plano). Se nenhum deles estiver presente na primeira vez
+que você converter um documento do Office para PDF, o EasyFiles baixa e extrai o LibreOffice
+portátil automaticamente com barra de progresso (sem instalar o LibreOffice como aplicativo
+no Windows); você também pode preparar antes com `python tools\setup_libreoffice_portable.py`.
+As demais conversões não exigem LibreOffice nem Office.
 
 Para gerar o executável (`dist\easyfiles.exe`, sem janela de console), sempre
 na pasta `dist` original:

@@ -19,6 +19,7 @@ import webview
 from PIL import Image
 
 import app_settings
+import conversions
 import operations
 from catalog import CATEGORIES, OPERATIONS, form_fields
 from downloads import downloads_dir
@@ -304,10 +305,17 @@ class WebApi:
             raise ValueError("O resultado não é uma página HTML.")
         return path.read_text(encoding="utf-8")
 
+    def _update_job_progress(self, message: str, percent: int | None = None) -> None:
+        with self._lock:
+            if self._job.get("state") != "running":
+                return
+            self._job = {"state": "running", "message": message, "percent": percent}
+
     def _work(self, operation, paths: list[str], values: dict[str, str]) -> None:
         entry = None
         try:
-            output = operation.run([Path(path) for path in paths], values)
+            with conversions.office_progress_hook(self._update_job_progress):
+                output = operation.run([Path(path) for path in paths], values)
             job = {"state": "done", "path": str(output)}
             entry = {
                 "op_id": operation.id,

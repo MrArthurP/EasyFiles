@@ -271,22 +271,26 @@ function operationDepth() {
 function tile(label, icon, color, index, onClick, badge = null) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "tile pop";
+  button.className = "tile tile-hit pop";
   button.style.setProperty("--c", COLORS[color] || COLORS.multi);
   button.style.setProperty("--i", index);
   button.setAttribute("aria-label", label);
+
+  const face = document.createElement("span");
+  face.className = "tile-card";
   if (badge) {
-    button.classList.add("has-badge");
+    face.classList.add("has-badge");
     const iconSpan = document.createElement("span");
     iconSpan.className = "tile-icon fa";
     setIcon(iconSpan, icon);
     const badgeSpan = document.createElement("span");
     badgeSpan.className = "tile-badge";
     badgeSpan.textContent = badge;
-    button.append(iconSpan, badgeSpan);
+    face.append(iconSpan, badgeSpan);
   } else {
-    setIcon(button, icon);
+    setIcon(face, icon);
   }
+  button.append(face);
   button.addEventListener("mouseenter", () => typeHint(label));
   button.addEventListener("mouseleave", clearHint);
   button.addEventListener("click", onClick);
@@ -474,22 +478,31 @@ function buildFieldElement(field) {
   labelRow.append(text);
   wrapper.append(labelRow);
 
-  let helpBox = null;
+  let helpCollapse = null;
   if (field.help) {
     const helpButton = document.createElement("button");
     helpButton.type = "button";
     helpButton.className = "help-btn";
     helpButton.setAttribute("aria-label", "Como preencher");
+    helpButton.setAttribute("aria-expanded", "false");
     setIcon(helpButton, "circle-question");
+    helpCollapse = document.createElement("div");
+    helpCollapse.className = "help-collapse";
+    const helpInner = document.createElement("div");
+    helpInner.className = "help-collapse-inner";
+    const helpBox = document.createElement("div");
+    helpBox.className = "help-box";
+    helpBox.textContent = field.help;
+    helpInner.append(helpBox);
+    helpCollapse.append(helpInner);
     helpButton.addEventListener("click", () => {
-      helpBox.classList.toggle("open");
+      const open = helpCollapse.classList.toggle("open");
+      helpButton.classList.toggle("active", open);
+      helpButton.setAttribute("aria-expanded", String(open));
       fit();
     });
     labelRow.append(helpButton);
-    helpBox = document.createElement("div");
-    helpBox.className = "help-box";
-    helpBox.textContent = field.help;
-    wrapper.append(helpBox);
+    wrapper.append(helpCollapse);
   }
 
   let control;
@@ -530,7 +543,7 @@ function buildFieldElement(field) {
     control = document.createElement("input");
     control.type = field.kind === "password" ? "password" : "text";
     control.value = field.value;
-    if (field.kind === "pages") control.placeholder = "1, 2-3, 6";
+    if (field.kind === "pages") control.placeholder = "Ex.: 1-5, 6, 9, f, l, 1-3o";
   }
   control.dataset.key = field.key;
   wrapper.append(control);
@@ -1707,7 +1720,8 @@ function renderCropForm(box, fields) {
   };
 
   const marginsField = buildFieldElement(map.margins);
-  marginsField.querySelector("input").addEventListener("input", (event) => {
+  const marginsInput = marginsField.querySelector("input");
+  marginsInput.addEventListener("input", (event) => {
     cropState.margins = event.target.value;
   });
 
@@ -1727,19 +1741,27 @@ function renderCropForm(box, fields) {
   );
 
   const pagesField = buildFieldElement(map.pages);
-  pagesField.querySelector("input").addEventListener("input", (event) => {
+  const pagesInput = pagesField.querySelector("input");
+  pagesInput.addEventListener("input", (event) => {
     cropState.pages = event.target.value;
   });
   const nameField = buildFieldElement(map.name);
-  nameField.querySelector("input").addEventListener("input", (event) => {
+  const nameInput = nameField.querySelector("input");
+  nameInput.addEventListener("input", (event) => {
     cropState.name = event.target.value;
   });
+  cropState.syncInputs = () => {
+    cropState.margins = marginsInput.value;
+    cropState.pages = pagesInput.value;
+    cropState.name = nameInput.value;
+  };
   box.append(pagesField, nameField);
   syncCropForm();
 }
 
 function submitCropForm() {
   $("error").textContent = "";
+  if (cropState.syncInputs) cropState.syncInputs();
   if (!cropState.name.trim()) {
     $("error").textContent = "Informe o nome do arquivo.";
     return;
@@ -2006,6 +2028,19 @@ async function openHistory() {
   fit();
 }
 
+function setProgressState(message = "Processando…", percent = null) {
+  $("progress-text").textContent = message || "Processando…";
+  const fill = document.querySelector("#view-progress .progress-fill");
+  if (!fill) return;
+  if (typeof percent === "number" && Number.isFinite(percent)) {
+    fill.classList.add("determinate");
+    fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  } else {
+    fill.classList.remove("determinate");
+    fill.style.width = "";
+  }
+}
+
 async function runOperation(values) {
   const started = await api.start(state.op.id, state.paths, values);
   if (!started) {
@@ -2013,7 +2048,7 @@ async function runOperation(values) {
     return;
   }
   setHeader(state.op.label, state.op.color, { depth: operationDepth() });
-  $("progress-text").textContent = "Processando…";
+  setProgressState("Processando…", null);
   showView("progress");
   fit();
   pollJob();
@@ -2025,7 +2060,12 @@ function pollJob() {
   const started = Date.now();
   state.poll = setInterval(async () => {
     const job = await api.job_status();
-    if (job.state === "running") return;
+    if (job.state === "running") {
+      if (job.message || typeof job.percent === "number") {
+        setProgressState(job.message || "Processando…", job.percent);
+      }
+      return;
+    }
     clearInterval(state.poll);
     const wait = Math.max(0, 800 - (Date.now() - started));
     setTimeout(() => showResult(job), wait);

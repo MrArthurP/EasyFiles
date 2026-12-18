@@ -115,7 +115,12 @@ class DownloadTests(unittest.TestCase):
             source.write_bytes(b"documento")
 
             def convert(command, **kwargs):
+                input_file = Path(command[-1])
                 output_dir = Path(command[command.index("--outdir") + 1])
+                self.assertEqual(input_file.parent, output_dir)
+                self.assertIn("--nolockcheck", command)
+                self.assertIn("--norestore", command)
+                self.assertEqual(Path(kwargs["env"]["USERPROFILE"]).parent, output_dir)
                 (output_dir / "entrada.pdf").write_bytes(b"pdf convertido")
                 return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -134,9 +139,145 @@ class DownloadTests(unittest.TestCase):
 
     def test_office_conversion_reports_missing_libreoffice(self):
         with patch.object(conversions.shutil, "which", return_value=None), \
-                patch.dict(conversions.os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": ""}):
+                patch.object(conversions, "_has_com_progid", return_value=False), \
+                patch.dict(conversions.os.environ, {
+                    "ProgramFiles": "",
+                    "ProgramFiles(x86)": "",
+                    "LOCALAPPDATA": "",
+                    "EASYFILES_LIBREOFFICE": "",
+                }):
             with self.assertRaisesRegex(RuntimeError, "LibreOffice"):
                 conversions.office_to_pdf(Path("arquivo.docx"), "saida")
+
+    def test_portable_libreoffice_and_ms_office_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            local_app = root / "LocalApp"
+            soffice = local_app / "EasyFiles" / "libreoffice" / "program" / "soffice.exe"
+            soffice.parent.mkdir(parents=True)
+            soffice.write_bytes(b"exe")
+
+            with patch.object(conversions.shutil, "which", return_value=None), \
+                    patch.dict(conversions.os.environ, {
+                        "ProgramFiles": "",
+                        "ProgramFiles(x86)": "",
+                        "LOCALAPPDATA": str(local_app),
+                        "EASYFILES_LIBREOFFICE": "",
+                    }):
+                self.assertEqual(conversions._libreoffice(), str(soffice))
+
+            source = root / "doc.docx"
+            source.write_bytes(b"docx")
+
+            def com_convert(command, **kwargs):
+                dst = Path(kwargs["env"]["EASYFILES_DST"])
+                dst.write_bytes(b"%PDF-1.4 mock")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"), \
+                    patch.object(conversions, "_libreoffice", side_effect=RuntimeError("LibreOffice")), \
+                    patch.object(conversions, "_has_com_progid", return_value=True), \
+                    patch.object(conversions.subprocess, "run", side_effect=com_convert) as run_mock:
+                output = conversions.office_to_pdf(source, "word_com")
+            self.assertEqual(output.name, "word_com.pdf")
+            self.assertEqual(output.read_bytes(), b"%PDF-1.4 mock")
+            self.assertIn("Word.Application", " ".join(run_mock.call_args.args[0]))
+
+    def test_setup_libreoffice_portable_extracts_from_msi(self):
+        sys.path.insert(0, str(_ROOT / "tools"))
+        import setup_libreoffice_portable
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            msi = root / "LibreOffice.msi"
+            msi.write_bytes(b"msi")
+            dest = root / "libreoffice_out"
+
+            def fake_msiexec(command, **kwargs):
+                target_arg = next(arg for arg in command if arg.startswith("TARGETDIR="))
+                stage = Path(target_arg.split("=", 1)[1])
+                soffice = stage / "LibreOffice" / "program" / "soffice.exe"
+                soffice.parent.mkdir(parents=True)
+                soffice.write_bytes(b"soffice")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(conversions.portable_libreoffice.subprocess, "run", side_effect=fake_msiexec):
+                result = setup_libreoffice_portable.install_portable(dest, msi_path=msi)
+            self.assertEqual(result, dest.resolve() / "program" / "soffice.exe")
+            self.assertTrue(result.is_file())
+
+    def test_latest_msi_url_matches_win_x86_64_and_skips_helppack(self):
+        index_html = '<a href="26.8.2/">26.8.2/</a><a href="26.8.3/">26.8.3/</a>'
+        files_html = (
+            '<a href="LibreOffice_26.8.3_Win_x86-64_helppack_pt.msi">help</a>'
+            '<a href="LibreOffice_26.8.3_Win_x86-64.msi">main</a>'
+        )
+
+        class _FakeResp:
+            def __init__(self, body: str):
+                self._body = body.encode("utf-8")
+
+            def read(self):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(url, timeout=30):
+            return _FakeResp(files_html if url.endswith("/win/x86_64/") else index_html)
+
+        with patch.object(conversions.portable_libreoffice.urllib.request, "urlopen", side_effect=fake_urlopen):
+            version, url = conversions.portable_libreoffice._latest_msi_url()
+        self.assertEqual(version, "26.8.3")
+        self.assertEqual(
+            url,
+            "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
+        )
+
+    def test_office_to_pdf_auto_downloads_portable_libreoffice_with_progress(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "doc.docx"
+            source.write_bytes(b"docx")
+            events = []
+
+            def fake_ensure(progress=None, destination=None):
+                if progress is not None:
+                    progress("Baixando LibreOffice portátil (1ª vez)… 50%", 50)
+                    progress("Extraindo LibreOffice em segundo plano…", None)
+                return "portable-soffice"
+
+            def fake_convert(command, **kwargs):
+                output_dir = Path(command[command.index("--outdir") + 1])
+                (output_dir / "doc.pdf").write_bytes(b"%PDF-1.4 portable")
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(downloads, "downloads_dir", return_value=root / "Downloads"), \
+                    patch.object(conversions, "_libreoffice", side_effect=RuntimeError("LibreOffice")), \
+                    patch.object(conversions, "_has_com_progid", return_value=False), \
+                    patch.object(conversions.portable_libreoffice, "ensure_libreoffice_portable", side_effect=fake_ensure), \
+                    patch.object(conversions.subprocess, "run", side_effect=fake_convert):
+                with conversions.office_progress_hook(lambda msg, pct: events.append((msg, pct))):
+                    output = conversions.office_to_pdf(source, "auto_portatil")
+
+            self.assertEqual(output.read_bytes(), b"%PDF-1.4 portable")
+            self.assertEqual(
+                events,
+                [
+                    ("Baixando LibreOffice portátil (1ª vez)… 50%", 50),
+                    ("Extraindo LibreOffice em segundo plano…", None),
+                    ("Convertendo documento para PDF…", None),
+                ],
+            )
+
+            with patch.object(conversions, "_libreoffice", side_effect=RuntimeError("LibreOffice")), \
+                    patch.object(conversions, "_has_com_progid", return_value=False), \
+                    patch.object(conversions.portable_libreoffice, "ensure_libreoffice_portable", side_effect=OSError("sem rede")):
+                with self.assertRaisesRegex(RuntimeError, "LibreOffice"):
+                    conversions.office_to_pdf(source, "offline")
 
     def test_commands_save_results_to_downloads(self):
         with tempfile.TemporaryDirectory() as temp:

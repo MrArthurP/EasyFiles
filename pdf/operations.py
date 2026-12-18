@@ -91,12 +91,12 @@ _OCR_ENGINE = None
 def merge_pdfs(sources: list[Path], output_name: str) -> Path:
     writer = PdfWriter()
     for source in sources:
-        writer.append(PdfReader(source))
+        writer.append(_open_reader(source))
     return _write(writer, output_name)
 
 
 def split_pdf(source: Path, output_dir_name: str, pages: str = "") -> Path:
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     output_dir = output_directory(output_dir_name)
     for index in parse_pages(pages, len(reader.pages)):
         writer = PdfWriter()
@@ -109,7 +109,7 @@ def split_pdf(source: Path, output_dir_name: str, pages: str = "") -> Path:
 def rotate_pdf(source: Path, output_name: str, degrees: int, pages: str = "") -> Path:
     if degrees not in (90, 180, 270):
         raise ValueError("os graus devem ser 90, 180 ou 270")
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
     for number, page in enumerate(reader.pages, start=1):
@@ -120,7 +120,7 @@ def rotate_pdf(source: Path, output_name: str, degrees: int, pages: str = "") ->
 
 
 def extract_text(source: Path, output_name: str, pages: str = "") -> Path:
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     text = "\n\f\n".join(
         reader.pages[number - 1].extract_text() or "" for number in parse_pages(pages, len(reader.pages))
     )
@@ -133,7 +133,7 @@ def protect_pdf(source: Path, output_name: str, password: str) -> Path:
     if not password:
         raise ValueError("a senha não pode estar vazia")
     writer = PdfWriter()
-    writer.append(PdfReader(source))
+    writer.append(_open_reader(source))
     writer.encrypt(password)
     return _write(writer, output_name)
 
@@ -237,7 +237,7 @@ def add_page_numbers(
 
 def remove_pages(source: Path, output_name: str, pages: str) -> Path:
     _require(pages, "as páginas a remover")
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     removed = set(parse_pages(pages, len(reader.pages)))
     if len(removed) == len(reader.pages):
         raise ValueError("não é possível remover todas as páginas")
@@ -250,7 +250,7 @@ def remove_pages(source: Path, output_name: str, pages: str) -> Path:
 
 def extract_pages(source: Path, output_name: str, pages: str) -> Path:
     _require(pages, "as páginas a extrair")
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     writer = PdfWriter()
     for number in parse_pages(pages, len(reader.pages)):
         writer.add_page(reader.pages[number - 1])
@@ -259,7 +259,7 @@ def extract_pages(source: Path, output_name: str, pages: str) -> Path:
 
 def organize_pages(source: Path, output_name: str, order: str) -> Path:
     """Build a PDF with the pages in the written order; pages not listed are dropped."""
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     writer = PdfWriter()
     for number in parse_page_order(order, len(reader.pages)):
         writer.add_page(reader.pages[number - 1])
@@ -308,7 +308,7 @@ def crop_pdf(
     if crop_boxes is not None and shared_box is None and not per_page:
         raise ValueError("ajuste a área de corte no visualizador")
 
-    reader = PdfReader(source)
+    reader = _open_reader(source)
     selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
     for number, page in enumerate(reader.pages, start=1):
@@ -803,10 +803,17 @@ def compare_pdfs(first: Path, second: Path, output_name: str) -> Path:
 
 def _page_lines(source: Path) -> list[str]:
     lines: list[str] = []
-    for number, page in enumerate(PdfReader(source).pages, start=1):
+    for number, page in enumerate(_open_reader(source).pages, start=1):
         lines.append(f"--- Página {number} ---")
         lines.extend((page.extract_text() or "").splitlines())
     return lines
+
+
+def _open_reader(source: Path) -> PdfReader:
+    reader = PdfReader(source)
+    if reader.is_encrypted and not reader.decrypt(""):
+        raise ValueError("o PDF está protegido por senha; desbloqueie-o primeiro")
+    return reader
 
 
 def _require(value: str, what: str) -> None:
