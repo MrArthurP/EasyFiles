@@ -646,6 +646,7 @@ select {
 
 #view-result:not(.hidden) .actions {
   justify-content: center;
+  flex-wrap: wrap;
   margin-bottom: auto;
 }
 
@@ -1004,6 +1005,101 @@ select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.field-label-split {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.range-value {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mini-preview-stage {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+}
+
+.mini-page {
+  position: relative;
+  width: 96px;
+  height: 136px;
+  padding: 12px 10px;
+  border-radius: 4px;
+  background: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.mini-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.mini-lines span {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: #E2E4EA;
+}
+
+.mini-lines span:nth-child(2n) {
+  width: 82%;
+}
+
+.mini-lines span:nth-child(3n) {
+  width: 68%;
+}
+
+.mini-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mini-page-num {
+  position: absolute;
+  color: #24262E;
+  line-height: 1;
+}
+
+.mini-wm-item {
+  position: absolute;
+  color: #6B6F7B;
+  line-height: 1;
+  white-space: nowrap;
+  transform-origin: center;
+}
+
+.mini-wm-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  align-items: center;
+  justify-items: center;
+}
+
+.mini-wm-grid-cell {
+  color: #6B6F7B;
+  line-height: 1;
+  white-space: nowrap;
+  transform: rotate(-35deg);
+}
+
+.mini-wm-img {
+  object-fit: contain;
 }
 
 /* ----- hint line: typed text under the grid, always reserves its height ----- */

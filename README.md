@@ -157,6 +157,10 @@ otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
 texto pesquisável e selecionável a PDFs digitalizados sem alterar a aparência das páginas;
 é possível pular páginas que já têm texto ou forçar OCR em todas.
 **Recortar** corta margens em milímetros (esquerda, direita, superior, inferior).
+**Numerar páginas** (em PDF e Word) permite escolher a localização (rodapé ou cabeçalho,
+esquerda/centro/direita), a fonte e o tamanho com pré-visualização em tempo real.
+**Marca d'água** aceita texto (com escolha de fonte) ou imagem PNG, com opacidade, tamanho
+e seleção de padrão (diagonal no centro, posição fixa, grade repetida ou preenchendo a página inteira).
 **Assinar** permite escolher o modo **Automática** (posição fixa nas páginas escolhidas)
 ou **Manual** (abre um visualizador quadrado centralizado para clicar e arrastar com o
 botão esquerdo ou adicionar múltiplas assinaturas com o botão direito), podendo alterar

@@ -17,7 +17,6 @@ from typing import Iterator
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
-from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
@@ -37,6 +36,40 @@ SIGNATURE_FONTS: dict[str, dict[str, str]] = {
     "Simples Itálico (Arial)": {"file": "ariali.ttf", "fallback": "heit", "css": "'Arial', sans-serif", "style": "italic"},
 }
 DEFAULT_SIGNATURE_FONT = "Manuscrita (Segoe Script)"
+TEXT_FONTS: dict[str, dict[str, str]] = {
+    "Arial": {"file": "arial.ttf", "fallback": "helv", "css": "'Arial', sans-serif"},
+    "Arial Negrito": {"file": "arialbd.ttf", "fallback": "hebo", "css": "'Arial', sans-serif", "weight": "700"},
+    "Segoe UI": {"file": "segoeui.ttf", "fallback": "helv", "css": "'Segoe UI', sans-serif"},
+    "Times New Roman": {"file": "times.ttf", "fallback": "tiro", "css": "'Times New Roman', serif"},
+    "Calibri": {"file": "calibri.ttf", "fallback": "helv", "css": "'Calibri', sans-serif"},
+    "Georgia": {"file": "georgia.ttf", "fallback": "tiro", "css": "'Georgia', serif"},
+    "Courier New": {"file": "cour.ttf", "fallback": "cour", "css": "'Courier New', monospace"},
+}
+DEFAULT_NUMBER_FONT = "Arial"
+DEFAULT_WATERMARK_FONT = "Arial Negrito"
+PAGE_NUMBER_POSITIONS = (
+    "Inferior centro",
+    "Inferior direita",
+    "Inferior esquerda",
+    "Superior centro",
+    "Superior direita",
+    "Superior esquerda",
+)
+WATERMARK_PATTERNS = (
+    "Diagonal (centro)",
+    "Posição fixa",
+    "Grade (repetida)",
+    "Preencher página inteira",
+)
+WATERMARK_POSITIONS = (
+    "Centro",
+    "Superior esquerda",
+    "Superior direita",
+    "Inferior esquerda",
+    "Inferior direita",
+    "Superior centro",
+    "Inferior centro",
+)
 # level -> (rewrite images above this dpi, down to this dpi, JPEG quality); None keeps images untouched
 COMPRESSION_LEVELS = {"Baixa": None, "Recomendada": (150, 110, 75), "Extrema": (110, 72, 50)}
 OCR_MODES = ("Pular páginas com texto", "Forçar OCR em todas")
@@ -96,32 +129,101 @@ def protect_pdf(source: Path, output_name: str, password: str) -> Path:
     return _write(writer, output_name)
 
 
-def add_watermark(source: Path, output_name: str, text: str, pages: str = "") -> Path:
-    reader = PdfReader(source)
-    selected = set(parse_pages(pages, len(reader.pages)))
-    writer = PdfWriter()
-    for number, page in enumerate(reader.pages, start=1):
-        writer.add_page(page)
-        if number in selected:
-            width = float(page.mediabox.width)
-            height = float(page.mediabox.height)
-            overlay = PdfReader(_make_watermark(width, height, text)).pages[0]
-            writer.pages[-1].merge_page(overlay)
-    return _write(writer, output_name)
+def add_watermark(
+    source: Path,
+    output_name: str,
+    text: str = "",
+    pages: str = "",
+    pattern: str = WATERMARK_PATTERNS[0],
+    position: str = WATERMARK_POSITIONS[0],
+    font_name: str = DEFAULT_WATERMARK_FONT,
+    font_size: int = 36,
+    opacity: int = 35,
+    image_path: Path | None = None,
+    image_scale: int = 40,
+) -> Path:
+    """Stamp a text or PNG watermark onto selected pages using the chosen layout pattern."""
+    import pymupdf
+
+    if pattern not in WATERMARK_PATTERNS:
+        raise ValueError("padrão de marca d'água inválido")
+    if position not in WATERMARK_POSITIONS:
+        raise ValueError("posição de marca d'água inválida")
+    if font_name not in TEXT_FONTS:
+        raise ValueError("fonte inválida")
+
+    text = text.strip()
+    opacity_f = max(0.05, min(1.0, float(opacity) / 100.0))
+    clamped_size = max(12.0, min(96.0, float(font_size)))
+    clamped_scale = max(15.0, min(95.0, float(image_scale)))
+
+    png_data = None
+    if image_path is not None:
+        image_path = Path(image_path)
+        if not image_path.is_file():
+            raise FileNotFoundError(f"imagem da marca d'água não encontrada: {image_path}")
+        angle = 45.0 if pattern == "Diagonal (centro)" else (35.0 if pattern == "Grade (repetida)" else 0.0)
+        png_data = _watermark_image_bytes(image_path, opacity_f, angle)
+    elif not text:
+        raise ValueError("informe o texto da marca d'água")
+
+    font = None if png_data is not None else _load_ttf_font(TEXT_FONTS[font_name], pymupdf)
+    with _open_unlocked(source) as document:
+        for number in parse_pages(pages, document.page_count):
+            page = document[number - 1]
+            _normalize_page_orientation(page)
+            if png_data is not None:
+                _stamp_image_watermark(page, *png_data, pattern, position, clamped_scale, pymupdf)
+            else:
+                _stamp_text_watermark(page, text, font, pattern, position, clamped_size, opacity_f, pymupdf)
+        if png_data is None:
+            document.subset_fonts()
+        data = document.tobytes(garbage=4, deflate=True)
+    return _write_bytes(data, output_name)
 
 
-def add_page_numbers(source: Path, output_name: str, pages: str = "") -> Path:
-    reader = PdfReader(source)
-    selected = set(parse_pages(pages, len(reader.pages)))
-    writer = PdfWriter()
-    for number, page in enumerate(reader.pages, start=1):
-        writer.add_page(page)
-        if number in selected:
-            width = float(page.mediabox.width)
-            height = float(page.mediabox.height)
-            overlay = PdfReader(_make_page_number(width, height, number)).pages[0]
-            writer.pages[-1].merge_page(overlay)
-    return _write(writer, output_name)
+def add_page_numbers(
+    source: Path,
+    output_name: str,
+    pages: str = "",
+    position: str = PAGE_NUMBER_POSITIONS[0],
+    font_name: str = DEFAULT_NUMBER_FONT,
+    font_size: int = 10,
+) -> Path:
+    """Add page numbers in the chosen font, size and corner/center location."""
+    import pymupdf
+
+    if position not in PAGE_NUMBER_POSITIONS:
+        raise ValueError("posição da numeração inválida")
+    if font_name not in TEXT_FONTS:
+        raise ValueError("fonte inválida")
+    size = max(8.0, min(24.0, float(font_size)))
+    font = _load_ttf_font(TEXT_FONTS[font_name], pymupdf)
+    with _open_unlocked(source) as document:
+        for number in parse_pages(pages, document.page_count):
+            page = document[number - 1]
+            _normalize_page_orientation(page)
+            label = str(number)
+            label_w = font.text_length(label, fontsize=size)
+            margin_x = min(28.0, page.rect.width * 0.06)
+            margin_y = min(22.0, page.rect.height * 0.05)
+            if position.endswith("esquerda"):
+                x = page.rect.x0 + margin_x
+            elif position.endswith("centro"):
+                x = page.rect.x0 + (page.rect.width - label_w) / 2
+            else:
+                x = page.rect.x1 - margin_x - label_w
+            baseline_y = (
+                page.rect.y0 + margin_y + size * 0.85
+                if position.startswith("Superior")
+                else page.rect.y1 - margin_y
+            )
+            writer = pymupdf.TextWriter(page.rect)
+            writer.append((x, baseline_y), label, font=font, fontsize=size)
+            writer.write_text(page, color=(0.15, 0.16, 0.2))
+        document.subset_fonts()
+        data = document.tobytes(garbage=4, deflate=True)
+    return _write_bytes(data, output_name)
 
 
 def remove_pages(source: Path, output_name: str, pages: str) -> Path:
@@ -314,13 +416,16 @@ def _normalize_page_orientation(page) -> None:
     page.wrap_contents()
 
 
-def _signature_font(font_name: str, pymupdf):
-    spec = SIGNATURE_FONTS[font_name]
+def _load_ttf_font(spec: dict[str, str], pymupdf):
     windir = Path(os.environ.get("WINDIR", "C:/Windows"))
     candidate = windir / "Fonts" / spec["file"]
     if candidate.is_file():
         return pymupdf.Font(fontfile=str(candidate))
     return pymupdf.Font(spec["fallback"])
+
+
+def _signature_font(font_name: str, pymupdf):
+    return _load_ttf_font(SIGNATURE_FONTS[font_name], pymupdf)
 
 
 def _automatic_signature_rect(page_rect, text: str, font, position: str, has_image: bool):
@@ -558,26 +663,107 @@ def _write(writer: PdfWriter, output_name: str) -> Path:
     return output
 
 
-def _make_watermark(width: float, height: float, text: str) -> BytesIO:
-    buffer = BytesIO()
-    watermark = canvas.Canvas(buffer, pagesize=(width, height))
-    watermark.saveState()
-    watermark.setFillColorRGB(0.65, 0.65, 0.65)
-    watermark.setFont("Helvetica-Bold", 36)
-    watermark.translate(width / 2, height / 2)
-    watermark.rotate(45)
-    watermark.drawCentredString(0, 0, text)
-    watermark.restoreState()
-    watermark.save()
-    buffer.seek(0)
-    return buffer
+def _anchored_rect(page_rect, box_w: float, box_h: float, position: str, margin: float, pymupdf):
+    if position == "Centro":
+        x0 = page_rect.x0 + (page_rect.width - box_w) / 2
+        y0 = page_rect.y0 + (page_rect.height - box_h) / 2
+        return pymupdf.Rect(x0, y0, x0 + box_w, y0 + box_h)
+    if position.endswith("esquerda"):
+        x0 = page_rect.x0 + margin
+    elif position.endswith("centro"):
+        x0 = page_rect.x0 + (page_rect.width - box_w) / 2
+    else:
+        x0 = page_rect.x1 - margin - box_w
+    y0 = page_rect.y0 + margin if position.startswith("Superior") else page_rect.y1 - margin - box_h
+    return pymupdf.Rect(x0, y0, x0 + box_w, y0 + box_h)
 
 
-def _make_page_number(width: float, height: float, number: int) -> BytesIO:
+def _draw_rotated_text(page, cx: float, cy: float, text: str, font, fontsize: float, angle_deg: float, opacity_f: float, pymupdf) -> None:
+    writer = pymupdf.TextWriter(page.rect)
+    width = font.text_length(text, fontsize=fontsize)
+    writer.append((cx - width / 2, cy + fontsize * 0.32), text, font=font, fontsize=fontsize)
+    color = (0.42, 0.43, 0.47)
+    if angle_deg:
+        writer.write_text(page, color=color, opacity=opacity_f, morph=(pymupdf.Point(cx, cy), pymupdf.Matrix(angle_deg)))
+    else:
+        writer.write_text(page, color=color, opacity=opacity_f)
+
+
+def _stamp_text_watermark(page, text: str, font, pattern: str, position: str, font_size: float, opacity_f: float, pymupdf) -> None:
+    rect = page.rect
+    w, h = rect.width, rect.height
+    cx, cy = rect.x0 + w / 2, rect.y0 + h / 2
+    if pattern == "Diagonal (centro)":
+        _draw_rotated_text(page, cx, cy, text, font, font_size, 45.0, opacity_f, pymupdf)
+    elif pattern == "Posição fixa":
+        margin = min(36.0, w * 0.06, h * 0.06)
+        unit_w = max(0.1, font.text_length(text, fontsize=1.0))
+        fs = min(font_size, max(8.0, (w - 2 * margin) / unit_w))
+        box = _anchored_rect(rect, unit_w * fs, fs * 1.2, position, margin, pymupdf)
+        _draw_rotated_text(page, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, text, font, fs, 0.0, opacity_f, pymupdf)
+    elif pattern == "Grade (repetida)":
+        cols, rows = 3, 4
+        cell_w, cell_h = w / cols, h / rows
+        unit_w = max(0.1, font.text_length(text, fontsize=1.0))
+        fs = max(9.0, min(font_size * 0.55, (cell_w * 0.85) / unit_w))
+        for r in range(rows):
+            for c in range(cols):
+                _draw_rotated_text(
+                    page, rect.x0 + (c + 0.5) * cell_w, rect.y0 + (r + 0.5) * cell_h,
+                    text, font, fs, 35.0, opacity_f, pymupdf,
+                )
+    else:  # Preencher página inteira
+        diag = math.hypot(w, h) * 0.78
+        unit_w = max(0.1, font.text_length(text, fontsize=1.0))
+        fs = max(16.0, min(220.0, diag / unit_w))
+        angle = math.degrees(math.atan2(h, w))
+        _draw_rotated_text(page, cx, cy, text, font, fs, angle, opacity_f, pymupdf)
+
+
+def _watermark_image_bytes(image_path: Path, opacity_f: float, angle_deg: float) -> tuple[bytes, int, int]:
+    with Image.open(image_path) as raw:
+        rgba = raw.convert("RGBA")
+    r, g, b, a = rgba.split()
+    a = a.point(lambda value: int(value * opacity_f))
+    tinted = Image.merge("RGBA", (r, g, b, a))
+    if angle_deg:
+        tinted = tinted.rotate(angle_deg, expand=True, resample=Image.BICUBIC)
     buffer = BytesIO()
-    numbering = canvas.Canvas(buffer, pagesize=(width, height))
-    numbering.setFont("Helvetica", 10)
-    numbering.drawCentredString(width / 2, 20, str(number))
-    numbering.save()
-    buffer.seek(0)
-    return buffer
+    tinted.save(buffer, format="PNG")
+    return buffer.getvalue(), tinted.width, tinted.height
+
+
+def _stamp_image_watermark(page, png_bytes: bytes, img_w: int, img_h: int, pattern: str, position: str, image_scale: float, pymupdf) -> None:
+    rect = page.rect
+    w, h = rect.width, rect.height
+    ratio = img_h / max(1, img_w)
+    if pattern == "Diagonal (centro)":
+        box_w = max(36.0, w * (image_scale / 100.0))
+        box_h = box_w * ratio
+        if box_h > h * 0.88:
+            box_h = h * 0.88
+            box_w = box_h / max(0.05, ratio)
+        cx, cy = rect.x0 + w / 2, rect.y0 + h / 2
+        page.insert_image(pymupdf.Rect(cx - box_w / 2, cy - box_h / 2, cx + box_w / 2, cy + box_h / 2), stream=png_bytes, keep_proportion=True)
+    elif pattern == "Posição fixa":
+        margin = min(36.0, w * 0.06, h * 0.06)
+        box_w = min(w - 2 * margin, max(32.0, w * (image_scale / 100.0)))
+        box_h = box_w * ratio
+        if box_h > h - 2 * margin:
+            box_h = h - 2 * margin
+            box_w = box_h / max(0.05, ratio)
+        box = _anchored_rect(rect, box_w, box_h, position, margin, pymupdf)
+        page.insert_image(box, stream=png_bytes, keep_proportion=True)
+    elif pattern == "Grade (repetida)":
+        cols, rows = 3, 4
+        cell_w, cell_h = w / cols, h / rows
+        box_w = min(cell_w * 0.72, max(28.0, w * (image_scale / 100.0) * 0.5))
+        box_h = min(cell_h * 0.72, box_w * ratio)
+        for r in range(rows):
+            for c in range(cols):
+                cx = rect.x0 + (c + 0.5) * cell_w
+                cy = rect.y0 + (r + 0.5) * cell_h
+                page.insert_image(pymupdf.Rect(cx - box_w / 2, cy - box_h / 2, cx + box_w / 2, cy + box_h / 2), stream=png_bytes, keep_proportion=True)
+    else:  # Preencher página inteira
+        pad_x, pad_y = w * 0.05, h * 0.05
+        page.insert_image(pymupdf.Rect(rect.x0 + pad_x, rect.y0 + pad_y, rect.x1 - pad_x, rect.y1 - pad_y), stream=png_bytes, keep_proportion=True)

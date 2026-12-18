@@ -165,6 +165,53 @@ class PdfToolsTests(unittest.TestCase):
                 self.assertGreater(spans[0]["bbox"][0], page.rect.width * 0.5)
                 self.assertGreater(spans[0]["bbox"][1], page.rect.height * 0.8)
 
+    def test_page_numbers_support_position_font_and_size(self):
+        numbered = operations.add_page_numbers(
+            self.source, "numerado_topo", pages="1, 3",
+            position="Superior direita", font_name="Times New Roman", font_size=16,
+        )
+        with pymupdf.open(numbered) as doc:
+            spans_p1 = [s for b in doc[0].get_text("dict")["blocks"] if b["type"] == 0 for l in b["lines"] for s in l["spans"]]
+            num_p1 = [s for s in spans_p1 if s["text"].strip() == "1"]
+            self.assertEqual(len(num_p1), 1)
+            self.assertGreater(num_p1[0]["bbox"][0], 200)
+            self.assertLess(num_p1[0]["bbox"][1], 60)
+            self.assertAlmostEqual(num_p1[0]["size"], 16.0, delta=1.0)
+            self.assertNotIn("2", doc[1].get_text())
+            self.assertIn("3", doc[2].get_text())
+
+        with self.assertRaisesRegex(ValueError, "posição"):
+            operations.add_page_numbers(self.source, "x", position="Meio")
+
+    def test_watermark_supports_patterns_and_png(self):
+        grid_pdf = operations.add_watermark(
+            self.source, "marca_grade", "RASCUNHO", pages="1",
+            pattern="Grade (repetida)", font_name="Courier New", font_size=24, opacity=40,
+        )
+        with pymupdf.open(grid_pdf) as doc:
+            self.assertEqual(doc[0].get_text().count("RASCUNHO"), 12)
+            self.assertEqual(doc[1].get_text().count("RASCUNHO"), 0)
+
+        fill_pdf = operations.add_watermark(
+            self.source, "marca_cheia", "CONFIDENCIAL", pages="2",
+            pattern="Preencher página inteira",
+        )
+        with pymupdf.open(fill_pdf) as doc:
+            self.assertIn("CONFIDENCIAL", doc[1].get_text())
+
+        wm_png = self.root / "logo_wm.png"
+        Image.new("RGBA", (100, 50), (30, 60, 200, 200)).save(wm_png)
+        png_pdf = operations.add_watermark(
+            self.source, "marca_png", pages="1",
+            pattern="Posição fixa", position="Superior esquerda", image_path=wm_png, opacity=50,
+        )
+        with pymupdf.open(png_pdf) as doc:
+            self.assertEqual(len(doc[0].get_images()), 1)
+            self.assertEqual(len(doc[1].get_images()), 0)
+
+        with self.assertRaisesRegex(ValueError, "padrão"):
+            operations.add_watermark(self.source, "x", "A", pattern="Invalido")
+
     def test_compress_shrinks_image_heavy_pdfs_and_repair_opens_damaged_ones(self):
         noisy = self.root / "ruido.png"
         Image.effect_noise((1600, 1600), 80).convert("RGB").save(noisy)
