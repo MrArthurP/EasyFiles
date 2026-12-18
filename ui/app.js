@@ -332,6 +332,7 @@ function clearHint() {
 function renderMain() {
   const grid = $("grid");
   grid.innerHTML = "";
+  state.op = null;
   state.trail = [];
   catalog.forEach((category, index) => {
     grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
@@ -1109,7 +1110,7 @@ async function openSignViewer() {
   updateZoomUi("viewer", 1.0);
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer(preview.viewer_width || null);
+  await api.fit_viewer(null);
   setHeader("Assinar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("sign-viewer");
   $("viewer-error").textContent = "";
@@ -1470,7 +1471,7 @@ async function openRedactViewer() {
   setRedactTool("text");
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer(preview.viewer_width || null);
+  await api.fit_viewer(null);
   setHeader("Anonimizar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("redact-viewer");
   $("redact-error").textContent = "";
@@ -1824,7 +1825,7 @@ async function openCropViewer() {
   updateZoomUi("crop", 1.0);
 
   card.classList.add("viewer-mode");
-  await api.fit_viewer(preview.viewer_width || null);
+  await api.fit_viewer(null);
   setHeader("Recortar PDF", state.op.color, { back: true, depth: operationDepth() });
   showView("crop-viewer");
   $("crop-error").textContent = "";

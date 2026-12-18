@@ -1,197 +1,238 @@
 # EasyFiles
 
-Aplicativo e scripts locais para operações e conversões de arquivos. Eles não enviam arquivos para a internet.
+Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows voltado à **manipulação, conversão, extração, OCR, anonimização e visualização** de arquivos **PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Imagens, Markdown (`.md`), TXT e HTML** — funcionando **100% localmente**, sem enviar seus documentos para a internet.
 
-## Estrutura de pastas
+> **Para desenvolvedores e agentes de IA:** a documentação técnica interna, regras de arquitetura e convenções de código ficam em [`AGENTS.md`](AGENTS.md).
 
-- `main/` — módulos essenciais usados por todos os outros scripts (seleção de
-  arquivos, gravação em Downloads, gravação de tabelas e imagens extraídas,
-  configurações, catálogo de operações e a janela do app).
-- `pdf/` — scripts e operações focados em PDF: organizar (juntar, dividir, remover,
-  extrair e reordenar páginas), otimizar (comprimir, reparar, OCR PDF), editar (girar, numerar
-  páginas, marca d'água, recortar) e segurança (proteger, desbloquear, assinar,
-  anonimizar PDF, comparar), além de extrair texto.
-- `word/` — scripts e operações focados em Word `.docx` (substituir texto,
-  extrair texto, numerar páginas).
-- `powerpoint/` — scripts e operações focados em PowerPoint `.pptx` (substituir
-  texto, extrair texto, remover notas do apresentador).
-- `convert/` — conversões entre tipos de arquivo (imagens, Word, PowerPoint, Excel e
-  HTML ↔ PDF, PDF → Word/PowerPoint/Excel/JPG/PNG/Markdown).
-- `tray_app.py` — aplicativo de bandeja que reúne todas as operações acima.
-- `assets/` — ícones do aplicativo; `assets/fonts/` tem a fonte de ícones Font Awesome (Free, licença incluída).
+---
 
-## Instalação
+## Sumário
 
-No Windows, use um Python padrão (por exemplo, o Python 3.10 ou mais recente
-instalado pelo python.org), em vez do Python distribuído com o Inkscape. Na
-raiz do projeto, instale as dependências para o seu usuário:
+- [Instalação e Execução](#instalação-e-execução)
+- [Visão Geral da Interface](#visão-geral-da-interface)
+- [Funcionalidades por Categoria](#funcionalidades-por-categoria)
+  - [PDF](#pdf)
+  - [Word e PowerPoint](#word-e-powerpoint)
+  - [Extrair (Tabelas, Imagens e Texto)](#extrair-tabelas-imagens-e-texto)
+  - [Conversor](#conversor)
+  - [Visualizadores Integrados (Ícone de Olho)](#visualizadores-integrados-ícone-de-olho)
+- [Histórico, Configurações e Informações](#histórico-configurações-e-informações)
+- [Uso via Linha de Comando (CLI)](#uso-via-linha-de-comando-cli)
+- [Informações Técnicas](#informações-técnicas)
+- [Gerar Executável (`.exe`) e Rodar Testes](#gerar-executável-exe-e-rodar-testes)
 
-```powershell
-py -3.10 -m pip install --user --only-binary=:all: -r requirements.txt
-```
+---
 
-Se `py -3.10` não estiver disponível, substitua-o pelo caminho para um Python
-Windows padrão instalado, tanto na instalação quanto nos exemplos. No VS Code,
-selecione esse mesmo Python como interpretador. A opção
-`--only-binary=:all:` evita compilar dependências; caso não haja um pacote
-binário compatível, use uma versão padrão do Python compatível.
+## Instalação e Execução
 
-Execute os exemplos a partir da raiz do projeto com o mesmo Python:
+### Pré-requisitos
+- **Windows 10 ou Windows 11** (com Microsoft Edge WebView2 Runtime, já incluso nos sistemas atualizados).
+- **Python 3.10+** padrão ([python.org](https://www.python.org/downloads/)).
+
+### Passo a passo
+
+1. Clone ou baixe o repositório e crie um ambiente virtual na raiz do projeto:
 
 ```powershell
-py -3.10 pdf\merge.py combinado.pdf
-py -3.10 pdf\split.py paginas
-py -3.10 pdf\rotate.py girado.pdf --degrees 90
-py -3.10 pdf\extract_text.py texto.txt
-py -3.10 pdf\protect.py protegido.pdf
-py -3.10 convert\convert_images.py fotos.pdf
-py -3.10 pdf\add_watermark.py marcado.pdf --text "RASCUNHO"
-py -3.10 pdf\add_page_numbers.py numerado.pdf
-py -3.10 word\word_replace_text.py editado.docx --find "Rascunho" --replace "Final"
-py -3.10 word\word_extract_text.py texto.txt
-py -3.10 word\word_add_page_numbers.py numerado.docx
-py -3.10 powerpoint\powerpoint_replace_text.py editada.pptx --find "2025" --replace "2026"
-py -3.10 powerpoint\powerpoint_extract_text.py texto.txt
-py -3.10 powerpoint\powerpoint_remove_notes.py sem_notas.pptx
+python -m venv .venv
 ```
 
-Os scripts do Word e do PowerPoint só aceitam `.docx` e `.pptx` (salve arquivos
-`.doc` e `.ppt` nesses formatos). Em substituir texto, a formatação é mantida
-quando o trecho está em um único bloco de texto; se ele estiver dividido entre
-blocos com formatações diferentes, a formatação do primeiro bloco prevalece.
-Se o texto não for encontrado, nenhum arquivo é criado.
-
-Uma janela será aberta para selecionar os arquivos de entrada. Para mesclar
-PDFs ou converter imagens, é possível selecionar vários arquivos. O seletor
-requer uma instalação do Python com Tkinter e uma sessão gráfica.
-Também é possível informar os caminhos de entrada diretamente, como em
-`py -3.10 pdf\split.py documento.pdf paginas`.
-
-Todos os resultados são salvos na pasta Downloads do usuário (ou na pasta escolhida
-em configurações). Informe somente
-o nome do arquivo ou da pasta de saída, sem caminho. Se o nome já existir,
-um número será acrescentado automaticamente, sem sobrescrever o original.
-As extensões esperadas, como `.pdf` e `.txt`, são adicionadas caso estejam
-ausentes, inclusive quando outro sufixo for informado. Os scripts exibem o
-caminho de saída ao terminar.
-
-`split.py` cria uma pasta em Downloads e grava um PDF por página, com nomes
-como `pagina_001.pdf`.
-As operações de PDF que trabalham com páginas (`split`, `rotate`, `extract_text`,
-`add_watermark` e `add_page_numbers`) aceitam `--pages "1, 2-3, 6"`. Sem a opção,
-todas as páginas são usadas. Em `rotate`, `add_watermark` e `add_page_numbers`,
-as demais páginas são mantidas sem alteração; em `split` e `extract_text`, somente
-as páginas selecionadas são geradas. Páginas inexistentes ou formato inválido geram erro.
-`protect.py` solicita a senha no terminal e pede confirmação, sem incluí-la nos argumentos do comando.
-O texto extraído depende de o PDF conter texto selecionável; documentos digitalizados podem precisar de OCR.
-
-## App de bandeja EasyFiles
-
-Para usar as operações sem o terminal, execute:
+2. Instale as dependências usando o Python da `.venv`:
 
 ```powershell
-py -3.10 tray_app.py
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
 ```
 
-O ícone **EasyFiles** aparece na área de notificação (ícones ocultos). Clique
-com o botão **esquerdo** para abrir a janela, que sobe com animação. A interface
-é feita em HTML e CSS (`ui/`) e exibida com **pywebview**, usando o WebView2 do
-Windows; ele já vem instalado no Windows 10/11 atualizados. A janela mostra
-ícones coloridos de PDF, Word, PowerPoint, Extrair e Conversor (ícones da Font Awesome);
-passe o mouse sobre um ícone para subi-lo e ver o nome da função digitado. Clique
-para entrar na categoria. PDF e Conversor têm grupos (por exemplo, Organizar,
-Otimizar, Editar e Segurança), e cada grupo mostra as suas operações. Cada operação
-aparece como um ícone colorido
-(mesma cor do tipo de arquivo; verde para Excel; cinza para operações que combinam vários
-arquivos, como "Juntar PDFs" e "Imagens para PDF"). Nas operações de PDF que aceitam
-páginas, a caixa **Páginas** pede o padrão `1, 2-3, 6` (vazio = todas); o **?** ao
-lado mostra essa dica. Em **Girar**, escolha 90, 180 ou 270 graus. Enquanto um arquivo
-é processado, uma barra de progresso mostra o andamento. Use as setas para voltar.
-As telas mantêm o tamanho da janela principal; quando necessário, role o conteúdo.
-Os pontos abaixo do título indicam a profundidade da navegação. Ao concluir uma
-operação, use **Abrir** para abrir o arquivo ou a pasta gerada no aplicativo padrão.
-
-O botão de histórico no topo esquerdo da janela principal lista os arquivos gerados ou modificados
-durante a sessão atual (o histórico é mantido apenas em memória e limpo ao encerrar o app).
-A engrenagem no topo da janela abre as **configurações**, onde é possível desligar
-cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
-texto digitando), ajustar o **Tamanho dos ícones** (com controle deslizante entre
-48 px e 96 px e pré-visualização em tamanho real com a logo do app), escolher a **Pasta de downloads** (o padrão é a pasta Downloads do
-Windows) e, futuramente, o idioma. As preferências ficam em
-`%APPDATA%\EasyFiles\settings.json`. O botão de minimizar, ao lado da engrenagem no
-canto superior direito, esconde o app na bandeja. A linha colorida abaixo do título muda conforme
-o tipo de arquivo (PDF vermelho, Word azul, PowerPoint laranja, conversões e
-operações com vários arquivos cinza). O botão **direito** do ícone na bandeja
-oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
-encerrado.
-
-O conversor é organizado pelo tipo do arquivo de origem: **PDF** (para PNG, JPG, Word,
-PowerPoint, Excel e Markdown), **Word** (para PDF e Markdown), **PowerPoint** (para PDF),
-**Excel** (para PDF, CSV, JSON, Markdown, HTML e TXT), **Imagens** (submenu com formatos **PNG**, **JPG**, **WEBP**, **TIFF** e **BMP** para converter entre si, para **ICO** ou para **PDF**, além de várias imagens para PDF), **TXT** (para PDF e Word), **Markdown**
-(para PDF, Word e HTML) e **HTML** (para PDF).
-Em PNG e JPG, cada página gera uma imagem em uma nova pasta em Downloads. Imagens
-para PDF aceita múltiplos arquivos na ordem selecionada.
-A conversão de PDF para Word tenta preservar o conteúdo e a formatação, mas
-pode precisar de ajustes: PDFs em duas colunas, com tabelas complexas ou
-digitalizados (sem OCR) podem sair desorganizados. Limites das demais conversões:
-PDF para PowerPoint gera um slide por página com a página como imagem (o texto não
-fica editável); PDF para Excel cria uma planilha por tabela encontrada (tabelas sem
-linhas de grade podem não ser detectadas); PDF para Markdown e Word para Markdown
-preservam títulos, negrito, itálico, listas, tabelas (em formato Markdown) e imagens
-(salvas em uma subpasta ao lado do arquivo `.md`); HTML para PDF aceita páginas simples, usando
-imagens e estilos que estejam na mesma pasta do arquivo, sem acessar a internet.
-
-Em **Extrair** (na tela principal), escolha o conteúdo (**Tabelas**, **Imagens** ou **Texto**) e
-depois o ícone do tipo de arquivo a extrair (**PDF**, **Word** ou **PowerPoint**). As tabelas
-permitem selecionar o formato de saída em `xlsx`, `json`, `md`, `html` ou `txt` (um arquivo) ou
-`csv` (uma pasta com um arquivo por tabela, em UTF-8 com BOM). As imagens permitem selecionar
-`png`, `jpg`, `webp`, `bmp`, `tiff` ou `ico`, em uma nova pasta (`imagem_001.png`, ...); no PDF
-são as imagens embutidas, não as páginas (para páginas, use PDF para PNG/JPG no
-Conversor), e transparência vira fundo branco em `jpg` e `bmp`. O texto sai em `txt`. No
-PDF, tabelas e imagens aceitam o campo **Páginas**. No PDF só tabelas com linhas de grade
-são detectadas; Word e PowerPoint aceitam apenas `.docx` e `.pptx`, e células mescladas
-saem vazias nas posições repetidas. PDF para Excel (no Conversor) usa o mesmo extrator.
-
-Em **Organizar**, "Organizar páginas" aceita a nova ordem escrita (`3, 1, 2-4`; `5-1`
-inverte; páginas não citadas são removidas). **Comprimir** tem os níveis Baixa (só
-otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
-**OCR PDF** (em **Otimizar**, usando **RapidOCR** localmente) adiciona uma camada de
-texto pesquisável e selecionável a PDFs digitalizados sem alterar a aparência das páginas;
-é possível pular páginas que já têm texto ou forçar OCR em todas.
-**Recortar** corta margens em milímetros (**Automático**) ou abre o visualizador com régua interativa ajustável com o mouse (**Manual**, com opção para todas as páginas ou por página); nos visualizadores com zoom, clique com o botão do scroll ou segure `Ctrl` + botão esquerdo para arrastar o arquivo.
-**Numerar páginas** (em PDF e Word) permite escolher a localização (rodapé ou cabeçalho,
-esquerda/centro/direita), a fonte e o tamanho com pré-visualização em tempo real.
-**Marca d'água** aceita texto (com escolha de fonte) ou imagem PNG, com opacidade, tamanho
-e seleção de padrão (diagonal no centro, posição fixa, grade repetida ou preenchendo a página inteira).
-**Assinar** permite escolher o modo **Automática** (posição fixa nas páginas escolhidas)
-ou **Manual** (abre um visualizador quadrado centralizado para clicar e arrastar com o
-botão esquerdo ou adicionar múltiplas assinaturas com o botão direito), podendo alterar
-a fonte do texto ou usar uma imagem PNG com a assinatura (assinatura visual, não criptográfica).
-**Anonimizar PDF** oferece modo **Automática** (regex + modelo open source de NLP `spaCy` `pt_core_news_md`, com seleção dos tipos de dados como CPF, CNPJ, RG, nomes de pessoas, endereços/CEP, data de nascimento, e-mail, telefone, empresas e dados bancários) e modo **Manual** (abre o visualizador interno para selecionar texto ou desenhar quadrados e círculos editáveis com o mouse).
-**Comparar** gera uma página HTML com os textos de dois PDFs lado a lado e, ao clicar
-em **Abrir**, exibe a comparação diretamente no visualizador interno do app.
-Não estão incluídos: recursos de IA (resumir e traduzir), digitalizar, PDF para PDF/A
-(precisa do Ghostscript), editar PDF e formulários.
-
-Para converter Word, PowerPoint ou Excel em PDF, o app procura automaticamente uma
-cópia portátil do LibreOffice (por exemplo em `%LOCALAPPDATA%\EasyFiles\libreoffice` ou
-`tools\libreoffice`), uma instalação padrão do LibreOffice no Windows ou o Microsoft Office
-já instalado (via COM em segundo plano). Se nenhum deles estiver presente na primeira vez
-que você converter um documento do Office para PDF, o EasyFiles baixa e extrai o LibreOffice
-portátil automaticamente com barra de progresso (sem instalar o LibreOffice como aplicativo
-no Windows); você também pode preparar antes com `python tools\setup_libreoffice_portable.py`.
-As demais conversões não exigem LibreOffice nem Office.
-
-Para gerar o executável (`dist\easyfiles.exe`, sem janela de console), sempre
-na pasta `dist` original:
+3. *(Opcional, para anonimização automática com NLP em português)* instale o modelo `pt_core_news_md` do spaCy, se ainda não estiver instalado no ambiente:
 
 ```powershell
-py -3.10 -m pip install --user pyinstaller
-py -3.10 -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --collect-all rapidocr --collect-all onnxruntime --exclude-module tensorflow --exclude-module keras --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
+.\.venv\Scripts\python.exe -m spacy download pt_core_news_md
 ```
 
-Gere novamente o executável após atualizar o código ou as dependências. Feche o
-EasyFiles antes de gerar, pois o Windows não sobrescreve um `.exe` em uso.
-O executável não precisa de Python instalado para ser usado. O PyInstaller
-cria a pasta `build\` e o arquivo `easyfiles.spec`; apague-os depois, se quiser.
+4. Inicie o aplicativo na bandeja do sistema:
 
+```powershell
+.\.venv\Scripts\python.exe tray_app.py
+```
+
+Após iniciar, o ícone do **EasyFiles** aparece na área de notificação do Windows (próximo ao relógio / ícones ocultos):
+- **Clique esquerdo** no ícone da bandeja: abre ou oculta a janela flutuante do app.
+- **Clique direito** no ícone da bandeja: abre o menu rápido de texto com todas as categorias e a opção **Sair**.
+- **Clique direito** no botão minimizar (`—`) no topo da janela: acessa **Informações** e **Fechar EasyFiles**.
+
+### Sobre Conversões de Office (`.docx`, `.pptx`, `.xlsx` → `.pdf`)
+Não é obrigatório instalar o Microsoft Office ou o LibreOffice manualmente:
+- Se houver **LibreOffice** ou **Microsoft Office** instalado no computador, o EasyFiles os utiliza silenciosamente em segundo plano.
+- Caso não haja nenhum deles na primeira conversão Office → PDF, o aplicativo baixa e extrai uma cópia **portátil** em `%LOCALAPPDATA%\EasyFiles\libreoffice` com barra de progresso (sem instalar programas no Windows).
+- Se desejar preparar essa cópia portátil antes, execute:
+  ```powershell
+  .\.venv\Scripts\python.exe tools\setup_libreoffice_portable.py
+  ```
+
+---
+
+## Visão Geral da Interface
+
+A tela inicial reúne as **6 áreas principais** em uma janela compacta com cantos arredondados e barra superior de acesso rápido (**Histórico**, **Configurações** e **Minimizar**). Os pontos abaixo do título indicam em quantos níveis de navegação você está, com a cor correspondente ao tipo de arquivo (vermelho para PDF, azul para Word, laranja para PowerPoint, cinza para operações múltiplas/gerais).
+
+| Tela Inicial | Menu PDF | Menu Conversor | Menu Extrair |
+| :---: | :---: | :---: | :---: |
+| ![Tela inicial do EasyFiles](assets/screenshots/01-tela-inicial.png) | ![Menu de operações PDF](assets/screenshots/02-menu-pdf.png) | ![Menu Conversor agrupado por formato de origem](assets/screenshots/03-menu-conversor.png) | ![Menu Extrair tabelas, imagens e texto](assets/screenshots/04-menu-extrair.png) |
+
+Ao concluir qualquer tarefa, todos os resultados são salvos automaticamente na sua pasta **Downloads** (ou na pasta personalizada definida em **Configurações**) sem nunca sobrescrever arquivos existentes (numeração automática em caso de colisão). Na tela final, você pode **Voltar**, **Fechar** ou clicar em **Abrir** para visualizar o resultado imediatamente.
+
+---
+
+## Funcionalidades por Categoria
+
+### PDF
+
+Organizada em 4 subgrupos dentro da aba **PDF**:
+
+- **Organizar:**
+  - **Juntar PDFs:** une múltiplos arquivos na ordem selecionada.
+  - **Dividir PDF:** gera um arquivo por página (`pagina_001.pdf`, etc.) em uma nova pasta.
+  - **Remover páginas / Extrair páginas:** aceita listas e atalhos como `1-5, 6, 9`, `f` (primeira), `l` (última), `o` (ímpares) e `e` (pares) — por exemplo, `1-3o` ou `2-l`. Clique no botão `?` ao lado do campo para expandir o guia rápido.
+  - **Organizar páginas:** reordena páginas livremente (`3, 1, 2-4` ou `l-f` para inverter); páginas omitidas são removidas.
+  - **Extrair texto:** salva o conteúdo textual das páginas selecionadas em `.txt`.
+- **Otimizar:**
+  - **Comprimir PDF:** níveis *Baixa* (somente estrutura), *Recomendada* e *Extrema* (reduz resolução das imagens embutidas).
+  - **Reparar PDF:** reconstrói referências internas danificadas e regrava o documento limpo.
+  - **OCR PDF:** adiciona camada de texto pesquisável e selecionável em PDFs digitalizados usando **RapidOCR** offline (com opção de pular páginas que já têm texto ou forçar OCR em todas).
+- **Editar:**
+  - **Girar:** rotaciona páginas selecionadas em `90°`, `180°` ou `270°`.
+  - **Numerar páginas:** escolha posição (cabeçalho ou rodapé; esquerda, centro ou direita), fonte e tamanho com pré-visualização em tempo real.
+  - **Marca d'água:** texto personalizado (com escolha de fonte) ou imagem PNG, ajustando opacidade, tamanho e padrão (*diagonal no centro*, *posição fixa*, *grade repetida* ou *preenchendo a página inteira*).
+  - **Recortar:** modo **Automático** (margens em mm) ou **Manual** no visualizador interativo com régua arrastável com o mouse (para todas as páginas ou por página).
+- **Segurança:**
+  - **Proteger / Desbloquear:** criptografa com senha ou remove proteção mediante senha atual.
+  - **Assinar PDF:** modo **Automática** (posição fixa adaptada à orientação retrato/paisagem) ou **Manual** (clique esquerdo para posicionar/arrastar, botão direito para adicionar múltiplas assinaturas, suporte a fontes manuscritas ou PNG transparente; assinatura visual, não criptográfica).
+  - **Anonimizar PDF:** modo **Automática** (Regex + modelo NLP `spaCy` com seleção granular de CPF, CNPJ, RG, nomes, endereços/CEP, datas, horários, e-mail, telefone, organizações e dados bancários) e modo **Manual** (seleção de texto direta ou formas geométricas retangulares/circulares editáveis com o mouse).
+  - **Comparar PDFs:** gera comparação textual lado a lado (adicionado, alterado, removido) visualizada diretamente dentro do app.
+
+#### Visualizadores Interativos de Edição PDF
+Nos visualizadores com suporte a zoom, use `Ctrl + scroll` (ou os botões `−` / `+`) para ampliar e clique com o botão do scroll ou `Ctrl + botão esquerdo` para arrastar a página.
+
+| Assinar PDF (Manual) | Anonimizar PDF (Manual) | Recortar PDF (Manual) |
+| :---: | :---: | :---: |
+| ![Visualizador interativo de assinatura em PDF](assets/screenshots/08-assinar-manual.png) | ![Visualizador interativo de anonimização em PDF](assets/screenshots/09-anonimizar-manual.png) | ![Visualizador interativo de recorte com régua](assets/screenshots/10-recortar-manual.png) |
+
+---
+
+### Word e PowerPoint
+
+- **Word (`.docx`):**
+  - **Substituir texto:** substitui ocorrências em parágrafos, tabelas e rodapés preservando a formatação dos blocos.
+  - **Extrair texto:** exporta parágrafos e linhas de tabelas para `.txt`.
+  - **Numerar páginas:** insere campo dinâmico de numeração de páginas no rodapé.
+  - **Word para PDF / Word para Markdown:** converte `.docx` para PDF ou para `.md` preservando títulos, listas, tabelas e imagens embutidas.
+- **PowerPoint (`.pptx`):**
+  - **Substituir texto:** altera texto em formas, grupos e células de tabelas mantendo a formatação.
+  - **Extrair texto:** gera `.txt` separado por slide (`--- Slide N ---`).
+  - **Remover notas:** limpa anotações do apresentador em todos os slides.
+  - **PowerPoint para PDF:** exporta apresentações `.pptx`/`.ppt` para `.pdf`.
+
+> **Observação:** as operações diretas de edição/extração do Word e do PowerPoint aceitam `.docx` e `.pptx` (arquivos antigos `.doc` e `.ppt` precisam ser salvos no formato moderno, exceto na conversão para PDF).
+
+---
+
+### Extrair (Tabelas, Imagens e Texto)
+
+Acesse **Extrair** na tela inicial para escolher o tipo de dado e o arquivo de origem:
+- **Tabelas:** extrai tabelas de **PDF** (com ajuste automático para páginas rotacionadas na vertical), **Word**, **PowerPoint** e **Imagens** (via RapidOCR + agrupamento espacial de colunas), exportando para `.xlsx`, `.csv` (uma pasta com arquivos UTF-8 BOM), `.json`, `.md`, `.html` ou `.txt`.
+- **Imagens:** extrai imagens embutidas de **PDF**, **Word** e **PowerPoint** convertendo para `png`, `jpg`, `webp`, `bmp`, `tiff` ou `ico`.
+- **Texto:** extrai texto de **PDF**, **Word**, **PowerPoint** e **Imagens** (OCR local em `.txt`).
+
+---
+
+### Conversor
+
+Organizado pelo **arquivo de origem**:
+- **PDF →** `PNG`, `JPG`, `Word (.docx)`, `PowerPoint (.pptx)`, `Excel (.xlsx)` e `Markdown (.md)`.
+- **Word →** `PDF` e `Markdown (.md)`.
+- **PowerPoint →** `PDF`.
+- **Excel →** `PDF`, `CSV`, `JSON`, `Markdown (.md)`, `HTML` e `TXT`.
+- **Imagens (`PNG`, `JPG`, `WEBP`, `TIFF`, `BMP`) →** conversão cruzada entre formatos de imagem, geração de `.ico` e conversão de uma ou múltiplas imagens para `.pdf`.
+- **TXT →** `PDF` e `Word (.docx)`.
+- **Markdown →** `PDF`, `Word (.docx)` e `HTML`.
+- **HTML →** `PDF` (com ajuste automático para tabelas largas e diffs).
+
+---
+
+### Visualizadores Integrados (Ícone de Olho)
+
+Clique no ícone de **Olho (`Visualizar`)** na tela inicial para abrir qualquer arquivo **PDF (`.pdf`)**, **Word (`.docx`)**, **PowerPoint (`.pptx`)**, **Markdown (`.md`)** ou **HTML (`.html`)** diretamente nos visualizadores internos do EasyFiles — mesmo que você não tenha Word, PowerPoint ou leitor Markdown instalados no PC:
+
+- **PDF:** navegação por páginas, zoom e arrasto da folha.
+- **Word (`.docx`):** páginas estilizadas com cabeçalho, rodapé, tabelas e imagens.
+- **PowerPoint (`.pptx`):** renderização de slides nas proporções originais, planos de fundo, cores de tema, formas, tabelas, imagens e notas do apresentador.
+- **Markdown (`.md`):** alternância entre modo **Visual** (documento formatado com imagens) e modo **Código** (numeração de linhas e destaque de sintaxe para títulos, negrito, itálico, listas, tabelas e blocos HTML).
+- **HTML (`.html`/`.htm`):** renderização em sandbox com fundo branco padrão para leitura confortável.
+
+| Visualizador de PDF | Visualizador de PowerPoint (`.pptx`) | Visualizador de Markdown (`Visual / Código`) |
+| :---: | :---: | :---: |
+| ![Visualizador interno de PDF](assets/screenshots/11-visualizador-pdf.png) | ![Visualizador interno de PowerPoint](assets/screenshots/12-visualizador-powerpoint.png) | ![Visualizador interno de Markdown com destaque de código](assets/screenshots/13-visualizador-markdown.png) |
+
+---
+
+## Histórico, Configurações e Informações
+
+- **Histórico:** acessível pelo botão de relógio no canto superior esquerdo; lista todos os arquivos criados/alterados na sessão atual para reabrir rapidamente (limpo automaticamente ao encerrar o aplicativo).
+- **Configurações:** ative ou desative animações individuais (*Subir a janela*, *Ícones pulando ao abrir*, *Ícones ao passar o mouse*, *Texto digitando*), ajuste o **Tamanho dos ícones** (`48–96 px`) e o **Tamanho do texto** (`11–16 px`) com pré-visualização em tempo real, escolha se **Abrir arquivos via** usa **Apps locais** (com fallback automático para o EasyFiles se o app não existir no PC) ou sempre **EasyFiles**, e altere a **Pasta de downloads**. As alterações pendentes pedem confirmação com **Aplicar** ou **Descartar**.
+- **Informações:** acessível clicando com o botão direito no ícone minimizar (`—`); exibe versão, último commit, quantidade de ferramentas, motor OCR, status do backend Office e pasta de destino.
+
+| Configurações | Histórico da Sessão | Informações do App |
+| :---: | :---: | :---: |
+| ![Tela de Configurações do EasyFiles](assets/screenshots/05-configuracoes.png) | ![Tela de Histórico da sessão](assets/screenshots/06-historico.png) | ![Tela de Informações do aplicativo](assets/screenshots/07-sobre.png) |
+
+---
+
+## Uso via Linha de Comando (CLI)
+
+Todos os scripts individuais também podem ser executados pelo terminal. Se os arquivos de entrada forem omitidos nos argumentos, uma janela de seleção é aberta automaticamente:
+
+```powershell
+.\.venv\Scripts\python.exe pdf\merge.py combinado.pdf
+.\.venv\Scripts\python.exe pdf\split.py paginas --pages "1-3, l"
+.\.venv\Scripts\python.exe pdf\rotate.py girado.pdf --degrees 90
+.\.venv\Scripts\python.exe pdf\ocr.py pesquisavel.pdf
+.\.venv\Scripts\python.exe pdf\redact.py anonimizado.pdf
+.\.venv\Scripts\python.exe pdf\extract_tables.py tabelas --format xlsx
+.\.venv\Scripts\python.exe convert\convert_images.py fotos.pdf
+.\.venv\Scripts\python.exe word\word_replace_text.py editado.docx --find "Rascunho" --replace "Final"
+.\.venv\Scripts\python.exe powerpoint\powerpoint_extract_text.py slides.txt
+```
+
+---
+
+## Informações Técnicas
+
+- **Interface Desktop:** HTML5 / CSS3 / JavaScript em `ui/` servido localmente via `ThreadingHTTPServer` (`127.0.0.1`) para **pywebview** (WinForms + Microsoft Edge WebView2), com ícone de bandeja via **pystray** e recorte nativo de bordas arredondadas via Win32 GDI (`CreateRoundRectRgn` / `SetWindowRgn`).
+- **Bibliotecas principais (`requirements.txt`):**
+  - `PyMuPDF >= 1.24.3` e `pypdf >= 5.0` (manipulação, renderização, tabelas, OCR overlay e criptografia PDF)
+  - `reportlab >= 4.0` (desenho e marcações em PDF)
+  - `python-docx >= 1.1`, `python-pptx >= 1.0`, `openpyxl >= 3.1`, `pdf2docx >= 0.5.8` (Office & conversões)
+  - `rapidocr >= 3.10` + `onnxruntime >= 1.20` (OCR local em PDFs e imagens)
+  - `spacy >= 3.8` (detecção NLP auxiliar na anonimização automática)
+  - `Pillow >= 10.0` (processamento e conversão de imagens)
+- **Persistência de preferências:** `%APPDATA%\EasyFiles\settings.json`.
+- **LibreOffice portátil (quando baixado sob demanda):** `%LOCALAPPDATA%\EasyFiles\libreoffice`.
+
+---
+
+## Gerar Executável (`.exe`) e Rodar Testes
+
+### Executar todos os testes unitários
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+### Gerar o executável único (`dist\easyfiles.exe`)
+Feche qualquer instância aberta do `easyfiles.exe` antes de gerar novamente:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --collect-all rapidocr --collect-all onnxruntime --exclude-module tensorflow --exclude-module keras --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
+```
+
+O executável gerado em `dist\easyfiles.exe` não exige Python instalado na máquina de destino.
