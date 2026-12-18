@@ -52,8 +52,21 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('id="viewer-page"', html)
         self.assertIn('id="viewer-close"', html)
         self.assertIn('id="minimize"', html)
+        self.assertIn('id="minimize-menu"', html)
+        self.assertIn('id="menu-about-btn"', html)
+        self.assertIn('id="menu-quit-btn"', html)
+        self.assertIn('id="view-about"', html)
         self.assertIn('id="view-compare-viewer"', html)
         self.assertIn('id="compare-frame"', html)
+        self.assertIn('id="view-word-viewer"', html)
+        self.assertIn('id="word-frame"', html)
+        self.assertIn('id="word-zoom-in"', html)
+        self.assertIn('id="view-pdf-viewer"', html)
+        self.assertIn('id="pdf-img"', html)
+        self.assertIn('id="md-mode-tabs"', html)
+        self.assertIn('id="md-tab-preview"', html)
+        self.assertIn('id="md-tab-code"', html)
+        self.assertIn('id="viewer-mode-segmented"', html)
         self.assertIn('id="history-btn"', html)
         self.assertIn('id="view-history"', html)
         self.assertIn('class="legend-add"', html)
@@ -71,6 +84,11 @@ class WebApiTests(unittest.TestCase):
         self.assertIn(".progress-fill.determinate", css)
         self.assertIn("help-collapse", js)
         self.assertIn("setProgressState(", js)
+        self.assertIn(".min-menu", css)
+        self.assertIn(".about-hero", css)
+        self.assertIn("openAbout(", js)
+        self.assertIn("quitApplication(", js)
+        self.assertIn("get_app_info()", js)
         self.assertIn(".card.viewer-mode", css)
         self.assertIn("border: 1px solid var(--line);", css)
         self.assertIn("@keyframes sink", css)
@@ -81,6 +99,16 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('"back-result"', js)
         self.assertIn("minimizeWindow(", js)
         self.assertIn("openCompareViewer(", js)
+        self.assertIn("openWordViewer(", js)
+        self.assertIn("openMarkdownViewer(", js)
+        self.assertIn("setMarkdownTab(", js)
+        self.assertIn("openPdfViewer(", js)
+        self.assertIn("openOutputFile(", js)
+        self.assertIn("has_external_word_app()", js)
+        self.assertIn("has_external_markdown_app()", js)
+        self.assertIn("has_external_pdf_app()", js)
+        self.assertIn("fit_viewer(preview.viewer_width", js)
+        self.assertIn("applyWordZoom(", js)
         self.assertIn("openHistory(", js)
         self.assertIn("renderPageNumbersForm(", js)
         self.assertIn("renderWatermarkForm(", js)
@@ -135,6 +163,13 @@ class WebApiTests(unittest.TestCase):
         expected_x = int((1920.0 - size["width"]) / 2)
         expected_y = int((1040.0 - size["height"]) / 2)
         window.move.assert_called_once_with(expected_x, expected_y)
+
+        with patch.object(webapp, "_work_area", return_value=(0.0, 0.0, 1366.0, 728.0)):
+            wide = api.fit_viewer(900)
+            self.assertEqual(wide["width"], 900)
+            self.assertEqual(wide["height"], 524)
+            capped = api.fit_viewer(3000)
+            self.assertEqual(capped["width"], 1366 - 2 * webapp.MARGIN)
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -291,6 +326,347 @@ class OpenResultTests(unittest.TestCase):
         api._work(replace(OPERATIONS["word_to_pdf"], run=fake_run), ["a.docx"], {"name": "a.pdf"})
         self.assertEqual(seen, [{"state": "running", "message": "Baixando LibreOffice… 40%", "percent": 40}])
         self.assertEqual(api.job_status(), {"state": "done", "path": "resultado.pdf"})
+
+    def test_reads_word_docx_preview_for_internal_viewer(self):
+        from docx import Document
+        from docx.shared import Inches
+        from PIL import Image
+        import docx_operations
+
+        import downloads
+
+        api = webapp.WebApi()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            img = root / "foto.png"
+            Image.new("RGB", (40, 20), (30, 90, 200)).save(img)
+
+            docx_path = root / "relatorio.docx"
+            doc = Document()
+            doc.add_heading("Título Teste", level=1)
+            p = doc.add_paragraph()
+            run = p.add_run("Negrito e <seguro>")
+            run.bold = True
+            doc.add_paragraph("Item lista", style="List Bullet")
+            table = doc.add_table(rows=2, cols=2)
+            table.cell(0, 0).merge(table.cell(0, 1))
+            table.cell(0, 0).text = "Cabeçalho Mesclado"
+            table.cell(1, 0).text = "C1"
+            table.cell(1, 1).text = "C2"
+            doc.add_picture(str(img), width=Inches(1.0))
+            doc.add_page_break()
+            doc.add_paragraph("Segunda página")
+            doc.save(str(docx_path))
+
+            with patch.object(downloads, "downloads_dir", return_value=root):
+                numbered = docx_operations.add_page_numbers(docx_path, "relatorio_num")
+
+            api._job = {"state": "done", "path": str(numbered)}
+            preview = api.read_word_html()
+            self.assertEqual(preview["page_count"], 2)
+            self.assertEqual(preview["name"], "relatorio_num.docx")
+            self.assertGreaterEqual(preview["viewer_width"], 700)
+            self.assertIn("<h1>Título Teste</h1>", preview["html"])
+            self.assertIn("Negrito e &lt;seguro&gt;", preview["html"])
+            self.assertIn('colspan="2"', preview["html"])
+            self.assertIn("data:image/png;base64,", preview["html"])
+            self.assertIn("Segunda página", preview["html"])
+            self.assertIn('<footer class="word-footer">', preview["html"])
+
+            other = root / "nao_registrado.docx"
+            other.write_bytes(docx_path.read_bytes())
+            with self.assertRaisesRegex(ValueError, "histórico"):
+                api.read_word_html(str(other))
+
+            txt = root / "nota.txt"
+            txt.write_text("oi", encoding="utf-8")
+            api._job = {"state": "done", "path": str(txt)}
+            with self.assertRaisesRegex(ValueError, r"\.docx"):
+                api.read_word_html()
+
+    def test_external_word_app_detection(self):
+        import conversions
+
+        api = webapp.WebApi()
+        with patch.object(conversions, "_has_com_progid", return_value=False), \
+                patch.object(conversions, "_has_app_path", return_value=False), \
+                patch.object(conversions.shutil, "which", return_value=None), \
+                patch.dict(conversions.os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": "", "LOCALAPPDATA": ""}):
+            self.assertFalse(api.has_external_word_app())
+
+        for progid in ("Word.Application", "KWPS.Application", "ONLYOFFICE.Document"):
+            with patch.object(conversions, "_has_com_progid", side_effect=lambda p, target=progid: p == target):
+                self.assertTrue(api.has_external_word_app())
+
+        with patch.object(conversions, "_has_com_progid", return_value=False), \
+                patch.object(conversions, "_has_app_path", return_value=False), \
+                patch.object(conversions.shutil, "which", side_effect=lambda b: "C:\\WPS\\wps.exe" if b == "wps" else None):
+            self.assertTrue(api.has_external_word_app())
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            onlyoffice = root / "ONLYOFFICE" / "DesktopEditors" / "DesktopEditors.exe"
+            onlyoffice.parent.mkdir(parents=True)
+            onlyoffice.write_bytes(b"exe")
+            with patch.object(conversions, "_has_com_progid", return_value=False), \
+                    patch.object(conversions, "_has_app_path", return_value=False), \
+                    patch.object(conversions.shutil, "which", return_value=None), \
+                    patch.dict(conversions.os.environ, {"ProgramFiles": str(root), "ProgramFiles(x86)": "", "LOCALAPPDATA": ""}):
+                self.assertTrue(api.has_external_word_app())
+
+    def test_markdown_preview_viewer_setting_and_detection(self):
+        import app_settings
+        import conversions
+        from PIL import Image
+
+        api = webapp.WebApi()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            img = root / "grafico.png"
+            Image.new("RGB", (30, 20), (10, 120, 210)).save(img)
+            md = root / "resumo.md"
+            md.write_text(
+                "# Cabeçalho **destaque**\n\n"
+                "Texto **forte**, *itálico*, ~~risco~~ e `codigo`.\n\n"
+                "> Citação com [link](https://example.com)\n\n"
+                "- Item de lista\n\n"
+                "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
+                '<div class="caixa">Conteúdo <script>alert(1)</script></div>\n'
+                "<!-- comentario html -->\n\n"
+                "```html\n<span id=\"x\">ok</span>\n```\n\n"
+                "![G](grafico.png)\n",
+                encoding="utf-8",
+            )
+
+            api._job = {"state": "done", "path": str(md)}
+            preview = api.read_markdown_html()
+            self.assertEqual(preview["name"], "resumo.md")
+            self.assertIn("<h1>Cabeçalho <strong>destaque</strong></h1>", preview["html"])
+            self.assertIn("<strong>forte</strong>", preview["html"])
+            self.assertIn("data:image/png;base64,", preview["html"])
+            self.assertGreaterEqual(preview["viewer_width"], 700)
+
+            code_html = preview["code_html"]
+            self.assertIn("tok-h-mark", code_html)
+            self.assertIn("tok-h-text", code_html)
+            self.assertIn("tok-bold", code_html)
+            self.assertIn("tok-italic", code_html)
+            self.assertIn("tok-strike", code_html)
+            self.assertIn("tok-code", code_html)
+            self.assertIn("tok-quote-mark", code_html)
+            self.assertIn("tok-list-mark", code_html)
+            self.assertIn("tok-table-sep", code_html)
+            self.assertIn("tok-html-tag", code_html)
+            self.assertIn("tok-html-attr", code_html)
+            self.assertIn("tok-html-val", code_html)
+            self.assertIn("tok-comment", code_html)
+            self.assertIn("tok-fence", code_html)
+            self.assertNotIn("<script>alert(1)</script>", code_html)
+            self.assertNotIn("<script>", code_html)
+            self.assertIn('<span class="tok-html-tag">script</span>', code_html)
+
+            with patch.dict(webapp.os.environ, {"APPDATA": temp}):
+                updated = api.set_settings({"viewer_mode": "EasyFiles"})
+                self.assertEqual(updated["settings"]["viewer_mode"], "EasyFiles")
+                self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+                with self.assertRaisesRegex(ValueError, "visualizador"):
+                    api.set_setting("viewer_mode", "Outro")
+
+        with patch.object(conversions, "_has_desktop_app", return_value=False), \
+                patch.object(conversions, "_windows_extension_progid", return_value=""):
+            self.assertFalse(api.has_external_markdown_app())
+            self.assertFalse(api.has_external_pdf_app())
+
+        with patch.object(conversions, "_has_desktop_app", return_value=False), \
+                patch.object(conversions, "_windows_extension_progid", return_value="MSEdgeHTM"):
+            self.assertFalse(api.has_external_markdown_app())
+
+        with patch.object(conversions, "_has_desktop_app", return_value=False), \
+                patch.object(conversions, "_windows_extension_progid", return_value="VSCode.md"):
+            self.assertTrue(api.has_external_markdown_app())
+
+        with patch.object(conversions, "_windows_extension_progid", return_value="MSEdgePDF"):
+            self.assertTrue(api.has_external_pdf_app())
+
+    def test_get_app_info_and_quit_callback(self):
+        from catalog import CATEGORIES, OPERATIONS
+
+        stopped = []
+        api = webapp.WebApi()
+        api.set_quit_callback(lambda: stopped.append(True))
+        window = Mock()
+        api.attach(window)
+
+        info = api.get_app_info()
+        self.assertEqual(info["name"], "EasyFiles")
+        self.assertTrue(info["version"])
+        self.assertTrue(info["last_updated"])
+        self.assertEqual(info["operations_count"], len(OPERATIONS))
+        self.assertEqual(info["categories_count"], len(CATEGORIES))
+
+        api.quit()
+        self.assertEqual(stopped, [True])
+        window.destroy.assert_called_once()
+
+    def test_rounded_window_region_and_minimize_animation(self):
+        import types
+
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn(".card.sink > :not(.accent)", css)
+        min_start = js.index("async function minimizeWindow(")
+        min_block = js[min_start : min_start + 700]
+        self.assertLess(min_block.index("await api.hide_window("), min_block.index('card.classList.remove("sink")'))
+
+        fake_handle = types.SimpleNamespace(ToInt32=lambda: 12345)
+        opacities = []
+        tops = []
+        native = types.SimpleNamespace(
+            Handle=fake_handle,
+            InvokeRequired=False,
+            _scale=1.25,
+            Visible=True,
+            _opacity=1.0,
+            _top=500,
+        )
+
+        class _Native:
+            Handle = fake_handle
+            InvokeRequired = False
+            _scale = 1.25
+            Visible = True
+
+            @property
+            def Opacity(self):
+                return native._opacity
+
+            @Opacity.setter
+            def Opacity(self, value):
+                native._opacity = value
+                opacities.append(value)
+
+            @property
+            def Top(self):
+                return native._top
+
+            @Top.setter
+            def Top(self, value):
+                native._top = value
+                tops.append(value)
+
+        win_obj = Mock()
+        win_obj.native = _Native()
+        win_obj.hide.side_effect = lambda: opacities.append("HIDDEN")
+
+        gdi32 = Mock()
+        gdi32.CreateRoundRectRgn.return_value = 999
+        user32 = Mock()
+        user32.SetWindowRgn.return_value = 1
+        fake_windll = types.SimpleNamespace(gdi32=gdi32, user32=user32)
+
+        with patch.object(webapp.ctypes, "windll", fake_windll):
+            webapp._apply_rounded_corners(win_obj, 260, 388)
+        gdi32.CreateRoundRectRgn.assert_called_once_with(0, 0, 326, 486, 30, 30)
+        user32.SetWindowRgn.assert_called_once_with(12345, 999, True)
+
+        api = webapp.WebApi()
+        api.attach(win_obj)
+        with patch.object(webapp.time, "sleep"), \
+                patch.object(webapp.app_settings, "load", return_value={"window_animation": True}):
+            api.hide_window(True)
+
+        self.assertIn("HIDDEN", opacities)
+        hide_idx = opacities.index("HIDDEN")
+        self.assertEqual(opacities[hide_idx - 1], 0.0)
+        self.assertEqual(opacities[-1], 1.0)
+        self.assertGreater(max(tops), 500)
+        self.assertEqual(tops[-1], 500)
+
+    def test_quick_viewer_eye_tile_and_powerpoint_viewer(self):
+        import io
+        from PIL import Image
+        from pptx import Presentation
+        from pptx.dml.color import RGBColor
+        from pptx.util import Inches, Pt
+
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('"eye": "f06e"', js)
+        self.assertIn('tile("Visualizar", "eye", "multi"', js)
+        self.assertIn("openQuickViewer", js)
+        self.assertIn("openPowerPointViewer", js)
+        self.assertIn("styledPlainHtml", js)
+        self.assertIn(".compare-frame.html-mode", css)
+        self.assertIn("api.has_external_powerpoint_app()", js)
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+
+        with tempfile.TemporaryDirectory() as temp:
+            prs = Presentation()
+            prs.slide_width = Inches(10)
+            prs.slide_height = Inches(5.625)
+
+            slide1 = prs.slides.add_slide(prs.slide_layouts[6])
+            bg_fill = slide1.background.fill
+            bg_fill.solid()
+            bg_fill.fore_color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+
+            box = slide1.shapes.add_textbox(Inches(1), Inches(0.8), Inches(8), Inches(1.5))
+            p = box.text_frame.paragraphs[0]
+            run = p.add_run()
+            run.text = "Apresentação EasyFiles"
+            run.font.bold = True
+            run.font.size = Pt(28)
+
+            tbl_shape = slide1.shapes.add_table(2, 2, Inches(1), Inches(2.5), Inches(5), Inches(1.5))
+            tbl_shape.table.cell(0, 0).text = "Coluna"
+            tbl_shape.table.cell(0, 1).text = "Valor"
+            tbl_shape.table.cell(1, 0).text = "Slides"
+            tbl_shape.table.cell(1, 1).text = "2"
+
+            img_buf = io.BytesIO()
+            Image.new("RGBA", (32, 32), (249, 115, 22, 255)).save(img_buf, format="PNG")
+            img_buf.seek(0)
+            slide1.shapes.add_picture(img_buf, Inches(6.5), Inches(2.5), Inches(1.5), Inches(1.5))
+            slide1.notes_slide.notes_text_frame.text = "Nota do apresentador"
+
+            slide2 = prs.slides.add_slide(prs.slide_layouts[6])
+            box2 = slide2.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(1))
+            box2.text_frame.text = "Segundo slide"
+
+            deck_path = Path(temp) / "apresentacao.pptx"
+            prs.save(deck_path)
+
+            legacy_path = Path(temp) / "antigo.ppt"
+            legacy_path.write_bytes(b"ppt")
+
+            window.create_file_dialog.return_value = [str(deck_path)]
+            picked = api.pick_viewer_file()
+            self.assertEqual(picked, str(deck_path))
+
+            preview = api.read_powerpoint_html(picked)
+            self.assertEqual(preview["name"], "apresentacao.pptx")
+            self.assertEqual(preview["page_count"], 2)
+            self.assertGreaterEqual(preview["viewer_width"], 700)
+            self.assertIn("Apresentação EasyFiles", preview["html"])
+            self.assertIn("Segundo slide", preview["html"])
+            self.assertIn("<table class=\"ppt-table\">", preview["html"])
+            self.assertIn("data:image/png;base64,", preview["html"])
+            self.assertIn("Nota do apresentador", preview["html"])
+            self.assertIn("#1E293B", preview["html"])
+            self.assertIn("Slide 1 de 2", preview["html"])
+
+            window.create_file_dialog.return_value = [str(legacy_path)]
+            picked_legacy = api.pick_viewer_file()
+            with self.assertRaisesRegex(ValueError, r"\.pptx"):
+                api.read_powerpoint_html(picked_legacy)
+
+        with patch.object(webapp.conversions, "_has_desktop_app", return_value=False):
+            self.assertFalse(api.has_external_powerpoint_app())
+        with patch.object(webapp.conversions, "_has_desktop_app", return_value=True):
+            self.assertTrue(api.has_external_powerpoint_app())
 
 
 if __name__ == "__main__":

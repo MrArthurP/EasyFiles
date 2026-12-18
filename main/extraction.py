@@ -8,10 +8,11 @@ import html as html_lib
 import io
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from downloads import output_directory, output_file, output_name, with_extension
 
@@ -97,13 +98,16 @@ def _tables_txt(tables: list[Table]) -> str:
     return "\n\n".join(blocks)
 
 
+_SHEET_TITLE_RE = re.compile(r"[\[\]:*?/\\]")
+
+
 def _workbook(tables: list[Table]) -> bytes:
     from openpyxl import Workbook
 
     workbook = Workbook()
     workbook.remove(workbook.active)
     for label, rows in tables:
-        title = re.sub(r"[\[\]:*?/\\]", " ", label)[:31]
+        title = _SHEET_TITLE_RE.sub(" ", label)[:31]
         sheet = workbook.create_sheet(title)
         for row in rows:
             sheet.append(row)
@@ -224,3 +228,203 @@ def extract_pdf_page_tables(page, pymupdf) -> list[tuple[tuple[float, float, flo
         if oriented:
             extracted.append((tuple(float(v) for v in table.bbox), oriented))
     return extracted
+
+
+_OCR_LOCK = threading.Lock()
+_OCR_ENGINE = None
+
+
+def get_ocr_engine():
+    """Return the process-wide RapidOCR engine, initializing it once lazily."""
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        if _OCR_ENGINE is None:
+            from rapidocr import RapidOCR
+
+            _OCR_ENGINE = RapidOCR(params={"Global.log_level": "warning"})
+        return _OCR_ENGINE
+
+
+def run_ocr_on_bgr(image_bgr):
+    """Run RapidOCR safely on a BGR uint8 numpy array."""
+    engine = get_ocr_engine()
+    with _OCR_LOCK:
+        return engine(image_bgr)
+
+
+def _load_ocr_bgr(source: Path):
+    import numpy as np
+
+    with Image.open(source) as raw:
+        image = ImageOps.exif_transpose(raw)
+        if image.mode in ("RGBA", "LA") or "transparency" in image.info:
+            rgba = image.convert("RGBA")
+            canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+            canvas.paste(rgba, mask=rgba.getchannel("A"))
+            rgb = canvas
+        else:
+            rgb = image.convert("RGB")
+        longest = max(rgb.size)
+        if 0 < longest < 700:
+            scale = min(2.0, 1000.0 / longest)
+            rgb = rgb.resize((round(rgb.width * scale), round(rgb.height * scale)), Image.LANCZOS)
+        return np.ascontiguousarray(np.asarray(rgb)[:, :, ::-1])
+
+
+def _ocr_boxes(source: Path) -> tuple[list[tuple[float, float, float, float, str]], object]:
+    bgr = _load_ocr_bgr(source)
+    result = run_ocr_on_bgr(bgr)
+    if result is None or result.boxes is None or result.txts is None or len(result.boxes) == 0:
+        return [], bgr
+    items: list[tuple[float, float, float, float, str]] = []
+    for box, raw_text in zip(result.boxes, result.txts):
+        text = " ".join(str(raw_text or "").split())
+        if not text:
+            continue
+        xs = [float(pt[0]) for pt in box]
+        ys = [float(pt[1]) for pt in box]
+        items.append((min(xs), min(ys), max(xs), max(ys), text))
+    return items, bgr
+
+
+def _group_ocr_rows(
+    items: list[tuple[float, float, float, float, str]],
+) -> tuple[list[list[tuple[float, float, float, float, str]]], float]:
+    if not items:
+        return [], 12.0
+    heights = sorted(max(1.0, y1 - y0) for _x0, y0, _x1, y1, _txt in items)
+    h_med = max(6.0, heights[len(heights) // 2])
+    ordered = sorted(items, key=lambda item: ((item[1] + item[3]) / 2.0, item[0]))
+
+    rows: list[list[tuple[float, float, float, float, str]]] = []
+    row_cys: list[float] = []
+    row_ys: list[tuple[float, float]] = []
+    for item in ordered:
+        x0, y0, x1, y1, _txt = item
+        cy = (y0 + y1) / 2.0
+        if rows:
+            ry0, ry1 = row_ys[-1]
+            v_overlap = max(0.0, min(y1, ry1) - max(y0, ry0))
+            min_h = max(1.0, min(y1 - y0, ry1 - ry0))
+            if abs(cy - row_cys[-1]) <= max(6.0, 0.55 * h_med) or v_overlap >= 0.35 * min_h:
+                rows[-1].append(item)
+                n = len(rows[-1])
+                row_cys[-1] = (row_cys[-1] * (n - 1) + cy) / n
+                row_ys[-1] = (min(ry0, y0), max(ry1, y1))
+                continue
+        rows.append([item])
+        row_cys.append(cy)
+        row_ys.append((y0, y1))
+
+    for row in rows:
+        row.sort(key=lambda item: item[0])
+    return rows, h_med
+
+
+def _has_vertical_separator(dark_mask, x0: int, x1: int, y0: int, y1: int) -> bool:
+    if x1 - x0 < 2 or y1 - y0 < 6:
+        return False
+    band = dark_mask[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)]
+    if band.size == 0:
+        return False
+    return bool(band.mean(axis=0).max() >= 0.65)
+
+
+def _ocr_rows_to_table(
+    rows: list[list[tuple[float, float, float, float, str]]],
+    h_med: float,
+    bgr,
+) -> list[list[str]]:
+    if not rows:
+        return []
+    gray = bgr.mean(axis=2)
+    dark_mask = gray < 185
+
+    merged_rows: list[list[tuple[float, float, float, float, str]]] = []
+    merge_gap = max(8.0, 0.75 * h_med)
+    for row in rows:
+        merged: list[tuple[float, float, float, float, str]] = [row[0]]
+        for x0, y0, x1, y1, txt in row[1:]:
+            px0, py0, px1, py1, ptxt = merged[-1]
+            if (x0 - px1) <= merge_gap and not _has_vertical_separator(
+                dark_mask, int(px1), int(x0), int(min(py0, y0)), int(max(py1, y1)),
+            ):
+                merged[-1] = (px0, min(py0, y0), max(px1, x1), max(py1, y1), f"{ptxt} {txt}")
+            else:
+                merged.append((x0, y0, x1, y1, txt))
+        merged_rows.append(merged)
+
+    multi_indices = [idx for idx, row in enumerate(merged_rows) if len(row) >= 2]
+    if len(multi_indices) < 2:
+        return []
+
+    max_cells = max(len(merged_rows[idx]) for idx in multi_indices)
+    seed_rows = [merged_rows[idx] for idx in multi_indices if len(merged_rows[idx]) >= max(2, max_cells - 1)]
+    seed_spans = sorted((x0, x1) for row in seed_rows for x0, _y0, x1, _y1, _txt in row)
+    columns: list[list[float]] = []
+    for sx0, sx1 in seed_spans:
+        for col in columns:
+            overlap = min(col[1], sx1) - max(col[0], sx0)
+            if overlap > 2.0:
+                col[0] = min(col[0], sx0)
+                col[1] = max(col[1], sx1)
+                break
+        else:
+            columns.append([sx0, sx1])
+    columns.sort(key=lambda col: col[0])
+    if len(columns) < 2:
+        return []
+
+    start_row, end_row = multi_indices[0], multi_indices[-1]
+    grid: list[list[str]] = []
+    for row in merged_rows[start_row : end_row + 1]:
+        cells = [""] * len(columns)
+        for x0, _y0, x1, _y1, txt in row:
+            cx = (x0 + x1) / 2.0
+            overlaps = [max(0.0, min(x1, c1) - max(x0, c0)) for c0, c1 in columns]
+            best_overlap = max(overlaps)
+            if best_overlap > 0:
+                col_idx = overlaps.index(best_overlap)
+            else:
+                col_idx = min(range(len(columns)), key=lambda i: abs(((columns[i][0] + columns[i][1]) / 2.0) - cx))
+            cells[col_idx] = f"{cells[col_idx]} {txt}".strip() if cells[col_idx] else txt
+        if any(cells):
+            grid.append(cells)
+
+    if len(grid) < 2:
+        return []
+    keep_cols = [c for c in range(len(columns)) if any(row[c] for row in grid)]
+    if len(keep_cols) < 2:
+        return []
+    return [[row[c] for c in keep_cols] for row in grid]
+
+
+def extract_image_text(source: Path, output_name: str) -> Path:
+    """Extract text from an image file using RapidOCR and save it as UTF-8 .txt."""
+    items, _bgr = _ocr_boxes(source)
+    if not items:
+        raise ValueError("nenhum texto foi encontrado na imagem")
+    rows, h_med = _group_ocr_rows(items)
+    lines: list[str] = []
+    for row in rows:
+        parts = [row[0][4]]
+        px1 = row[0][2]
+        for x0, _y0, x1, _y1, txt in row[1:]:
+            sep = "  " if (x0 - px1) > max(12.0, 1.5 * h_med) else " "
+            parts.append(f"{sep}{txt}")
+            px1 = x1
+        lines.append("".join(parts))
+    with output_file(with_extension(output_name, ".txt")) as (output, file):
+        file.write("\n".join(lines).encode("utf-8"))
+    return output
+
+
+def extract_image_tables(source: Path, output_name: str, fmt: str) -> Path:
+    """Extract a structured table from an image via OCR spatial clustering."""
+    if fmt not in TABLE_FORMATS:
+        raise ValueError(f"formato inválido: {fmt}")
+    items, bgr = _ocr_boxes(source)
+    rows, h_med = _group_ocr_rows(items)
+    grid = _ocr_rows_to_table(rows, h_med, bgr)
+    tables: list[Table] = [("Tabela 1", grid)] if grid else []
+    return save_tables(tables, output_name, fmt)

@@ -251,6 +251,9 @@ def _merge_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int, str]
     return merged
 
 
+_NON_DIGIT_RE = re.compile(r"\D")
+
+
 def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: bool = True) -> list[tuple[int, int, str]]:
     """Return merged `(start_char, end_char, category)` spans detected via regex + spaCy NLP."""
     selected = set(entities)
@@ -262,7 +265,7 @@ def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: b
     if "cpf" in selected:
         for match in _CPF_RE.finditer(text):
             raw = match.group(1)
-            digits = re.sub(r"\D", "", raw)
+            digits = _NON_DIGIT_RE.sub("", raw)
             prefix = text[max(0, match.start() - 48):match.start()].casefold()
             has_label = "cpf" in prefix
             has_mask = "." in raw and "-" in raw
@@ -272,7 +275,7 @@ def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: b
     if "cnpj" in selected:
         for match in _CNPJ_RE.finditer(text):
             raw = match.group(1)
-            digits = re.sub(r"\D", "", raw)
+            digits = _NON_DIGIT_RE.sub("", raw)
             if not _valid_cnpj(digits):
                 continue
             prefix = text[max(0, match.start() - 32):match.start()].casefold()
@@ -318,7 +321,7 @@ def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: b
 
     if "financial" in selected:
         for match in _CARD_RE.finditer(text):
-            digits = re.sub(r"\D", "", match.group(1))
+            digits = _NON_DIGIT_RE.sub("", match.group(1))
             if _valid_luhn(digits):
                 spans.append((match.start(1), match.end(1), "financial"))
         for match in _BANK_CONTEXT_RE.finditer(text):

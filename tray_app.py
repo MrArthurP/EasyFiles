@@ -61,6 +61,7 @@ def main() -> None:
     api = WebApi()
     create_window(api)
     icon = pystray.Icon("EasyFiles", make_icon(), "EasyFiles", build_menu(api))
+    api.set_quit_callback(icon.stop)
     threading.Thread(target=icon.run, daemon=True).start()
     webview.start()  # runs the GUI loop on the main thread until the window is destroyed (Sair)
 

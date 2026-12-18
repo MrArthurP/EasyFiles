@@ -88,6 +88,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(OPERATIONS["pdf_tables"].icon, "file-pdf")
         self.assertEqual(OPERATIONS["word_tables"].icon, "file-word")
         self.assertEqual(OPERATIONS["powerpoint_tables"].icon, "file-powerpoint")
+        self.assertEqual(OPERATIONS["image_tables"].icon, "file-image")
         text_group = next(g for g in extract.groups if g.id == "text")
         self.assertEqual(
             dict(text_group.op_icons),
@@ -95,6 +96,7 @@ class CatalogTests(unittest.TestCase):
                 "extract_text": "file-pdf",
                 "word_extract_text": "file-word",
                 "powerpoint_extract_text": "file-powerpoint",
+                "image_extract_text": "file-image",
             },
         )
 

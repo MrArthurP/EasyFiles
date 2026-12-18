@@ -12,6 +12,7 @@ from typing import Callable
 
 import conversions
 import docx_operations
+import extraction
 import operations
 import pptx_operations
 from downloads import output_name
@@ -396,6 +397,14 @@ def _powerpoint_images(paths: list[Path], values: dict[str, str]) -> Path:
     return pptx_operations.extract_images(paths[0], _name(values["folder"]), values["format"])
 
 
+def _image_tables(paths: list[Path], values: dict[str, str]) -> Path:
+    return extraction.extract_image_tables(paths[0], _name(values["name"]), values["format"])
+
+
+def _image_extract_text(paths: list[Path], values: dict[str, str]) -> Path:
+    return extraction.extract_image_text(paths[0], _name(values["name"]))
+
+
 def _pdf_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.pdf_to_markdown(paths[0], _name(values["name"]))
 
@@ -718,6 +727,10 @@ _OPERATION_LIST = (
         (TABLE_FORMAT, TABLE_NAME), _powerpoint_tables,
     ),
     Operation(
+        "image_tables", "Extrair tabelas de imagem", "file-image", "multi", Pick(False, IMAGE_TYPES),
+        (TABLE_FORMAT, TABLE_NAME), _image_tables,
+    ),
+    Operation(
         "pdf_images", "Extrair imagens do PDF", "file-pdf", "pdf", Pick(False, PDF_TYPES),
         (IMAGE_FORMAT, PAGES, IMAGE_FOLDER), _pdf_images,
     ),
@@ -786,6 +799,10 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _powerpoint_extract_text,
     ),
     Operation(
+        "image_extract_text", "Extrair texto de imagem", "file-image", "multi", Pick(False, IMAGE_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _image_extract_text,
+    ),
+    Operation(
         "powerpoint_remove_notes", "Remover notas", "eraser", "powerpoint", Pick(False, PPTX_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_notas.pptx"),), _powerpoint_remove_notes,
     ),
@@ -819,15 +836,16 @@ CATEGORIES: tuple[Category, ...] = (
         )),
     )),
     Category("extract", "Extrair", "box-open", "multi", (
-        Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables")),
+        Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables", "image_tables")),
         Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images")),
         Group(
             "text", "Texto", "file-lines",
-            ("extract_text", "word_extract_text", "powerpoint_extract_text"),
+            ("extract_text", "word_extract_text", "powerpoint_extract_text", "image_extract_text"),
             op_icons=(
                 ("extract_text", "file-pdf"),
                 ("word_extract_text", "file-word"),
                 ("powerpoint_extract_text", "file-powerpoint"),
+                ("image_extract_text", "file-image"),
             ),
         ),
     )),

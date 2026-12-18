@@ -105,13 +105,16 @@ select {
   height: 100vh;
 }
 
-.card.rise {
-  animation: rise 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+.card.rise > :not(.accent) {
+  animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
 .card.sink {
-  animation: sink 0.28s cubic-bezier(0.4, 0, 0.8, 1) both;
   pointer-events: none;
+}
+
+.card.sink > :not(.accent) {
+  animation: sink 0.16s cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 .accent {
@@ -363,6 +366,10 @@ select {
 
 .setting-group .row {
   border-bottom: 0;
+}
+
+.viewer-setting-group .segmented {
+  margin-bottom: 12px;
 }
 
 .size-controls {
@@ -1115,6 +1122,10 @@ select {
   background: var(--field);
 }
 
+.compare-frame.html-mode {
+  background: #FFFFFF;
+}
+
 .legend-add {
   color: #4ADE80;
   font-weight: 600;
@@ -1544,7 +1555,7 @@ select {
 
 @keyframes rise {
   from {
-    transform: translateY(40px);
+    transform: translateY(10px);
     opacity: 0;
   }
   to {
@@ -1559,8 +1570,8 @@ select {
     opacity: 1;
   }
   to {
-    transform: translateY(40px);
-    opacity: 0;
+    transform: translateY(8px);
+    opacity: 0.72;
   }
 }
 
@@ -1593,7 +1604,9 @@ select {
 /* ----- settings switches (body classes set from the Configurações screen) ----- */
 
 .no-window-anim .card.rise,
-.no-window-anim .card.sink {
+.no-window-anim .card.sink,
+.no-window-anim .card.rise > :not(.accent),
+.no-window-anim .card.sink > :not(.accent) {
   animation: none;
 }
 
@@ -1604,4 +1617,129 @@ select {
 .no-hover-anim .tile-hit:hover .tile-card,
 .no-hover-anim .tile-hit:focus-visible .tile-card {
   transform: none;
+}
+
+/* ----- minimize context menu & about screen ----- */
+
+.min-menu {
+  position: absolute;
+  top: 46px;
+  right: 12px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 154px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #252730;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  animation: menu-drop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes menu-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.min-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: 12.5px "Segoe UI", system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.min-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.min-menu-item.danger {
+  color: #FCA5A5;
+}
+
+.min-menu-item.danger:hover {
+  background: rgba(229, 72, 77, 0.18);
+  color: #FECACA;
+}
+
+.min-menu-icon {
+  width: 14px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 2px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.about-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  flex: none;
+}
+
+.about-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.about-title {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.about-subtitle {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.about-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.about-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.about-row:last-child {
+  border-bottom: 0;
+}
+
+.about-key {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.about-val {
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-word;
 }

@@ -37,6 +37,14 @@ class AppSettingsTests(unittest.TestCase):
             app_settings.save({"text_size": True})
             self.assertEqual(app_settings.load()["text_size"], app_settings.DEFAULT_TEXT_SIZE)
 
+    def test_viewer_mode_is_validated(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            self.assertEqual(app_settings.load()["viewer_mode"], "Apps locais")
+            app_settings.save({"viewer_mode": "EasyFiles"})
+            self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+            app_settings.save({"viewer_mode": "invalido"})
+            self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+
     def test_corrupt_file_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
             path = app_settings.settings_path()

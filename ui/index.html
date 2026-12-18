@@ -17,9 +17,19 @@
       <h1 id="title" class="title">EasyFiles</h1>
       <div class="bar-side end">
         <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
-        <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar"></button>
+        <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar (clique direito: opções)"></button>
       </div>
     </header>
+    <div id="minimize-menu" class="min-menu hidden" role="menu" aria-label="Opções do EasyFiles">
+      <button id="menu-about-btn" class="min-menu-item" type="button" role="menuitem">
+        <span id="menu-about-icon" class="fa min-menu-icon"></span>
+        <span>Informações</span>
+      </button>
+      <button id="menu-quit-btn" class="min-menu-item danger" type="button" role="menuitem">
+        <span id="menu-quit-icon" class="fa min-menu-icon"></span>
+        <span>Fechar EasyFiles</span>
+      </button>
+    </div>
     <div id="navigation-depth" class="navigation-depth" aria-label="Nível de navegação"></div>
 
     <section id="view-main" class="view">
@@ -33,6 +43,17 @@
     <section id="view-history" class="view hidden">
       <p id="history-error" class="error" role="alert"></p>
       <div id="history-list" class="list"></div>
+    </section>
+
+    <section id="view-about" class="view hidden">
+      <div class="about-hero">
+        <img class="about-logo" src="../assets/EF.png" alt="EasyFiles">
+        <div class="about-head">
+          <strong id="about-title" class="about-title">EasyFiles</strong>
+          <span id="about-subtitle" class="about-subtitle">Ferramentas locais de PDF, Office, Markdown e Imagens</span>
+        </div>
+      </div>
+      <div id="about-list" class="about-list"></div>
     </section>
 
     <section id="view-settings" class="view hidden">
@@ -73,6 +94,15 @@
           <div class="text-preview-slot" title="Pré-visualização do texto">
             <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
           </div>
+        </div>
+      </div>
+      <div class="setting-group viewer-setting-group">
+        <div class="row">
+          <span class="label">Abrir arquivos via</span>
+        </div>
+        <div id="viewer-mode-segmented" class="segmented" role="group" aria-label="Modo de visualização">
+          <button type="button" class="seg-btn" data-viewer-mode="Apps locais">Apps locais</button>
+          <button type="button" class="seg-btn" data-viewer-mode="EasyFiles">EasyFiles</button>
         </div>
       </div>
       <div class="row column">
@@ -228,6 +258,59 @@
         <div class="actions">
           <button id="compare-back" class="btn ghost" type="button">Voltar</button>
           <button id="compare-close" class="btn primary" type="button">Fechar</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-word-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <span id="word-page-label" class="viewer-page-label">1 página</span>
+        <div id="md-mode-tabs" class="viewer-tools hidden" role="group" aria-label="Modo de visualização Markdown">
+          <button id="md-tab-preview" class="tool-btn active" type="button" data-md-tab="preview">Visual</button>
+          <button id="md-tab-code" class="tool-btn" type="button" data-md-tab="code">Código</button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="word-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="word-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="word-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+      </div>
+      <div class="compare-stage">
+        <iframe id="word-frame" class="compare-frame" title="Visualização do Word" sandbox=""></iframe>
+      </div>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Role para ler • Use os botões de zoom para ampliar ou reduzir</span>
+        <div class="actions">
+          <button id="word-back" class="btn ghost" type="button">Voltar</button>
+          <button id="word-close" class="btn primary" type="button">Fechar</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-pdf-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-nav">
+          <button id="pdf-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
+          <span id="pdf-page-label" class="viewer-page-label">Página 1 / 1</span>
+          <button id="pdf-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="pdf-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="pdf-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="pdf-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+      </div>
+      <div id="pdf-stage" class="viewer-stage">
+        <div id="pdf-page" class="viewer-page">
+          <img id="pdf-img" class="viewer-img" alt="Página do PDF" draggable="false">
+        </div>
+      </div>
+      <p id="pdf-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Ctrl+scroll: zoom • Scroll ou Ctrl+Esq: mover • Setas: trocar página</span>
+        <div class="actions">
+          <button id="pdf-back" class="btn ghost" type="button">Voltar</button>
+          <button id="pdf-close" class="btn primary" type="button">Fechar</button>
         </div>
       </div>
     </section>
