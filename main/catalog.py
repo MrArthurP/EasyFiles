@@ -15,7 +15,17 @@ import operations
 import pptx_operations
 from downloads import output_name
 from extraction import IMAGE_FORMATS, TABLE_FORMATS
-from operations import DEFAULT_SIGNATURE_FONT, SIGNATURE_FONTS, SIGNATURE_POSITIONS
+from operations import (
+    DEFAULT_NUMBER_FONT,
+    DEFAULT_SIGNATURE_FONT,
+    DEFAULT_WATERMARK_FONT,
+    PAGE_NUMBER_POSITIONS,
+    SIGNATURE_FONTS,
+    SIGNATURE_POSITIONS,
+    TEXT_FONTS,
+    WATERMARK_PATTERNS,
+    WATERMARK_POSITIONS,
+)
 
 # Pages syntax shown by the "?" button next to the pages field.
 PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = todas as páginas"
@@ -130,13 +140,35 @@ def _protect(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _watermark(paths: list[Path], values: dict[str, str]) -> Path:
-    if not values["text"].strip():
+    image_raw = (values.get("image_path") or "").strip()
+    image_path = Path(image_raw) if image_raw else None
+    text = values.get("text", "")
+    if image_path is None and not text.strip():
         raise ValueError("informe o texto da marca d'água")
-    return operations.add_watermark(paths[0], _name(values["name"]), values["text"], values["pages"])
+    return operations.add_watermark(
+        paths[0],
+        _name(values["name"]),
+        text,
+        values.get("pages", ""),
+        pattern=values.get("pattern") or WATERMARK_PATTERNS[0],
+        position=values.get("position") or WATERMARK_POSITIONS[0],
+        font_name=values.get("font") or DEFAULT_WATERMARK_FONT,
+        font_size=int(values.get("size") or 36),
+        opacity=int(values.get("opacity") or 35),
+        image_path=image_path,
+        image_scale=int(values.get("image_scale") or 40),
+    )
 
 
 def _page_numbers(paths: list[Path], values: dict[str, str]) -> Path:
-    return operations.add_page_numbers(paths[0], _name(values["name"]), values["pages"])
+    return operations.add_page_numbers(
+        paths[0],
+        _name(values["name"]),
+        values.get("pages", ""),
+        position=values.get("position") or PAGE_NUMBER_POSITIONS[0],
+        font_name=values.get("font") or DEFAULT_NUMBER_FONT,
+        font_size=int(values.get("size") or 10),
+    )
 
 
 def _pdf_to_png(paths: list[Path], values: dict[str, str]) -> Path:
@@ -164,7 +196,13 @@ def _word_extract_text(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _word_page_numbers(paths: list[Path], values: dict[str, str]) -> Path:
-    return docx_operations.add_page_numbers(paths[0], _name(values["name"]))
+    return docx_operations.add_page_numbers(
+        paths[0],
+        _name(values["name"]),
+        position=values.get("position") or PAGE_NUMBER_POSITIONS[0],
+        font_name=values.get("font") or DEFAULT_NUMBER_FONT,
+        font_size=int(values.get("size") or 10),
+    )
 
 
 def _powerpoint_replace(paths: list[Path], values: dict[str, str]) -> Path:
@@ -457,6 +495,11 @@ _OPERATION_LIST = (
         "watermark", "Marca d'água", "droplet", "pdf", Pick(False, PDF_TYPES),
         (
             Field("text", "Texto da marca d'água", "text", "CONFIDENCIAL"),
+            Field("font", "Fonte", "choice", DEFAULT_WATERMARK_FONT, tuple(TEXT_FONTS)),
+            Field("pattern", "Padrão", "choice", WATERMARK_PATTERNS[0], WATERMARK_PATTERNS),
+            Field("position", "Localização", "choice", WATERMARK_POSITIONS[0], WATERMARK_POSITIONS),
+            Field("size", "Tamanho", "text", "36"),
+            Field("opacity", "Opacidade", "text", "35"),
             PAGES,
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_marca.pdf"),
         ),
@@ -464,7 +507,14 @@ _OPERATION_LIST = (
     ),
     Operation(
         "page_numbers", "Numerar páginas", "list-ol", "pdf", Pick(False, PDF_TYPES),
-        (PAGES, Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.pdf")), _page_numbers,
+        (
+            Field("position", "Localização", "choice", PAGE_NUMBER_POSITIONS[0], PAGE_NUMBER_POSITIONS),
+            Field("font", "Fonte", "choice", DEFAULT_NUMBER_FONT, tuple(TEXT_FONTS)),
+            Field("size", "Tamanho", "text", "10"),
+            PAGES,
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.pdf"),
+        ),
+        _page_numbers,
     ),
     Operation(
         "pdf_tables", "Extrair tabelas do PDF", "table", "pdf", Pick(False, PDF_TYPES),
@@ -517,7 +567,13 @@ _OPERATION_LIST = (
     ),
     Operation(
         "word_page_numbers", "Numerar páginas", "list-ol", "word", Pick(False, DOCX_TYPES),
-        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.docx"),), _word_page_numbers,
+        (
+            Field("position", "Localização", "choice", PAGE_NUMBER_POSITIONS[0], PAGE_NUMBER_POSITIONS),
+            Field("font", "Fonte", "choice", DEFAULT_NUMBER_FONT, tuple(TEXT_FONTS)),
+            Field("size", "Tamanho", "text", "10"),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_numerado.docx"),
+        ),
+        _word_page_numbers,
     ),
     Operation(
         "word_to_pdf", "Word para PDF", "file-word", "word", Pick(False, WORD_TYPES),

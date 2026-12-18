@@ -79,7 +79,9 @@ let typeTimer = null;
 let iconSizeTimer = null;
 let iconSizeBounds = { min: 48, max: 96, default: DEFAULT_ICON_SIZE };
 let signatureFonts = {};
+let textFonts = {};
 let signState = null;
+let watermarkState = null;
 let viewerDrag = null;
 let compareReturnView = "result";
 
@@ -233,7 +235,7 @@ function goBack() {
     exitSignViewer();
   } else if (state.view === "compare-viewer") {
     exitCompareViewer();
-  } else if (state.view === "form") {
+  } else if (state.view === "form" || state.view === "result") {
     returnTo();
   } else if (state.view === "category" && state.group && state.category.groups.length > 1) {
     openCategory(state.category);
@@ -277,6 +279,14 @@ function renderForm(op, paths, fields) {
 
   if (op.id === "sign") {
     renderSignForm(box, fields);
+    return;
+  }
+  if (op.id === "page_numbers" || op.id === "word_page_numbers") {
+    renderPageNumbersForm(box, fields);
+    return;
+  }
+  if (op.id === "watermark") {
+    renderWatermarkForm(box, fields);
     return;
   }
 
@@ -369,6 +379,358 @@ function makeSegmented(labelText, options, current, onChange) {
   return wrapper;
 }
 
+function makeRangeField(labelText, key, min, max, initial, unit, onInput) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "field";
+  const labelRow = document.createElement("div");
+  labelRow.className = "field-label field-label-split";
+  const label = document.createElement("span");
+  label.textContent = labelText;
+  const readout = document.createElement("span");
+  readout.className = "range-value";
+  readout.textContent = `${initial}${unit}`;
+  labelRow.append(label, readout);
+
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.className = "size-slider";
+  slider.min = String(min);
+  slider.max = String(max);
+  slider.step = "1";
+  slider.value = String(initial);
+  if (key) slider.dataset.key = key;
+  slider.addEventListener("input", () => {
+    readout.textContent = `${slider.value}${unit}`;
+    onInput(Number(slider.value));
+  });
+
+  wrapper.append(labelRow, slider);
+  return { wrapper, slider, readout };
+}
+
+function makeMiniPage() {
+  const stage = document.createElement("div");
+  stage.className = "mini-preview-stage";
+  const page = document.createElement("div");
+  page.className = "mini-page";
+  const lines = document.createElement("div");
+  lines.className = "mini-lines";
+  for (let i = 0; i < 6; i++) {
+    lines.append(document.createElement("span"));
+  }
+  const overlay = document.createElement("div");
+  overlay.className = "mini-overlay";
+  page.append(lines, overlay);
+  stage.append(page);
+  return { stage, page, overlay };
+}
+
+function buildPngPicker(labelText, onPick) {
+  const pngField = document.createElement("div");
+  pngField.className = "field";
+  const pngLabelRow = document.createElement("div");
+  pngLabelRow.className = "field-label";
+  const pngLabel = document.createElement("span");
+  pngLabel.textContent = labelText;
+  pngLabelRow.append(pngLabel);
+  pngField.append(pngLabelRow);
+
+  const pickerRow = document.createElement("div");
+  pickerRow.className = "png-picker";
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.className = "btn ghost";
+  pickBtn.textContent = "Escolher PNG…";
+  const pngName = document.createElement("span");
+  pngName.className = "png-name";
+  pngName.textContent = "Nenhum arquivo";
+  const thumbWrap = document.createElement("div");
+  thumbWrap.className = "png-thumb-wrap hidden";
+  const thumbImg = document.createElement("img");
+  thumbImg.alt = "Pré-visualização PNG";
+  thumbWrap.append(thumbImg);
+
+  pickBtn.addEventListener("click", async () => {
+    const picked = await api.pick_png_image();
+    if (!picked || !picked.path) return;
+    pngName.textContent = picked.name;
+    thumbImg.onload = () => {
+      const ratio = thumbImg.naturalHeight > 0 ? thumbImg.naturalWidth / thumbImg.naturalHeight : 2.5;
+      onPick(picked, ratio);
+    };
+    thumbImg.src = picked.preview;
+    thumbWrap.classList.remove("hidden");
+  });
+  pickerRow.append(pickBtn, pngName);
+  pngField.append(pickerRow, thumbWrap);
+  return pngField;
+}
+
+function renderPageNumbersForm(box, fields) {
+  const map = Object.fromEntries(fields.map((f) => [f.key, f]));
+  const posField = buildFieldElement(map.position);
+  const fontField = buildFieldElement(map.font);
+  const posSelect = posField.querySelector("select");
+  const fontSelect = fontField.querySelector("select");
+  let currentSize = Number(map.size ? map.size.value : 10) || 10;
+
+  const { stage, overlay } = makeMiniPage();
+  const numEl = document.createElement("span");
+  numEl.className = "mini-page-num";
+  numEl.textContent = "1";
+  overlay.append(numEl);
+
+  const updatePreview = () => {
+    const pos = posSelect.value;
+    const spec = textFonts[fontSelect.value] || { css: "sans-serif", weight: "400" };
+    numEl.style.fontFamily = spec.css;
+    numEl.style.fontWeight = spec.weight || "400";
+    numEl.style.fontSize = `${Math.max(6, Math.round(currentSize * 0.55))}px`;
+    numEl.style.top = pos.startsWith("Superior") ? "6px" : "auto";
+    numEl.style.bottom = pos.startsWith("Inferior") ? "6px" : "auto";
+    if (pos.endsWith("esquerda")) {
+      numEl.style.left = "8px";
+      numEl.style.right = "auto";
+      numEl.style.transform = "none";
+    } else if (pos.endsWith("direita")) {
+      numEl.style.right = "8px";
+      numEl.style.left = "auto";
+      numEl.style.transform = "none";
+    } else {
+      numEl.style.left = "50%";
+      numEl.style.right = "auto";
+      numEl.style.transform = "translateX(-50%)";
+    }
+  };
+
+  const sizeRange = makeRangeField("Tamanho da fonte", "size", 8, 24, currentSize, " pt", (val) => {
+    currentSize = val;
+    updatePreview();
+  });
+  posSelect.addEventListener("change", updatePreview);
+  fontSelect.addEventListener("change", updatePreview);
+
+  box.append(posField, fontField, sizeRange.wrapper, stage);
+  if (map.pages) box.append(buildFieldElement(map.pages));
+  box.append(buildFieldElement(map.name));
+  updatePreview();
+}
+
+function renderWatermarkForm(box, fields) {
+  const map = Object.fromEntries(fields.map((f) => [f.key, f]));
+  watermarkState = {
+    source: "Texto",
+    text: map.text ? map.text.value : "CONFIDENCIAL",
+    font: map.font ? map.font.value : "Arial Negrito",
+    pattern: map.pattern ? map.pattern.value : "Diagonal (centro)",
+    position: map.position ? map.position.value : "Centro",
+    fontSize: Number(map.size ? map.size.value : 36) || 36,
+    imageScale: 40,
+    opacity: Number(map.opacity ? map.opacity.value : 35) || 35,
+    imagePath: "",
+    imagePreview: "",
+    pages: map.pages ? map.pages.value : "",
+    name: map.name ? map.name.value : "",
+  };
+
+  const textGroup = document.createElement("div");
+  const pngGroup = document.createElement("div");
+  const textField = buildFieldElement(map.text);
+  const textInput = textField.querySelector("input");
+  const fontField = buildFieldElement(map.font);
+  const fontSelect = fontField.querySelector("select");
+  textGroup.append(textField, fontField);
+
+  const pngField = buildPngPicker("Imagem PNG da marca d'água", (picked) => {
+    watermarkState.imagePath = picked.path;
+    watermarkState.imagePreview = picked.preview;
+    updatePreview();
+  });
+  pngGroup.append(pngField);
+
+  const patternField = buildFieldElement(map.pattern);
+  const patternSelect = patternField.querySelector("select");
+  const posField = buildFieldElement(map.position);
+  const posSelect = posField.querySelector("select");
+
+  const textSizeRange = makeRangeField("Tamanho do texto", null, 12, 96, watermarkState.fontSize, " pt", (val) => {
+    watermarkState.fontSize = val;
+    updatePreview();
+  });
+  const imageSizeRange = makeRangeField("Tamanho da imagem", null, 15, 95, watermarkState.imageScale, "%", (val) => {
+    watermarkState.imageScale = val;
+    updatePreview();
+  });
+  const opacityRange = makeRangeField("Opacidade", null, 10, 90, watermarkState.opacity, "%", (val) => {
+    watermarkState.opacity = val;
+    updatePreview();
+  });
+
+  const { stage, overlay } = makeMiniPage();
+
+  const placeInMini = (el, position) => {
+    el.style.left = "50%";
+    el.style.top = "50%";
+    el.style.transform = "translate(-50%, -50%)";
+    if (position === "Centro") return;
+    el.style.top = position.startsWith("Superior") ? "10px" : "auto";
+    el.style.bottom = position.startsWith("Inferior") ? "10px" : "auto";
+    if (position.endsWith("esquerda")) {
+      el.style.left = "8px";
+      el.style.transform = "none";
+    } else if (position.endsWith("direita")) {
+      el.style.left = "auto";
+      el.style.right = "8px";
+      el.style.transform = "none";
+    } else {
+      el.style.left = "50%";
+      el.style.transform = "translateX(-50%)";
+    }
+  };
+
+  const updatePreview = () => {
+    const isPng = watermarkState.source === "Imagem PNG";
+    const isFixed = watermarkState.pattern === "Posição fixa";
+    const isFill = watermarkState.pattern === "Preencher página inteira";
+    textGroup.classList.toggle("hidden", isPng);
+    pngGroup.classList.toggle("hidden", !isPng);
+    posField.classList.toggle("hidden", !isFixed);
+    textSizeRange.wrapper.classList.toggle("hidden", isPng || isFill);
+    imageSizeRange.wrapper.classList.toggle("hidden", !isPng || isFill);
+
+    overlay.replaceChildren();
+    overlay.style.opacity = String(watermarkState.opacity / 100);
+    const spec = textFonts[watermarkState.font] || { css: "sans-serif", weight: "700" };
+    const text = watermarkState.text.trim() || "MARCA";
+
+    const makeItem = (fontSizePx, imgWidthPx) => {
+      if (isPng && watermarkState.imagePreview) {
+        const img = document.createElement("img");
+        img.className = "mini-wm-img";
+        img.src = watermarkState.imagePreview;
+        img.style.width = `${imgWidthPx}px`;
+        img.style.height = "auto";
+        return img;
+      }
+      const span = document.createElement("span");
+      span.textContent = isPng ? "PNG" : text;
+      span.style.fontFamily = spec.css;
+      span.style.fontWeight = spec.weight || "700";
+      span.style.fontSize = `${fontSizePx}px`;
+      return span;
+    };
+
+    if (watermarkState.pattern === "Grade (repetida)") {
+      const grid = document.createElement("div");
+      grid.className = "mini-wm-grid";
+      const fs = Math.max(5, Math.round(watermarkState.fontSize * 0.14));
+      const iw = Math.max(12, Math.round(watermarkState.imageScale * 0.25));
+      for (let i = 0; i < 12; i++) {
+        const cell = makeItem(fs, iw);
+        cell.classList.add("mini-wm-grid-cell");
+        grid.append(cell);
+      }
+      overlay.append(grid);
+    } else if (isFill) {
+      const item = makeItem(Math.max(11, Math.min(20, Math.round(130 / Math.max(4, text.length)))), 82);
+      item.classList.add("mini-wm-item");
+      item.style.left = "50%";
+      item.style.top = "50%";
+      item.style.transform = isPng ? "translate(-50%, -50%)" : "translate(-50%, -50%) rotate(-52deg)";
+      if (isPng && watermarkState.imagePreview) {
+        item.style.maxWidth = "86px";
+        item.style.maxHeight = "120px";
+      }
+      overlay.append(item);
+    } else if (isFixed) {
+      const item = makeItem(Math.max(6, Math.round(watermarkState.fontSize * 0.22)), Math.max(14, Math.round(watermarkState.imageScale * 0.72)));
+      item.classList.add("mini-wm-item");
+      placeInMini(item, watermarkState.position);
+      overlay.append(item);
+    } else {
+      const item = makeItem(Math.max(7, Math.round(watermarkState.fontSize * 0.24)), Math.max(16, Math.round(watermarkState.imageScale * 0.78)));
+      item.classList.add("mini-wm-item");
+      item.style.left = "50%";
+      item.style.top = "50%";
+      item.style.transform = "translate(-50%, -50%) rotate(-45deg)";
+      overlay.append(item);
+    }
+  };
+
+  textInput.addEventListener("input", () => {
+    watermarkState.text = textInput.value;
+    updatePreview();
+  });
+  fontSelect.addEventListener("change", () => {
+    watermarkState.font = fontSelect.value;
+    updatePreview();
+  });
+  patternSelect.addEventListener("change", () => {
+    watermarkState.pattern = patternSelect.value;
+    updatePreview();
+  });
+  posSelect.addEventListener("change", () => {
+    watermarkState.position = posSelect.value;
+    updatePreview();
+  });
+
+  const pagesField = buildFieldElement(map.pages);
+  pagesField.querySelector("input").addEventListener("input", (e) => {
+    watermarkState.pages = e.target.value;
+  });
+  const nameField = buildFieldElement(map.name);
+  nameField.querySelector("input").addEventListener("input", (e) => {
+    watermarkState.name = e.target.value;
+  });
+
+  box.append(
+    makeSegmented("Tipo da marca d'água", ["Texto", "Imagem PNG"], watermarkState.source, (source) => {
+      watermarkState.source = source;
+      updatePreview();
+    }),
+    textGroup,
+    pngGroup,
+    patternField,
+    posField,
+    textSizeRange.wrapper,
+    imageSizeRange.wrapper,
+    opacityRange.wrapper,
+    stage,
+    pagesField,
+    nameField,
+  );
+  updatePreview();
+}
+
+function submitWatermarkForm() {
+  $("error").textContent = "";
+  const isPng = watermarkState.source === "Imagem PNG";
+  if (!isPng && !watermarkState.text.trim()) {
+    $("error").textContent = "Informe o texto da marca d'água.";
+    return;
+  }
+  if (isPng && !watermarkState.imagePath) {
+    $("error").textContent = "Escolha uma imagem PNG para a marca d'água.";
+    return;
+  }
+  if (!watermarkState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  runOperation({
+    text: isPng ? "" : watermarkState.text,
+    font: watermarkState.font,
+    pattern: watermarkState.pattern,
+    position: watermarkState.position,
+    size: String(watermarkState.fontSize),
+    opacity: String(watermarkState.opacity),
+    image_path: isPng ? watermarkState.imagePath : "",
+    image_scale: String(watermarkState.imageScale),
+    pages: watermarkState.pages,
+    name: watermarkState.name,
+  });
+}
+
 function renderSignForm(box, fields) {
   const map = Object.fromEntries(fields.map((f) => [f.key, f]));
   signState = {
@@ -440,49 +802,12 @@ function renderSignForm(box, fields) {
   textGroup.append(textField, fontField);
   updateFontPreview();
 
-  // PNG picker field
-  const pngField = document.createElement("div");
-  pngField.className = "field";
-  const pngLabelRow = document.createElement("div");
-  pngLabelRow.className = "field-label";
-  const pngLabel = document.createElement("span");
-  pngLabel.textContent = "Imagem PNG da assinatura";
-  pngLabelRow.append(pngLabel);
-  pngField.append(pngLabelRow);
-
-  const pickerRow = document.createElement("div");
-  pickerRow.className = "png-picker";
-  const pickBtn = document.createElement("button");
-  pickBtn.type = "button";
-  pickBtn.className = "btn ghost";
-  pickBtn.textContent = "Escolher PNG…";
-  const pngName = document.createElement("span");
-  pngName.className = "png-name";
-  pngName.textContent = "Nenhum arquivo";
-  const thumbWrap = document.createElement("div");
-  thumbWrap.className = "png-thumb-wrap hidden";
-  const thumbImg = document.createElement("img");
-  thumbImg.alt = "Pré-visualização da assinatura";
-  thumbWrap.append(thumbImg);
-
-  pickBtn.addEventListener("click", async () => {
-    const picked = await api.pick_signature_image();
-    if (!picked || !picked.path) return;
+  pngGroup.append(buildPngPicker("Imagem PNG da assinatura", (picked, ratio) => {
     signState.imagePath = picked.path;
     signState.imageName = picked.name;
     signState.imagePreview = picked.preview;
-    pngName.textContent = picked.name;
-    thumbImg.onload = () => {
-      if (thumbImg.naturalHeight > 0) {
-        signState.imageRatio = thumbImg.naturalWidth / thumbImg.naturalHeight;
-      }
-    };
-    thumbImg.src = picked.preview;
-    thumbWrap.classList.remove("hidden");
-  });
-  pickerRow.append(pickBtn, pngName);
-  pngField.append(pickerRow, thumbWrap);
-  pngGroup.append(pngField);
+    signState.imageRatio = ratio;
+  }));
 
   // Automatic-only fields
   const posField = buildFieldElement(map.position);
@@ -787,7 +1112,7 @@ function exitCompareViewer() {
     openHistory();
     return;
   }
-  setHeader(state.op.label, state.op.color, { depth: operationDepth() });
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("result");
   fit();
 }
@@ -891,7 +1216,7 @@ function showResult(job) {
     icon.style.color = "#F87171";
     text.textContent = job.message || "Não foi possível concluir.";
   }
-  setHeader(state.op.label, state.op.color, { depth: operationDepth() });
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("result");
   fit();
 }
@@ -1046,6 +1371,7 @@ const booted = ready.then(async (bridge) => {
   api = bridge;
   catalog = await api.get_catalog();
   signatureFonts = await api.get_signature_fonts();
+  textFonts = await api.get_text_fonts();
   for (const category of catalog) {
     for (const group of category.groups) {
       for (const op of group.operations) operations[op.id] = op;
@@ -1083,6 +1409,7 @@ const booted = ready.then(async (bridge) => {
   });
   $("minimize").addEventListener("click", () => api.hide_window());
   $("cancel").addEventListener("click", returnTo);
+  $("back-result").addEventListener("click", returnTo);
   $("close-result").addEventListener("click", () => api.hide_window());
   $("open-result").addEventListener("click", async () => {
     $("open-error").textContent = "";
@@ -1106,6 +1433,10 @@ const booted = ready.then(async (bridge) => {
     event.preventDefault();
     if (state.op && state.op.id === "sign") {
       submitSignForm();
+      return;
+    }
+    if (state.op && state.op.id === "watermark") {
+      submitWatermarkForm();
       return;
     }
     const values = {};

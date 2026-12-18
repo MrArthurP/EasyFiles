@@ -65,6 +65,14 @@ class WordOperationsTests(unittest.TestCase):
         self.assertIn("PAGE", footer._element.xml)
         self.assertIn("rodapé mundo", footer.paragraphs[0].text)
 
+        top_right = docx_operations.add_page_numbers(
+            self._document(), "numerado_topo",
+            position="Superior direita", font_name="Georgia", font_size=14,
+        )
+        header = Document(top_right).sections[0].header
+        self.assertIn("PAGE", header._element.xml)
+        self.assertEqual(header.paragraphs[0].runs[0].font.name, "Georgia")
+
     def test_only_docx_files_are_accepted(self):
         with self.assertRaisesRegex(ValueError, ".docx"):
             docx_operations.extract_text(self.root / "antigo.doc", "texto")

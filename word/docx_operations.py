@@ -14,6 +14,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.shared import Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
@@ -107,25 +108,50 @@ def _natural(name) -> list:
     return [int(piece) if piece.isdigit() else piece for piece in re.split(r"(\d+)", str(name))]
 
 
-def add_page_numbers(source: Path, output_name: str) -> Path:
+def add_page_numbers(
+    source: Path,
+    output_name: str,
+    position: str = "Inferior centro",
+    font_name: str = "Arial",
+    font_size: int = 10,
+) -> Path:
+    alignments = {
+        "esquerda": WD_ALIGN_PARAGRAPH.LEFT,
+        "centro": WD_ALIGN_PARAGRAPH.CENTER,
+        "direita": WD_ALIGN_PARAGRAPH.RIGHT,
+    }
+    align_key = next((key for key in alignments if position.endswith(key)), None)
+    if align_key is None or not (position.startswith("Inferior ") or position.startswith("Superior ")):
+        raise ValueError("posição da numeração inválida")
+    alignment = alignments[align_key]
+    size = max(8, min(24, int(font_size)))
+
     document = _open(source)
     for index, section in enumerate(document.sections):
-        footers = [section.footer]
-        if section.different_first_page_header_footer:
-            footers.append(section.first_page_footer)
-        for footer in footers:
-            if index > 0 and footer.is_linked_to_previous:
-                continue  # shares the previous section's footer, which already has the number
-            footer.is_linked_to_previous = False
-            _append_page_field(footer)
+        targets = (
+            [section.header, section.first_page_header]
+            if position.startswith("Superior ") and section.different_first_page_header_footer
+            else [section.header]
+            if position.startswith("Superior ")
+            else [section.footer, section.first_page_footer]
+            if section.different_first_page_header_footer
+            else [section.footer]
+        )
+        for target in targets:
+            if index > 0 and target.is_linked_to_previous:
+                continue  # shares the previous section's header/footer, which already has the number
+            target.is_linked_to_previous = False
+            _append_page_field(target, alignment, font_name, size)
     return _save(document, output_name)
 
 
-def _append_page_field(footer) -> None:
-    paragraph = footer.paragraphs[0] if footer.paragraphs and not footer.paragraphs[0].text else footer.add_paragraph()
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = paragraph.add_run()
+def _append_page_field(container, alignment, font_name: str, font_size: int) -> None:
+    paragraph = container.paragraphs[0] if container.paragraphs and not container.paragraphs[0].text else container.add_paragraph()
+    paragraph.alignment = alignment
     for kind, text in (("begin", None), (None, "PAGE"), ("end", None)):
+        run = paragraph.add_run()
+        run.font.name = font_name
+        run.font.size = Pt(font_size)
         if kind:
             element = OxmlElement("w:fldChar")
             element.set(qn("w:fldCharType"), kind)

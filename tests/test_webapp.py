@@ -27,6 +27,7 @@ class WebApiTests(unittest.TestCase):
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
 
         self.assertIn('id="navigation-depth"', html)
+        self.assertIn('id="back-result"', html)
         self.assertIn('id="open-result"', html)
         self.assertIn('id="icon-size-toggle"', html)
         self.assertIn('id="icon-size-panel"', html)
@@ -50,9 +51,13 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("--tile-size", css)
         self.assertIn(".card.viewer-mode", css)
         self.assertIn(".legend-sub", css)
+        self.assertIn(".mini-page", css)
         self.assertIn("api.open_result()", js)
+        self.assertIn('"back-result"', js)
         self.assertIn("openCompareViewer(", js)
         self.assertIn("openHistory(", js)
+        self.assertIn("renderPageNumbersForm(", js)
+        self.assertIn("renderWatermarkForm(", js)
         self.assertIn("operationDepth()", js)
         self.assertIn("applyIconSize(", js)
         self.assertIn("cardDimensions(", js)
@@ -106,6 +111,7 @@ class WebApiTests(unittest.TestCase):
             self.assertEqual(picked["name"], "sig.png")
             self.assertTrue(picked["preview"].startswith("data:image/png;base64,"))
             self.assertIn("Manuscrita (Segoe Script)", api.get_signature_fonts())
+            self.assertIn("Arial", api.get_text_fonts())
 
     def test_get_and_set_icon_size_setting(self):
         import os

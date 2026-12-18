@@ -171,8 +171,14 @@ class WebApi:
             for name, spec in operations.SIGNATURE_FONTS.items()
         }
 
-    def pick_signature_image(self) -> dict[str, str]:
-        """Pick a PNG signature image and return its path, file name, and base64 preview."""
+    def get_text_fonts(self) -> dict[str, dict[str, str]]:
+        return {
+            name: {"css": spec["css"], "weight": spec.get("weight", "400")}
+            for name, spec in operations.TEXT_FONTS.items()
+        }
+
+    def pick_png_image(self) -> dict[str, str]:
+        """Pick a PNG image and return its path, file name, and base64 preview."""
         with self._dialog():
             selected = self._window.create_file_dialog(
                 webview.OPEN_DIALOG, allow_multiple=False,
@@ -182,6 +188,9 @@ class WebApi:
             return {"path": "", "name": "", "preview": ""}
         path = Path(selected[0])
         return {"path": str(path), "name": path.name, "preview": _png_preview_data_url(path)}
+
+    def pick_signature_image(self) -> dict[str, str]:
+        return self.pick_png_image()
 
     def pdf_info(self, path: str) -> dict:
         with operations._open_unlocked(Path(path)) as document:
