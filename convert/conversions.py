@@ -1,13 +1,16 @@
 """Conversions between file types (images, PDF, Word, PowerPoint, Excel, HTML, Markdown)."""
 
+import html as html_lib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from PIL import Image
 
@@ -91,31 +94,284 @@ def pdf_to_powerpoint(source: Path, name: str) -> Path:
     return output
 
 
+def _clean_md_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    lines = [" ".join(part.split()) for part in text.strip().splitlines()]
+    return "<br>".join(line for line in lines if line).replace("|", r"\|")
+
+
+def _markdown_table(rows: list[list[object]]) -> str:
+    clean_rows = [
+        [_clean_md_cell(cell) for cell in row]
+        for row in rows
+        if any(str(cell or "").strip() for cell in row)
+    ]
+    if not clean_rows:
+        return ""
+    col_count = max(len(row) for row in clean_rows)
+    normalized = [row + [""] * (col_count - len(row)) for row in clean_rows]
+    header = "| " + " | ".join(normalized[0]) + " |"
+    separator = "| " + " | ".join("---" for _ in range(col_count)) + " |"
+    body = ["| " + " | ".join(row) + " |" for row in normalized[1:]]
+    return "\n".join([header, separator, *body])
+
+
+def _write_markdown_document(name: str, items: list[tuple[str, object]]) -> Path:
+    name = with_extension(name, ".md")
+    has_images = any(kind == "img" for kind, _ in items)
+    with output_file(name) as (output, file):
+        assets_dir = output_directory(f"{output.stem}_imagens") if has_images else None
+        rendered: list[str] = []
+        image_index = 0
+        for kind, payload in items:
+            if kind == "md":
+                text = str(payload).strip()
+                if text:
+                    rendered.append(text)
+            elif kind == "img" and assets_dir is not None:
+                image_index += 1
+                filename = f"imagem_{image_index:03d}.png"
+                target = assets_dir / filename
+                payload.save(str(target), format="PNG")
+                payload.close()
+                rel = quote(f"{assets_dir.name}/{filename}")
+                rendered.append(f"![Imagem {image_index}]({rel})")
+        file.write("\n\n".join(rendered).encode("utf-8"))
+    return output
+
+
+def _inside_any_table(bbox: tuple[float, float, float, float], table_rects: list, pymupdf) -> bool:
+    rect = pymupdf.Rect(bbox)
+    area = max(rect.get_area(), 1e-6)
+    center = pymupdf.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)
+    for t_rect in table_rects:
+        if t_rect.contains(center):
+            return True
+        inter = rect & t_rect
+        if not inter.is_empty and (inter.get_area() / area) >= 0.5:
+            return True
+    return False
+
+
+def _extract_pdf_pil_image(document, info: dict, inline_blocks: list[dict], pymupdf) -> Image.Image | None:
+    xref = int(info.get("xref") or 0)
+    if xref > 0:
+        try:
+            smask = int(info.get("smask") or 0)
+            pixmap = pymupdf.Pixmap(document, xref)
+            if pixmap.colorspace is not None and pixmap.colorspace.n > 3:
+                pixmap = pymupdf.Pixmap(pymupdf.csRGB, pixmap)
+            if smask:
+                try:
+                    pixmap = pymupdf.Pixmap(pixmap, pymupdf.Pixmap(document, smask))
+                except (RuntimeError, ValueError):
+                    pass
+            mode = {1: "L", 2: "LA", 3: "RGB", 4: "RGBA"}.get(pixmap.n)
+            if mode:
+                return Image.frombytes(mode, (pixmap.width, pixmap.height), pixmap.samples)
+        except (RuntimeError, ValueError, KeyError):
+            pass
+
+    target = pymupdf.Rect(info["bbox"])
+    for block in inline_blocks:
+        raw = block.get("image")
+        if not raw:
+            continue
+        b_rect = pymupdf.Rect(block["bbox"])
+        if not (b_rect & target).is_empty:
+            with Image.open(io.BytesIO(raw)) as img:
+                return img.convert("RGBA" if "A" in img.getbands() else "RGB")
+    return None
+
+
 def pdf_to_markdown(source: Path, name: str) -> Path:
-    """Basic conversion: headings come from larger text, bold lines from the font weight."""
+    """Convert PDF text (headings, bold, bullets), tables and images into Markdown."""
     import pymupdf
 
-    name = with_extension(name, ".md")
-    blocks: list[list[dict]] = []
     sizes: Counter = Counter()
+    pages_entries: list[list[tuple[float, float, str, object]]] = []
     with pymupdf.open(source) as document:
         for page in document:
-            for block in page.get_text("dict")["blocks"]:
+            entries: list[tuple[float, float, str, object]] = []
+            table_rects = []
+            for table in page.find_tables().tables:
+                table_md = _markdown_table(table.extract())
+                if table_md:
+                    table_rects.append(pymupdf.Rect(table.bbox))
+                    entries.append((float(table.bbox[1]), float(table.bbox[0]), "md", table_md))
+
+            raw_blocks = page.get_text("dict")["blocks"]
+            inline_image_blocks = [block for block in raw_blocks if block["type"] == 1]
+
+            for block in raw_blocks:
                 if block["type"] != 0:
                     continue
+                if _inside_any_table(block["bbox"], table_rects, pymupdf):
+                    continue
                 lines = [line for line in block["lines"] if "".join(s["text"] for s in line["spans"]).strip()]
+                if not lines:
+                    continue
                 for line in lines:
                     for span in line["spans"]:
-                        sizes[round(span["size"])] += len(span["text"].strip())
-                if lines:
-                    blocks.append(lines)
-    if not blocks:
-        raise ValueError("o PDF não contém texto (use PDF > Otimizar > OCR PDF antes, se for digitalizado)")
-    body_size = sizes.most_common(1)[0][0]
-    paragraphs = [_markdown_block(lines, body_size) for lines in blocks]
-    with output_file(name) as (output, file):
-        file.write("\n\n".join(paragraphs).encode("utf-8"))
-    return output
+                        text = span["text"].strip()
+                        if text:
+                            sizes[round(span["size"])] += len(text)
+                entries.append((float(block["bbox"][1]), float(block["bbox"][0]), "text", lines))
+
+            for info in page.get_image_info(xrefs=True):
+                if info.get("width", 0) < 8 or info.get("height", 0) < 8:
+                    continue
+                pil_img = _extract_pdf_pil_image(document, info, inline_image_blocks, pymupdf)
+                if pil_img is not None:
+                    bbox = info["bbox"]
+                    entries.append((float(bbox[1]), float(bbox[0]), "img", pil_img))
+
+            entries.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
+            pages_entries.append(entries)
+
+    flat_entries = [entry for page_list in pages_entries for entry in page_list]
+    if not flat_entries:
+        raise ValueError(
+            "o PDF não contém texto, tabelas ou imagens (use PDF > Otimizar > OCR PDF antes, se for digitalizado)"
+        )
+
+    body_size = max(1, sizes.most_common(1)[0][0]) if sizes else 12
+    items: list[tuple[str, object]] = []
+    for _y, _x, kind, payload in flat_entries:
+        if kind == "text":
+            items.append(("md", _markdown_block(payload, body_size)))
+        else:
+            items.append((kind, payload))
+    return _write_markdown_document(name, items)
+
+
+def _docx_paragraph_images(container_p, document_part) -> list[Image.Image]:
+    from docx.oxml.ns import qn
+
+    images: list[Image.Image] = []
+    rids: list[str] = []
+    for blip in container_p.iter(qn("a:blip")):
+        rid = blip.get(qn("r:embed")) or blip.get(qn("r:link"))
+        if rid:
+            rids.append(rid)
+    for imagedata in container_p.iter("{urn:schemas-microsoft-com:vml}imagedata"):
+        rid = imagedata.get(qn("r:id"))
+        if rid:
+            rids.append(rid)
+    for rid in rids:
+        part = document_part.related_parts.get(rid)
+        if part is None:
+            continue
+        try:
+            with Image.open(io.BytesIO(part.blob)) as img:
+                images.append(img.convert("RGBA" if "A" in img.getbands() else "RGB"))
+        except OSError:
+            continue
+    return images
+
+
+def _format_docx_run(text: str, bold: bool, italic: bool) -> str:
+    if not text or not text.strip():
+        return text
+    lead_len = len(text) - len(text.lstrip())
+    trail_len = len(text) - len(text.rstrip())
+    core = text[lead_len : len(text) - trail_len if trail_len else None]
+    marker = "***" if bold and italic else ("**" if bold else ("*" if italic else ""))
+    return f"{text[:lead_len]}{marker}{core}{marker}{text[len(text) - trail_len:] if trail_len else ''}"
+
+
+def _docx_paragraph_inline_md(paragraph) -> str:
+    from docx.oxml.ns import qn
+    from docx.text.run import Run
+
+    parts: list[str] = []
+    for child in paragraph._p:
+        tag = child.tag
+        if tag == qn("w:r"):
+            run = Run(child, paragraph)
+            parts.append(_format_docx_run(run.text, bool(run.bold), bool(run.italic)))
+        elif tag == qn("w:hyperlink"):
+            link_text = "".join(Run(r_el, paragraph).text for r_el in child.findall(qn("w:r")))
+            rid = child.get(qn("r:id"))
+            rel = paragraph.part.rels.get(rid) if rid else None
+            url = getattr(rel, "target_ref", "") if rel else ""
+            if link_text.strip() and url:
+                parts.append(f"[{link_text.strip()}]({url})")
+            elif link_text:
+                parts.append(link_text)
+    return "".join(parts).strip()
+
+
+def _docx_heading_level(style_name: str) -> int:
+    lowered = style_name.strip().casefold()
+    if lowered == "title" or lowered == "título":
+        return 1
+    if lowered == "subtitle" or lowered == "subtítulo":
+        return 2
+    for prefix in ("heading ", "título "):
+        if lowered.startswith(prefix):
+            suffix = lowered[len(prefix):].strip().split()[0]
+            if suffix.isdigit():
+                return max(1, min(6, int(suffix)))
+    return 0
+
+
+def word_to_markdown(source: Path, name: str) -> Path:
+    """Convert a Word (.docx) document (headings, lists, formatting, tables and images) to Markdown."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.table import Table
+
+    if source.suffix.lower() != ".docx":
+        raise ValueError("somente arquivos .docx são suportados (salve o .doc como .docx)")
+
+    document = Document(source)
+    items: list[tuple[str, object]] = []
+
+    for element in document.iter_inner_content():
+        if isinstance(element, Table):
+            rows: list[list[str]] = []
+            table_images: list[Image.Image] = []
+            for row in element.rows:
+                seen_cells: set = set()
+                cells: list[str] = []
+                for cell in row.cells:
+                    if cell._tc in seen_cells:
+                        cells.append("")
+                    else:
+                        seen_cells.add(cell._tc)
+                        cells.append(cell.text)
+                        table_images.extend(_docx_paragraph_images(cell._tc, document.part))
+                rows.append(cells)
+            table_md = _markdown_table(rows)
+            if table_md:
+                items.append(("md", table_md))
+            for img in table_images:
+                items.append(("img", img))
+        else:
+            style_name = element.style.name if element.style else ""
+            text_md = _docx_paragraph_inline_md(element)
+            if text_md:
+                level = _docx_heading_level(style_name)
+                is_list = (
+                    "list" in style_name.casefold()
+                    or "lista" in style_name.casefold()
+                    or (element._p.pPr is not None and element._p.pPr.find(qn("w:numPr")) is not None)
+                )
+                if level:
+                    plain = " ".join(element.text.split())
+                    items.append(("md", f"{'#' * level} {plain}"))
+                elif is_list:
+                    prefix = "1. " if "number" in style_name.casefold() or "numer" in style_name.casefold() else "- "
+                    items.append(("md", f"{prefix}{text_md}"))
+                else:
+                    items.append(("md", text_md))
+            for img in _docx_paragraph_images(element._p, document.part):
+                items.append(("img", img))
+
+    if not items:
+        raise ValueError("o documento Word não contém texto, tabelas ou imagens")
+    return _write_markdown_document(name, items)
 
 
 def _markdown_block(lines: list[dict], body_size: int) -> str:
@@ -145,17 +401,19 @@ def _line_texts(lines: list[dict]) -> list[str]:
     return ["".join(span["text"] for span in line["spans"]).strip() for line in lines]
 
 
-def html_to_pdf(source: Path, name: str) -> Path:
-    """Render a local HTML file (simple HTML and CSS; pictures and styles next to it are used)."""
-    import pymupdf
-
-    name = with_extension(name, ".pdf")
+def _read_text_file(source: Path) -> str:
     raw = source.read_bytes()
     try:
-        html = raw.decode("utf-8")
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        html = raw.decode("cp1252", errors="replace")
-    story = pymupdf.Story(html=html, archive=pymupdf.Archive(str(source.parent)))
+        return raw.decode("cp1252", errors="replace")
+
+
+def _html_string_to_pdf_bytes(html_text: str, archive_dir: Path | None = None) -> bytes:
+    import pymupdf
+
+    archive = pymupdf.Archive(str(archive_dir)) if archive_dir is not None else None
+    story = pymupdf.Story(html=html_text, archive=archive)
     buffer = io.BytesIO()
     writer = pymupdf.DocumentWriter(buffer)
     page = pymupdf.paper_rect("a4")
@@ -167,8 +425,323 @@ def html_to_pdf(source: Path, name: str) -> Path:
         story.draw(device)
         writer.end_page()
     writer.close()
+    return buffer.getvalue()
+
+
+def html_to_pdf(source: Path, name: str) -> Path:
+    """Render a local HTML file (simple HTML and CSS; pictures and styles next to it are used)."""
+    name = with_extension(name, ".pdf")
+    pdf_bytes = _html_string_to_pdf_bytes(_read_text_file(source), archive_dir=source.parent)
     with output_file(name) as (output, file):
-        file.write(buffer.getvalue())
+        file.write(pdf_bytes)
+    return output
+
+
+def txt_to_pdf(source: Path, name: str) -> Path:
+    """Render a plain-text (.txt) file as a clean paginated A4 PDF."""
+    text = _read_text_file(source)
+    if not text.strip():
+        raise ValueError("o arquivo de texto está vazio")
+    paragraphs = [
+        "<p>" + html_lib.escape(block).replace("\n", "<br>") + "</p>"
+        for block in re.split(r"\r?\n\s*\r?\n", text.strip())
+    ]
+    doc_html = (
+        "<!doctype html><html><head><meta charset='utf-8'><style>"
+        "body{font-family:sans-serif;font-size:11pt;line-height:1.5;color:#111;}"
+        "p{margin:0 0 8pt 0;white-space:pre-wrap;}"
+        "</style></head><body>" + "".join(paragraphs) + "</body></html>"
+    )
+    name = with_extension(name, ".pdf")
+    pdf_bytes = _html_string_to_pdf_bytes(doc_html)
+    with output_file(name) as (output, file):
+        file.write(pdf_bytes)
+    return output
+
+
+def txt_to_word(source: Path, name: str) -> Path:
+    """Convert a plain-text (.txt) file into a Word (.docx) document."""
+    from docx import Document
+
+    text = _read_text_file(source)
+    if not text.strip():
+        raise ValueError("o arquivo de texto está vazio")
+    document = Document()
+    for block in re.split(r"\r?\n\s*\r?\n", text.strip()):
+        document.add_paragraph(block.strip())
+    name = with_extension(name, ".docx")
+    with output_file(name) as (output, file):
+        document.save(file)
+    return output
+
+
+_MD_INLINE_TOKEN_RE = re.compile(
+    r"(\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|`[^`]+?`|\[[^\]]+?\]\([^)]+?\))"
+)
+_MD_IMAGE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_MD_BULLET_RE = re.compile(r"^[-*+]\s+(.+)$")
+_MD_NUMBER_RE = re.compile(r"^\d+[.)]\s+(.+)$")
+_MD_TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$|^\|(?:\s*:?-{3,}:?\s*\|)+$")
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.replace(r"\|", "|").strip() for cell in re.split(r"(?<!\\)\|", stripped)]
+
+
+def _parse_markdown_blocks(md_text: str) -> list[tuple]:
+    lines = md_text.splitlines()
+    blocks: list[tuple] = []
+    idx = 0
+    total = len(lines)
+
+    while idx < total:
+        line = lines[idx]
+        stripped = line.strip()
+        if not stripped:
+            idx += 1
+            continue
+
+        if stripped.startswith("```"):
+            code_lines: list[str] = []
+            idx += 1
+            while idx < total and not lines[idx].strip().startswith("```"):
+                code_lines.append(lines[idx])
+                idx += 1
+            if idx < total:
+                idx += 1
+            blocks.append(("code", "\n".join(code_lines)))
+            continue
+
+        heading_match = _MD_HEADING_RE.match(stripped)
+        if heading_match:
+            blocks.append(("heading", len(heading_match.group(1)), heading_match.group(2)))
+            idx += 1
+            continue
+
+        img_match = _MD_IMAGE_RE.match(stripped)
+        if img_match:
+            blocks.append(("image", img_match.group(1), img_match.group(2).strip("<>")))
+            idx += 1
+            continue
+
+        if "|" in stripped and idx + 1 < total and _MD_TABLE_SEP_RE.match(lines[idx + 1].strip()):
+            rows = [_split_md_table_row(stripped)]
+            idx += 2
+            while idx < total and "|" in lines[idx] and lines[idx].strip():
+                rows.append(_split_md_table_row(lines[idx]))
+                idx += 1
+            blocks.append(("table", rows))
+            continue
+
+        if _MD_BULLET_RE.match(stripped):
+            items: list[str] = []
+            while idx < total and _MD_BULLET_RE.match(lines[idx].strip()):
+                items.append(_MD_BULLET_RE.match(lines[idx].strip()).group(1))
+                idx += 1
+            blocks.append(("list", False, items))
+            continue
+
+        if _MD_NUMBER_RE.match(stripped):
+            items = []
+            while idx < total and _MD_NUMBER_RE.match(lines[idx].strip()):
+                items.append(_MD_NUMBER_RE.match(lines[idx].strip()).group(1))
+                idx += 1
+            blocks.append(("list", True, items))
+            continue
+
+        para_lines: list[str] = []
+        while idx < total:
+            cur = lines[idx].strip()
+            if (
+                not cur
+                or cur.startswith("```")
+                or _MD_HEADING_RE.match(cur)
+                or _MD_IMAGE_RE.match(cur)
+                or _MD_BULLET_RE.match(cur)
+                or _MD_NUMBER_RE.match(cur)
+                or ("|" in cur and idx + 1 < total and _MD_TABLE_SEP_RE.match(lines[idx + 1].strip()))
+            ):
+                break
+            para_lines.append(cur)
+            idx += 1
+        blocks.append(("paragraph", " ".join(para_lines)))
+
+    return blocks
+
+
+def _md_inline_to_html(text: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for match in _MD_INLINE_TOKEN_RE.finditer(text):
+        if match.start() > pos:
+            out.append(html_lib.escape(text[pos:match.start()]))
+        tok = match.group(0)
+        if tok.startswith("***") and tok.endswith("***"):
+            out.append(f"<strong><em>{html_lib.escape(tok[3:-3])}</em></strong>")
+        elif tok.startswith("**") and tok.endswith("**"):
+            out.append(f"<strong>{html_lib.escape(tok[2:-2])}</strong>")
+        elif tok.startswith("*") and tok.endswith("*"):
+            out.append(f"<em>{html_lib.escape(tok[1:-1])}</em>")
+        elif tok.startswith("`") and tok.endswith("`"):
+            out.append(f"<code>{html_lib.escape(tok[1:-1])}</code>")
+        else:
+            label, url = tok[1:-1].split("](", 1)
+            out.append(f'<a href="{html_lib.escape(url)}">{html_lib.escape(label)}</a>')
+        pos = match.end()
+    if pos < len(text):
+        out.append(html_lib.escape(text[pos:]))
+    return "".join(out)
+
+
+def _markdown_to_html_string(md_text: str, title: str = "Documento") -> str:
+    parts: list[str] = []
+    for block in _parse_markdown_blocks(md_text):
+        kind = block[0]
+        if kind == "heading":
+            _k, level, text = block
+            parts.append(f"<h{level}>{_md_inline_to_html(text)}</h{level}>")
+        elif kind == "paragraph":
+            parts.append(f"<p>{_md_inline_to_html(block[1])}</p>")
+        elif kind == "code":
+            parts.append(f"<pre><code>{html_lib.escape(block[1])}</code></pre>")
+        elif kind == "image":
+            _k, alt, src = block
+            parts.append(f'<p><img src="{html_lib.escape(unquote(src))}" alt="{html_lib.escape(alt)}" style="max-width:100%;"></p>')
+        elif kind == "list":
+            _k, ordered, items = block
+            tag = "ol" if ordered else "ul"
+            lis = "".join(f"<li>{_md_inline_to_html(item)}</li>" for item in items)
+            parts.append(f"<{tag}>{lis}</{tag}>")
+        elif kind == "table":
+            rows = block[1]
+            if rows:
+                ths = "".join(f"<th>{_md_inline_to_html(c)}</th>" for c in rows[0])
+                trs = "".join(
+                    "<tr>" + "".join(f"<td>{_md_inline_to_html(c)}</td>" for c in row) + "</tr>"
+                    for row in rows[1:]
+                )
+                parts.append(f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>")
+
+    return (
+        f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>{html_lib.escape(title)}</title><style>"
+        "body{font-family:sans-serif;font-size:11pt;line-height:1.5;color:#111;max-width:860px;margin:24px auto;padding:0 16px;}"
+        "h1,h2,h3,h4{margin:12pt 0 6pt 0;}"
+        "p{margin:0 0 8pt 0;}"
+        "table{border-collapse:collapse;width:100%;margin:10pt 0;}"
+        "th,td{border:1px solid #bbb;padding:5px 8px;text-align:left;vertical-align:top;}"
+        "th{background:#f2f3f5;}"
+        "pre{background:#f4f4f6;padding:8px 10px;border-radius:4px;white-space:pre-wrap;font-size:9.5pt;}"
+        "code{font-family:monospace;}"
+        "</style></head><body>" + "\n".join(parts) + "</body></html>"
+    )
+
+
+def markdown_to_html(source: Path, name: str) -> Path:
+    """Convert a Markdown (.md) file into a standalone styled HTML page."""
+    md_text = _read_text_file(source)
+    if not md_text.strip():
+        raise ValueError("o arquivo Markdown está vazio")
+    html_text = _markdown_to_html_string(md_text, title=source.stem)
+    name = with_extension(name, ".html")
+    with output_file(name) as (output, file):
+        file.write(html_text.encode("utf-8"))
+    return output
+
+
+def markdown_to_pdf(source: Path, name: str) -> Path:
+    """Convert a Markdown (.md) file (including tables and local images) to PDF."""
+    md_text = _read_text_file(source)
+    if not md_text.strip():
+        raise ValueError("o arquivo Markdown está vazio")
+    html_text = _markdown_to_html_string(md_text, title=source.stem)
+    name = with_extension(name, ".pdf")
+    pdf_bytes = _html_string_to_pdf_bytes(html_text, archive_dir=source.parent)
+    with output_file(name) as (output, file):
+        file.write(pdf_bytes)
+    return output
+
+
+def _append_md_inline_runs(paragraph, text: str) -> None:
+    pos = 0
+    for match in _MD_INLINE_TOKEN_RE.finditer(text):
+        if match.start() > pos:
+            paragraph.add_run(text[pos:match.start()])
+        tok = match.group(0)
+        if tok.startswith("***") and tok.endswith("***"):
+            run = paragraph.add_run(tok[3:-3])
+            run.bold = True
+            run.italic = True
+        elif tok.startswith("**") and tok.endswith("**"):
+            run = paragraph.add_run(tok[2:-2])
+            run.bold = True
+        elif tok.startswith("*") and tok.endswith("*"):
+            run = paragraph.add_run(tok[1:-1])
+            run.italic = True
+        elif tok.startswith("`") and tok.endswith("`"):
+            run = paragraph.add_run(tok[1:-1])
+            run.font.name = "Consolas"
+        else:
+            label, _url = tok[1:-1].split("](", 1)
+            paragraph.add_run(label)
+        pos = match.end()
+    if pos < len(text):
+        paragraph.add_run(text[pos:])
+
+
+def markdown_to_word(source: Path, name: str) -> Path:
+    """Convert a Markdown (.md) file (headings, formatting, lists, tables, local images) to .docx."""
+    from docx import Document
+    from docx.shared import Inches
+
+    md_text = _read_text_file(source)
+    if not md_text.strip():
+        raise ValueError("o arquivo Markdown está vazio")
+
+    document = Document()
+    for block in _parse_markdown_blocks(md_text):
+        kind = block[0]
+        if kind == "heading":
+            _k, level, text = block
+            document.add_heading(text, level=max(1, min(6, level)))
+        elif kind == "paragraph":
+            p = document.add_paragraph()
+            _append_md_inline_runs(p, block[1])
+        elif kind == "code":
+            p = document.add_paragraph()
+            run = p.add_run(block[1])
+            run.font.name = "Consolas"
+        elif kind == "list":
+            _k, ordered, items = block
+            style = "List Number" if ordered else "List Bullet"
+            for item in items:
+                p = document.add_paragraph(style=style)
+                _append_md_inline_runs(p, item)
+        elif kind == "table":
+            rows = block[1]
+            if rows:
+                cols = max(len(row) for row in rows)
+                table = document.add_table(rows=len(rows), cols=cols)
+                for r_idx, row in enumerate(rows):
+                    for c_idx in range(cols):
+                        val = row[c_idx].replace("<br>", "\n") if c_idx < len(row) else ""
+                        table.cell(r_idx, c_idx).text = val
+        elif kind == "image":
+            _k, alt, src = block
+            img_path = (source.parent / unquote(src)).resolve()
+            if img_path.is_file():
+                document.add_picture(str(img_path), width=Inches(5.5))
+            elif alt:
+                document.add_paragraph(alt)
+
+    name = with_extension(name, ".docx")
+    with output_file(name) as (output, file):
+        document.save(file)
     return output
 
 

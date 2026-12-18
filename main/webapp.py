@@ -141,6 +141,7 @@ class WebApi:
                         "id": group.id,
                         "label": group.label,
                         "icon": group.icon,
+                        "color": group.color or category.color,
                         "operations": [
                             {"id": op.id, "label": op.label, "icon": op.icon, "color": op.color}
                             for op in (OPERATIONS[operation_id] for operation_id in group.operations)
@@ -177,6 +178,12 @@ class WebApi:
             for name, spec in operations.TEXT_FONTS.items()
         }
 
+    def get_anonymize_entities(self) -> list[dict[str, str]]:
+        return [
+            {"key": key, "label": label}
+            for key, label in operations.ANONYMIZE_ENTITIES
+        ]
+
     def pick_png_image(self) -> dict[str, str]:
         """Pick a PNG image and return its path, file name, and base64 preview."""
         with self._dialog():
@@ -206,7 +213,7 @@ class WebApi:
             if not 1 <= page_number <= document.page_count:
                 raise ValueError(f"página fora do intervalo: {page_number}")
             page = document[page_number - 1]
-            scale = max(0.5, min(2.2, max_width / max(float(page.rect.width), 1.0)))
+            scale = max(0.5, min(4.0, max_width / max(float(page.rect.width), 1.0)))
             pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
             encoded = base64.b64encode(pix.tobytes("png")).decode("ascii")
             return {
@@ -214,6 +221,29 @@ class WebApi:
                 "width": float(page.rect.width),
                 "height": float(page.rect.height),
             }
+
+    def pdf_page_words(self, path: str, page_number: int) -> list[dict]:
+        with operations._open_unlocked(Path(path)) as document:
+            if not 1 <= page_number <= document.page_count:
+                raise ValueError(f"página fora do intervalo: {page_number}")
+            page = document[page_number - 1]
+            width = max(float(page.rect.width), 1.0)
+            height = max(float(page.rect.height), 1.0)
+            x0_off = float(page.rect.x0)
+            y0_off = float(page.rect.y0)
+            return [
+                {
+                    "x": (x0 - x0_off) / width,
+                    "y": (y0 - y0_off) / height,
+                    "width": max(0.002, (x1 - x0) / width),
+                    "height": max(0.004, (y1 - y0) / height),
+                    "text": text,
+                    "block": int(block_no),
+                    "line": int(line_no),
+                }
+                for x0, y0, x1, y1, text, block_no, line_no, _word_no in page.get_text("words", sort=True)
+                if text.strip()
+            ]
 
     def start(self, operation_id: str, paths: list[str], values: dict[str, str]) -> bool:
         """Run the operation in a background thread; poll job_status() for the result."""
@@ -298,6 +328,11 @@ class WebApi:
                 "max": app_settings.MAX_ICON_SIZE,
                 "default": app_settings.DEFAULT_ICON_SIZE,
             },
+            "text_size_bounds": {
+                "min": app_settings.MIN_TEXT_SIZE,
+                "max": app_settings.MAX_TEXT_SIZE,
+                "default": app_settings.DEFAULT_TEXT_SIZE,
+            },
             "download_dir": folder,
             "custom_download_dir": app_settings.download_dir() is not None,
         }
@@ -305,20 +340,55 @@ class WebApi:
     def set_setting(self, key: str, value: bool | int) -> None:
         if key not in app_settings.DEFAULTS:
             raise ValueError(f"configuração desconhecida: {key}")
-        if key == "icon_size":
+        if key in ("icon_size", "text_size"):
+            label = "tamanho de ícone" if key == "icon_size" else "tamanho de texto"
             if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError("tamanho de ícone inválido")
-            app_settings.save({key: app_settings.clamp_icon_size(round(value))})
+                raise ValueError(f"{label} inválido")
+            app_settings.save({key: round(value)})
             return
         app_settings.save({key: bool(value)})
 
-    def pick_download_dir(self) -> str:
+    def set_settings(self, updates: dict) -> dict:
+        """Validate and persist a batch of settings (used by Aplicar in Configurações)."""
+        if not isinstance(updates, dict):
+            raise ValueError("configurações inválidas")
+        to_save: dict[str, bool | int] = {}
+        for key in app_settings.DEFAULTS:
+            if key not in updates:
+                continue
+            value = updates[key]
+            if key in ("icon_size", "text_size"):
+                label = "tamanho de ícone" if key == "icon_size" else "tamanho de texto"
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"{label} inválido")
+                to_save[key] = round(value)
+            else:
+                to_save[key] = bool(value)
+        if to_save:
+            app_settings.save(to_save)
+        download_dir_value = updates.get("download_dir")
+        if isinstance(download_dir_value, str) and download_dir_value.strip():
+            chosen = Path(download_dir_value)
+            if chosen != app_settings.download_dir():
+                try:
+                    default_dir = str(downloads_dir())
+                except OSError:
+                    default_dir = ""
+                if app_settings.download_dir() is not None or str(chosen) != default_dir:
+                    app_settings.set_download_dir(chosen)
+        return self.get_settings()
+
+    def browse_download_dir(self) -> str:
         with self._dialog():
             selected = self._window.create_file_dialog(webview.FOLDER_DIALOG)
-        if not selected:
+        return str(selected[0]) if selected else ""
+
+    def pick_download_dir(self) -> str:
+        folder = self.browse_download_dir()
+        if not folder:
             return ""
-        app_settings.set_download_dir(Path(selected[0]))
-        return str(selected[0])
+        app_settings.set_download_dir(Path(folder))
+        return folder
 
     @contextmanager
     def _dialog(self) -> Iterator[None]:

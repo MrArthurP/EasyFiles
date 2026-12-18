@@ -16,10 +16,12 @@ import pptx_operations
 from downloads import output_name
 from extraction import IMAGE_FORMATS, TABLE_FORMATS
 from operations import (
+    DEFAULT_ANONYMIZE_ENTITIES,
     DEFAULT_NUMBER_FONT,
     DEFAULT_SIGNATURE_FONT,
     DEFAULT_WATERMARK_FONT,
     PAGE_NUMBER_POSITIONS,
+    REDACT_MODES,
     SIGNATURE_FONTS,
     SIGNATURE_POSITIONS,
     TEXT_FONTS,
@@ -36,6 +38,8 @@ WORD_TYPES = ("Documentos Word (*.docx;*.doc)", "Todos os arquivos (*.*)")
 POWERPOINT_TYPES = ("Apresentações PowerPoint (*.pptx;*.ppt)", "Todos os arquivos (*.*)")
 EXCEL_TYPES = ("Planilhas Excel (*.xlsx;*.xls)", "Todos os arquivos (*.*)")
 HTML_TYPES = ("Páginas HTML (*.html;*.htm)", "Todos os arquivos (*.*)")
+TXT_TYPES = ("Arquivos de texto (*.txt)", "Todos os arquivos (*.*)")
+MD_TYPES = ("Arquivos Markdown (*.md;*.markdown)", "Todos os arquivos (*.*)")
 DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
 
@@ -84,6 +88,7 @@ class Group:
     label: str
     icon: str
     operations: tuple[str, ...]
+    color: str | None = None
 
 
 @dataclass(frozen=True)
@@ -255,7 +260,17 @@ def _ocr(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _crop(paths: list[Path], values: dict[str, str]) -> Path:
-    return operations.crop_pdf(paths[0], _name(values["name"]), _margins(values["margins"]), values["pages"])
+    mode = values.get("mode") or "Automático"
+    if mode == "Manual":
+        raw_boxes = values.get("crop_boxes")
+        if isinstance(raw_boxes, str) and raw_boxes.strip():
+            crop_boxes = json.loads(raw_boxes)
+        elif isinstance(raw_boxes, (dict, list)):
+            crop_boxes = raw_boxes
+        else:
+            raise ValueError("ajuste a área de corte no visualizador")
+        return operations.crop_pdf(paths[0], _name(values["name"]), pages=values.get("pages", ""), crop_boxes=crop_boxes)
+    return operations.crop_pdf(paths[0], _name(values["name"]), _margins(values["margins"]), values.get("pages", ""))
 
 
 def _unlock(paths: list[Path], values: dict[str, str]) -> Path:
@@ -289,7 +304,25 @@ def _sign(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _redact(paths: list[Path], values: dict[str, str]) -> Path:
-    return operations.redact_pdf(paths[0], _name(values["name"]), values["texts"], values["pages"])
+    mode = values.get("mode") or REDACT_MODES[0]
+    placements_raw = values.get("placements")
+    if isinstance(placements_raw, str) and placements_raw.strip():
+        placements = json.loads(placements_raw)
+    elif isinstance(placements_raw, list):
+        placements = placements_raw
+    else:
+        placements = None
+    if mode == "Manual" and placements is None:
+        raise ValueError("selecione ao menos uma área no visualizador")
+    return operations.redact_pdf(
+        paths[0],
+        _name(values["name"]),
+        values.get("texts", ""),
+        values.get("pages", ""),
+        mode=mode,
+        entities=values.get("entities"),
+        placements=placements,
+    )
 
 
 def _compare(paths: list[Path], values: dict[str, str]) -> Path:
@@ -338,8 +371,32 @@ def _pdf_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.pdf_to_markdown(paths[0], _name(values["name"]))
 
 
+def _word_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.word_to_markdown(paths[0], _name(values["name"]))
+
+
 def _html_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.html_to_pdf(paths[0], _name(values["name"]))
+
+
+def _txt_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.txt_to_pdf(paths[0], _name(values["name"]))
+
+
+def _txt_to_word(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.txt_to_word(paths[0], _name(values["name"]))
+
+
+def _markdown_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.markdown_to_pdf(paths[0], _name(values["name"]))
+
+
+def _markdown_to_word(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.markdown_to_word(paths[0], _name(values["name"]))
+
+
+def _markdown_to_html(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.markdown_to_html(paths[0], _name(values["name"]))
 
 
 PAGES = Field("pages", "Páginas", "pages", help=PAGES_HELP)
@@ -398,6 +455,7 @@ _OPERATION_LIST = (
     Operation(
         "crop", "Recortar PDF", "crop-simple", "pdf", Pick(False, PDF_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("margins", "Margens a cortar (mm)", "text", "10, 10, 10, 10", help=MARGINS_HELP),
             PAGES,
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_recortado.pdf"),
@@ -425,11 +483,12 @@ _OPERATION_LIST = (
         _sign,
     ),
     Operation(
-        "redact", "Ocultar texto", "eye-slash", "pdf", Pick(False, PDF_TYPES),
+        "redact", "Anonimizar PDF", "eye-slash", "pdf", Pick(False, PDF_TYPES),
         (
-            Field("texts", "Textos a ocultar (separe com ;)", "text"),
+            Field("mode", "Modo", "choice", REDACT_MODES[0], REDACT_MODES),
+            Field("entities", "Dados a anonimizar", "text", ",".join(DEFAULT_ANONYMIZE_ENTITIES)),
             PAGES,
-            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_oculto.pdf"),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_anonimizado.pdf"),
         ),
         _redact,
     ),
@@ -460,6 +519,26 @@ _OPERATION_LIST = (
     Operation(
         "html_to_pdf", "HTML para PDF", "code", "multi", Pick(False, HTML_TYPES),
         (NAME_PDF,), _html_to_pdf,
+    ),
+    Operation(
+        "txt_to_pdf", "TXT para PDF", "file-pdf", "multi", Pick(False, TXT_TYPES),
+        (NAME_PDF,), _txt_to_pdf,
+    ),
+    Operation(
+        "txt_to_word", "TXT para Word", "file-word", "multi", Pick(False, TXT_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _txt_to_word,
+    ),
+    Operation(
+        "markdown_to_pdf", "Markdown para PDF", "file-pdf", "multi", Pick(False, MD_TYPES),
+        (NAME_PDF,), _markdown_to_pdf,
+    ),
+    Operation(
+        "markdown_to_word", "Markdown para Word", "file-word", "multi", Pick(False, MD_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _markdown_to_word,
+    ),
+    Operation(
+        "markdown_to_html", "Markdown para HTML", "code", "multi", Pick(False, MD_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _markdown_to_html,
     ),
     Operation(
         "merge", "Juntar PDFs", "object-group", "multi", Pick(True, PDF_TYPES),
@@ -580,6 +659,10 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pdf"),), _office_to_pdf,
     ),
     Operation(
+        "word_to_markdown", "Word para Markdown", "hashtag", "word", Pick(False, DOCX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _word_to_markdown,
+    ),
+    Operation(
         "powerpoint_replace", "Substituir texto", "pen-to-square", "powerpoint", Pick(False, PPTX_TYPES),
         (
             Field("find", "Texto a procurar", "text"),
@@ -616,7 +699,7 @@ CATEGORIES: tuple[Category, ...] = (
     )),
     Category("word", "Word", "file-word", "word", (
         Group("word", "Word", "file-word", (
-            "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf",
+            "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf", "word_to_markdown",
         )),
     )),
     Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", (
@@ -630,12 +713,18 @@ CATEGORIES: tuple[Category, ...] = (
         Group("text", "Texto", "file-lines", ("extract_text", "word_extract_text", "powerpoint_extract_text")),
     )),
     Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
-        Group("to_pdf", "Converter em PDF", "file-pdf", (
-            "images_to_pdf", "word_to_pdf", "powerpoint_to_pdf", "excel_to_pdf", "html_to_pdf",
-        )),
-        Group("from_pdf", "Converter de PDF", "file-export", (
+        Group("conv_pdf", "PDF", "file-pdf", (
             "pdf_to_png", "pdf_to_jpg", "pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown",
-        )),
+        ), color="pdf"),
+        Group("conv_word", "Word", "file-word", ("word_to_pdf", "word_to_markdown"), color="word"),
+        Group("conv_powerpoint", "PowerPoint", "file-powerpoint", ("powerpoint_to_pdf",), color="powerpoint"),
+        Group("conv_excel", "Excel", "file-excel", ("excel_to_pdf",), color="excel"),
+        Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="multi"),
+        Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word"), color="multi"),
+        Group("conv_markdown", "Markdown", "hashtag", (
+            "markdown_to_pdf", "markdown_to_word", "markdown_to_html",
+        ), color="multi"),
+        Group("conv_html", "HTML", "code", ("html_to_pdf",), color="multi"),
     )),
 )
 

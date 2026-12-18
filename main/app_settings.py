@@ -8,12 +8,22 @@ DEFAULT_ICON_SIZE = 88
 MIN_ICON_SIZE = 48
 MAX_ICON_SIZE = 96
 
+DEFAULT_TEXT_SIZE = 13
+MIN_TEXT_SIZE = 11
+MAX_TEXT_SIZE = 16
+
+_NUMERIC_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "icon_size": (MIN_ICON_SIZE, MAX_ICON_SIZE, DEFAULT_ICON_SIZE),
+    "text_size": (MIN_TEXT_SIZE, MAX_TEXT_SIZE, DEFAULT_TEXT_SIZE),
+}
+
 DEFAULTS: dict[str, bool | int] = {
     "window_animation": True,
     "icon_appear_animation": True,
     "icon_hover_animation": True,
     "tooltip_typing_animation": True,
     "icon_size": DEFAULT_ICON_SIZE,
+    "text_size": DEFAULT_TEXT_SIZE,
 }
 
 
@@ -34,6 +44,15 @@ def clamp_icon_size(value: int) -> int:
     return max(MIN_ICON_SIZE, min(MAX_ICON_SIZE, value))
 
 
+def clamp_text_size(value: int) -> int:
+    return max(MIN_TEXT_SIZE, min(MAX_TEXT_SIZE, value))
+
+
+def _clamp_numeric(key: str, value: int | float) -> int:
+    low, high, _default = _NUMERIC_BOUNDS[key]
+    return max(low, min(high, round(value)))
+
+
 def load() -> dict[str, bool | int]:
     settings = dict(DEFAULTS)
     data = _read_raw()
@@ -43,7 +62,7 @@ def load() -> dict[str, bool | int]:
             if isinstance(raw, bool):
                 settings[key] = raw
         elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            settings[key] = clamp_icon_size(round(raw))
+            settings[key] = _clamp_numeric(key, raw)
     return settings
 
 
@@ -60,8 +79,8 @@ def save(settings: dict[str, bool | int]) -> None:
     # Merge with the stored file so other keys (such as the download folder) are kept.
     data = _read_raw()
     for key, value in settings.items():
-        if key == "icon_size" and isinstance(value, (int, float)) and not isinstance(value, bool):
-            data[key] = clamp_icon_size(round(value))
+        if key in _NUMERIC_BOUNDS and isinstance(value, (int, float)) and not isinstance(value, bool):
+            data[key] = _clamp_numeric(key, value)
         else:
             data[key] = value
     _write(data)

@@ -28,6 +28,15 @@ class AppSettingsTests(unittest.TestCase):
             app_settings.save({"icon_size": True})
             self.assertEqual(app_settings.load()["icon_size"], app_settings.DEFAULT_ICON_SIZE)
 
+    def test_text_size_is_clamped_to_bounds_and_ignores_booleans(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            app_settings.save({"text_size": 5})
+            self.assertEqual(app_settings.load()["text_size"], app_settings.MIN_TEXT_SIZE)
+            app_settings.save({"text_size": 99})
+            self.assertEqual(app_settings.load()["text_size"], app_settings.MAX_TEXT_SIZE)
+            app_settings.save({"text_size": True})
+            self.assertEqual(app_settings.load()["text_size"], app_settings.DEFAULT_TEXT_SIZE)
+
     def test_corrupt_file_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
             path = app_settings.settings_path()

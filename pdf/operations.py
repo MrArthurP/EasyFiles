@@ -18,8 +18,17 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
+from anonymizer import (
+    ANONYMIZE_ENTITIES,
+    DEFAULT_ANONYMIZE_ENTITIES,
+    detect_sensitive_spans,
+    extract_word_index,
+    parse_entity_selection,
+    rects_for_spans,
+)
 from downloads import output_directory, output_file, with_extension
 from extraction import save_images, save_tables
 from page_ranges import parse_page_order, parse_pages
@@ -257,12 +266,48 @@ def organize_pages(source: Path, output_name: str, order: str) -> Path:
     return _write(writer, output_name)
 
 
+def _visual_margins_pt(box, rotation: int, item: dict) -> tuple[float, float, float, float]:
+    raw_w = max(1.0, float(box.right) - float(box.left))
+    raw_h = max(1.0, float(box.top) - float(box.bottom))
+    vis_w, vis_h = (raw_h, raw_w) if rotation in (90, 270) else (raw_w, raw_h)
+    x = max(0.0, min(0.98, float(item["x"])))
+    y = max(0.0, min(0.98, float(item["y"])))
+    width = max(0.02, min(1.0 - x, float(item["width"])))
+    height = max(0.02, min(1.0 - y, float(item["height"])))
+    return (
+        x * vis_w,
+        max(0.0, (1.0 - (x + width)) * vis_w),
+        y * vis_h,
+        max(0.0, (1.0 - (y + height)) * vis_h),
+    )
+
+
 def crop_pdf(
-    source: Path, output_name: str, margins_mm: tuple[float, float, float, float], pages: str = ""
+    source: Path,
+    output_name: str,
+    margins_mm: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0),
+    pages: str = "",
+    *,
+    crop_boxes: dict | list | None = None,
 ) -> Path:
-    """Cut margins (left, right, top, bottom, in mm, as seen on screen) from the selected pages."""
-    if min(margins_mm) < 0:
+    """Cut margins (left, right, top, bottom, in mm or normalized manual boxes) from selected pages."""
+    if crop_boxes is None and min(margins_mm) < 0:
         raise ValueError("as margens não podem ser negativas")
+    per_page: dict[int, dict] = {}
+    shared_box: dict | None = None
+    if isinstance(crop_boxes, dict):
+        shared_box = crop_boxes.get("all")
+        raw_pages = crop_boxes.get("pages") or {}
+        per_page = {int(k): v for k, v in raw_pages.items()}
+    elif isinstance(crop_boxes, list):
+        for item in crop_boxes:
+            if "page" in item:
+                per_page[int(item["page"])] = item
+            elif shared_box is None:
+                shared_box = item
+    if crop_boxes is not None and shared_box is None and not per_page:
+        raise ValueError("ajuste a área de corte no visualizador")
+
     reader = PdfReader(source)
     selected = set(parse_pages(pages, len(reader.pages)))
     writer = PdfWriter()
@@ -271,8 +316,15 @@ def crop_pdf(
         if number not in selected:
             continue
         target = writer.pages[-1]
-        left, right, top, bottom = (value * MM for value in _unrotate(target.rotation % 360, *margins_mm))
+        rotation = target.rotation % 360
         box = target.cropbox
+        if crop_boxes is not None:
+            item = per_page.get(number) or shared_box
+            if item is None:
+                continue
+            left, right, top, bottom = _unrotate(rotation, *_visual_margins_pt(box, rotation, item))
+        else:
+            left, right, top, bottom = (value * MM for value in _unrotate(rotation, *margins_mm))
         x0, x1 = float(box.left) + left, float(box.right) - right
         y0, y1 = float(box.bottom) + bottom, float(box.top) - top
         if x1 <= x0 or y1 <= y0:
@@ -591,25 +643,148 @@ def _insert_ocr_layer(page, boxes, texts, scale_x: float, scale_y: float, font, 
     return inserted
 
 
-def redact_pdf(source: Path, output_name: str, texts: str, pages: str = "") -> Path:
-    """Permanently remove every occurrence of the given texts (separated by ';') from the pages."""
-    terms = [term.strip() for term in texts.split(";") if term.strip()]
-    if not terms:
-        raise ValueError("informe o texto a ocultar")
+REDACT_MODES = ("Automática", "Manual")
+
+
+def _rect_intersects_ellipse(word_rect, oval_rect) -> bool:
+    cx = (oval_rect.x0 + oval_rect.x1) / 2.0
+    cy = (oval_rect.y0 + oval_rect.y1) / 2.0
+    rx = max(oval_rect.width / 2.0, 1e-6)
+    ry = max(oval_rect.height / 2.0, 1e-6)
+    closest_x = max(word_rect.x0, min(cx, word_rect.x1))
+    closest_y = max(word_rect.y0, min(cy, word_rect.y1))
+    dx = (closest_x - cx) / rx
+    dy = (closest_y - cy) / ry
+    return (dx * dx + dy * dy) <= 1.0
+
+
+def _inscribed_oval_rect(oval_rect, pymupdf):
+    half_w = (oval_rect.width / 2.0) * math.sqrt(0.5)
+    half_h = (oval_rect.height / 2.0) * math.sqrt(0.5)
+    cx = (oval_rect.x0 + oval_rect.x1) / 2.0
+    cy = (oval_rect.y0 + oval_rect.y1) / 2.0
+    return pymupdf.Rect(cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+
+
+def redact_pdf(
+    source: Path,
+    output_name: str,
+    texts: str = "",
+    pages: str = "",
+    *,
+    mode: str = "Automática",
+    entities: str | list[str] | tuple[str, ...] | None = None,
+    placements: list[dict] | None = None,
+) -> Path:
+    """Permanently anonymize PDF content manually (rects/circles/text) or automatically (regex + NLP)."""
+    import pymupdf
+
+    if placements is not None:
+        if not placements:
+            raise ValueError("selecione ao menos uma área para anonimizar no PDF")
+        with _open_unlocked(source) as document:
+            by_page: dict[int, list[dict]] = {}
+            for item in placements:
+                number = int(item["page"])
+                if not 1 <= number <= document.page_count:
+                    raise ValueError(f"página fora do intervalo: {number}")
+                by_page.setdefault(number, []).append(item)
+
+            for number, items in by_page.items():
+                page = document[number - 1]
+                _normalize_page_orientation(page)
+                rect_boxes = []
+                circle_boxes = []
+                for item in items:
+                    x = max(0.0, min(1.0, float(item["x"])))
+                    y = max(0.0, min(1.0, float(item["y"])))
+                    width = max(0.005, min(1.0 - x, float(item["width"])))
+                    height = max(0.005, min(1.0 - y, float(item["height"])))
+                    box = pymupdf.Rect(
+                        page.rect.x0 + x * page.rect.width,
+                        page.rect.y0 + y * page.rect.height,
+                        page.rect.x0 + (x + width) * page.rect.width,
+                        page.rect.y0 + (y + height) * page.rect.height,
+                    )
+                    if item.get("shape") == "circle":
+                        circle_boxes.append(box)
+                    else:
+                        rect_boxes.append(box)
+
+                if circle_boxes:
+                    words = page.get_text("words")
+                    word_hits = 0
+                    for x0, y0, x1, y1, *_rest in words:
+                        w_rect = pymupdf.Rect(x0, y0, x1, y1)
+                        if any(_rect_intersects_ellipse(w_rect, oval) for oval in circle_boxes):
+                            page.add_redact_annot(w_rect, fill=False)
+                            word_hits += 1
+                    if word_hits:
+                        page.apply_redactions(
+                            images=pymupdf.PDF_REDACT_IMAGE_NONE,
+                            graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                        )
+                    for oval in circle_boxes:
+                        page.add_redact_annot(_inscribed_oval_rect(oval, pymupdf), fill=False)
+                    page.apply_redactions(
+                        images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
+                        graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                    )
+
+                if rect_boxes:
+                    for box in rect_boxes:
+                        page.add_redact_annot(box, fill=(0, 0, 0))
+                    page.apply_redactions()
+
+                for oval in circle_boxes:
+                    page.draw_oval(oval, color=(0, 0, 0), fill=(0, 0, 0))
+
+            data = document.tobytes(garbage=4, deflate=True)
+        return _write_bytes(data, output_name)
+
+    if texts.strip():
+        terms = [term.strip() for term in texts.split(";") if term.strip()]
+        found = 0
+        with _open_unlocked(source) as document:
+            for number in parse_pages(pages, document.page_count):
+                page = document[number - 1]
+                hits = 0
+                for term in terms:
+                    for area in page.search_for(term):
+                        page.add_redact_annot(area, fill=(0, 0, 0))
+                        hits += 1
+                if hits:
+                    page.apply_redactions()
+                    found += hits
+            if not found:
+                raise ValueError("o texto não foi encontrado no PDF")
+            data = document.tobytes(garbage=4, deflate=True)
+        return _write_bytes(data, output_name)
+
+    if mode == "Manual":
+        raise ValueError("selecione ao menos uma área no visualizador")
+    if mode not in REDACT_MODES:
+        raise ValueError("modo de anonimização inválido")
+
+    selected_entities = parse_entity_selection(entities)
+    if not selected_entities:
+        raise ValueError("selecione ao menos um tipo de dado para anonimizar")
+
     found = 0
     with _open_unlocked(source) as document:
         for number in parse_pages(pages, document.page_count):
             page = document[number - 1]
-            hits = 0
-            for term in terms:
-                for area in page.search_for(term):
-                    page.add_redact_annot(area, fill=(0, 0, 0))
-                    hits += 1
-            if hits:
+            _normalize_page_orientation(page)
+            page_text, words = extract_word_index(page, pymupdf)
+            spans = detect_sensitive_spans(page_text, selected_entities)
+            rects = rects_for_spans(page, page_text, words, spans, pymupdf)
+            for area in rects:
+                page.add_redact_annot(area, fill=(0, 0, 0))
+            if rects:
                 page.apply_redactions()
-                found += hits
+                found += len(rects)
         if not found:
-            raise ValueError("o texto não foi encontrado no PDF")
+            raise ValueError("nenhum dado sensível foi encontrado com os filtros selecionados")
         data = document.tobytes(garbage=4, deflate=True)
     return _write_bytes(data, output_name)
 

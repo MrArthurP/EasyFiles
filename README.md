@@ -10,7 +10,7 @@ Aplicativo e scripts locais para operações e conversões de arquivos. Eles nã
 - `pdf/` — scripts e operações focados em PDF: organizar (juntar, dividir, remover,
   extrair e reordenar páginas), otimizar (comprimir, reparar, OCR PDF), editar (girar, numerar
   páginas, marca d'água, recortar) e segurança (proteger, desbloquear, assinar,
-  ocultar texto, comparar), além de extrair texto.
+  anonimizar PDF, comparar), além de extrair texto.
 - `word/` — scripts e operações focados em Word `.docx` (substituir texto,
   extrair texto, numerar páginas).
 - `powerpoint/` — scripts e operações focados em PowerPoint `.pptx` (substituir
@@ -125,9 +125,10 @@ operações com vários arquivos cinza). O botão **direito** do ícone na bande
 oferece as mesmas categorias em menu de texto tradicional. Em **Sair**, o app é
 encerrado.
 
-O conversor tem dois grupos. **Converter em PDF**: imagens, Word (`.doc`/`.docx`),
-PowerPoint (`.ppt`/`.pptx`), Excel (`.xls`/`.xlsx`) e HTML. **Converter de PDF**: PNG,
-JPG, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`) e Markdown (`.md`).
+O conversor é organizado pelo tipo do arquivo de origem: **PDF** (para PNG, JPG, Word,
+PowerPoint, Excel e Markdown), **Word** (para PDF e Markdown), **PowerPoint** (para PDF),
+**Excel** (para PDF), **Imagens** (para PDF), **TXT** (para PDF e Word), **Markdown**
+(para PDF, Word e HTML) e **HTML** (para PDF).
 Em PNG e JPG, cada página gera uma imagem em uma nova pasta em Downloads. Imagens
 para PDF aceita múltiplos arquivos na ordem selecionada.
 A conversão de PDF para Word tenta preservar o conteúdo e a formatação, mas
@@ -135,8 +136,9 @@ pode precisar de ajustes: PDFs em duas colunas, com tabelas complexas ou
 digitalizados (sem OCR) podem sair desorganizados. Limites das demais conversões:
 PDF para PowerPoint gera um slide por página com a página como imagem (o texto não
 fica editável); PDF para Excel cria uma planilha por tabela encontrada (tabelas sem
-linhas de grade podem não ser detectadas); PDF para Markdown é básico (títulos pelo
-tamanho da letra, negrito e listas); HTML para PDF aceita páginas simples, usando
+linhas de grade podem não ser detectadas); PDF para Markdown e Word para Markdown
+preservam títulos, negrito, itálico, listas, tabelas (em formato Markdown) e imagens
+(salvas em uma subpasta ao lado do arquivo `.md`); HTML para PDF aceita páginas simples, usando
 imagens e estilos que estejam na mesma pasta do arquivo, sem acessar a internet.
 
 Em **Extrair** (na tela principal), escolha o conteúdo e depois o tipo de arquivo:
@@ -156,7 +158,7 @@ otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
 **OCR PDF** (em **Otimizar**, usando **RapidOCR** localmente) adiciona uma camada de
 texto pesquisável e selecionável a PDFs digitalizados sem alterar a aparência das páginas;
 é possível pular páginas que já têm texto ou forçar OCR em todas.
-**Recortar** corta margens em milímetros (esquerda, direita, superior, inferior).
+**Recortar** corta margens em milímetros (**Automático**) ou abre o visualizador com régua interativa ajustável com o mouse (**Manual**, com opção para todas as páginas ou por página); nos visualizadores com zoom, clique com o botão do scroll ou segure `Ctrl` + botão esquerdo para arrastar o arquivo.
 **Numerar páginas** (em PDF e Word) permite escolher a localização (rodapé ou cabeçalho,
 esquerda/centro/direita), a fonte e o tamanho com pré-visualização em tempo real.
 **Marca d'água** aceita texto (com escolha de fonte) ou imagem PNG, com opacidade, tamanho
@@ -165,7 +167,7 @@ e seleção de padrão (diagonal no centro, posição fixa, grade repetida ou pr
 ou **Manual** (abre um visualizador quadrado centralizado para clicar e arrastar com o
 botão esquerdo ou adicionar múltiplas assinaturas com o botão direito), podendo alterar
 a fonte do texto ou usar uma imagem PNG com a assinatura (assinatura visual, não criptográfica).
-**Ocultar texto** remove definitivamente os trechos informados (separados por `;`).
+**Anonimizar PDF** oferece modo **Automática** (regex + modelo open source de NLP `spaCy` `pt_core_news_md`, com seleção dos tipos de dados como CPF, CNPJ, RG, nomes de pessoas, endereços/CEP, data de nascimento, e-mail, telefone, empresas e dados bancários) e modo **Manual** (abre o visualizador interno para selecionar texto ou desenhar quadrados e círculos editáveis com o mouse).
 **Comparar** gera uma página HTML com os textos de dois PDFs lado a lado e, ao clicar
 em **Abrir**, exibe a comparação diretamente no visualizador interno do app.
 Não estão incluídos: recursos de IA (resumir e traduzir), digitalizar, PDF para PDF/A
