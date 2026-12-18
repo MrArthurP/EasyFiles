@@ -65,6 +65,12 @@ class WebApiTests(unittest.TestCase):
         self.assertIn(".settings-warning", css)
         self.assertIn("--font-size", css)
         self.assertIn("--tile-size", css)
+        self.assertIn(".help-collapse", css)
+        self.assertIn(".help-collapse.open", css)
+        self.assertIn(".help-btn.active", css)
+        self.assertIn(".progress-fill.determinate", css)
+        self.assertIn("help-collapse", js)
+        self.assertIn("setProgressState(", js)
         self.assertIn(".card.viewer-mode", css)
         self.assertIn("border: 1px solid var(--line);", css)
         self.assertIn("@keyframes sink", css)
@@ -91,6 +97,10 @@ class WebApiTests(unittest.TestCase):
         self.assertIn(".viewer-stage.panning", css)
         self.assertIn(".crop-box", css)
         self.assertIn(".tile-badge", css)
+        self.assertIn(".tile-card", css)
+        self.assertIn(".tile-hit:hover .tile-card", css)
+        self.assertIn("pointer-events: none;", css)
+        self.assertIn("tile-card", js)
         self.assertIn(".format-chips", css)
         self.assertIn("operationDepth()", js)
         self.assertIn("applyIconSize(", js)
@@ -263,6 +273,24 @@ class OpenResultTests(unittest.TestCase):
             api.quit()
             self.assertEqual(api.get_history(), [])
             window.destroy.assert_called_once()
+
+    def test_job_progress_updates_during_office_operation(self):
+        import conversions
+        from catalog import OPERATIONS
+        from dataclasses import replace
+
+        api = webapp.WebApi()
+        seen = []
+
+        def fake_run(_paths, _values):
+            conversions._report_progress("Baixando LibreOffice… 40%", 40)
+            seen.append(api.job_status())
+            return Path("resultado.pdf")
+
+        api._job = {"state": "running"}
+        api._work(replace(OPERATIONS["word_to_pdf"], run=fake_run), ["a.docx"], {"name": "a.pdf"})
+        self.assertEqual(seen, [{"state": "running", "message": "Baixando LibreOffice… 40%", "percent": 40}])
+        self.assertEqual(api.job_status(), {"state": "done", "path": "resultado.pdf"})
 
 
 if __name__ == "__main__":

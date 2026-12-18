@@ -10,7 +10,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date, datetime, time
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -21,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
 from downloads import output_directory, output_file, output_name, with_extension
 from extraction import _encode as encode_image, extract_pdf_page_tables, save_tables
+import portable_libreoffice
 
 BULLETS = ("•", "▪", "●", "◦", "·")
 
@@ -433,15 +436,80 @@ def _read_text_file(source: Path) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
+_HTML_BASE_STYLE = "<style>body{font-family:sans-serif;font-size:10.5pt;line-height:1.45;color:#111;}</style>"
+_HTML_SAFE_USER_CSS = (
+    "img, svg { max-width: 100%; height: auto; }\n"
+    "table { max-width: 100%; border-collapse: collapse; }\n"
+    "th, td { word-wrap: break-word; vertical-align: top; }\n"
+    "pre, code { white-space: pre-wrap; word-wrap: break-word; }\n"
+)
+_DIFF_PRINT_USER_CSS = (
+    "body { font-family: sans-serif; font-size: 9pt; color: #111; }\n"
+    "table.diff { width: 100%; border-collapse: collapse; font-family: monospace; font-size: 7.4pt; border: 1px solid #bbb; }\n"
+    "table.diff th, table.diff td { padding: 2pt 4pt; border: 1px solid #e2e2e2; vertical-align: top; white-space: pre-wrap; word-wrap: break-word; }\n"
+    ".diff_header { background-color: #e5e7eb; font-weight: bold; text-align: center; }\n"
+    "td.diff_header { text-align: right; color: #555; font-weight: normal; }\n"
+    ".diff_add { background-color: #bbf7d0; }\n"
+    ".diff_chg { background-color: #fef08a; }\n"
+    ".diff_sub { background-color: #fecaca; }\n"
+)
+_DIFF_LEGEND_HTML = (
+    '<table class="diff" style="width:100%;margin-top:10pt;border-collapse:collapse;">'
+    '<tr><td style="padding:4pt 6pt;">'
+    '<b>Legenda:</b> <span class="diff_add"> Adicionado </span> '
+    '<span class="diff_chg"> Alterado </span> '
+    '<span class="diff_sub"> Removido </span>'
+    "</td></tr></table></body>"
+)
+
+
+def _has_wide_table(html_text: str) -> bool:
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", html_text, flags=re.I | re.S):
+        if len(re.findall(r"<t[dh]\b", row, flags=re.I)) >= 7:
+            return True
+    return False
+
+
+def _prepare_html_for_pdf(html_text: str) -> tuple[str, str, bool]:
+    cleaned = re.sub(r"<(script|noscript)\b[^>]*>.*?</\1>", "", html_text, flags=re.I | re.S)
+    cleaned = re.sub(r"\snowrap(?:\s*=\s*(['\"]).*?\1|\s*=\s*\S+)?", "", cleaned, flags=re.I)
+
+    is_diff = ('class="diff"' in cleaned or "table.diff" in cleaned) and "diff_header" in cleaned
+    if is_diff:
+        cleaned = re.sub(r"<colgroup>.*?</colgroup>", "", cleaned, flags=re.I | re.S)
+        cleaned = re.sub(r'<t[hd]\b[^>]*class="diff_next"[^>]*>.*?</t[hd]>', "", cleaned, flags=re.I | re.S)
+        cleaned = re.sub(r"<tbody>.*?</tbody>", lambda m: m.group(0).replace("&nbsp;", " "), cleaned, flags=re.S)
+        cleaned = re.sub(r'<th\b[^>]*colspan="2"[^>]*class="diff_header"', '<th colspan="2" class="diff_header" width="50%"', cleaned, flags=re.I)
+        cleaned = re.sub(r'<td\b[^>]*class="diff_header"', lambda m: f"{m.group(0)} width=\"28\"", cleaned, flags=re.I)
+        cleaned = re.sub(r"<td(?=\s*>)", '<td width="46%"', cleaned, flags=re.I)
+        cleaned = re.sub(
+            r'<table\b[^>]*summary="Legends"[^>]*>.*?</table>\s*</body>',
+            _DIFF_LEGEND_HTML,
+            cleaned,
+            flags=re.I | re.S,
+        )
+        return cleaned, _DIFF_PRINT_USER_CSS, True
+
+    if re.search(r"<head\b[^>]*>", cleaned, flags=re.I):
+        cleaned = re.sub(r"(<head\b[^>]*>)", rf"\1{_HTML_BASE_STYLE}", cleaned, count=1, flags=re.I)
+    else:
+        cleaned = _HTML_BASE_STYLE + cleaned
+
+    landscape = bool(re.search(r"@page\b[^}]*\blandscape\b", cleaned, flags=re.I)) or _has_wide_table(cleaned)
+    return cleaned, _HTML_SAFE_USER_CSS, landscape
+
+
 def _html_string_to_pdf_bytes(html_text: str, archive_dir: Path | None = None) -> bytes:
     import pymupdf
 
+    cleaned_html, user_css, landscape = _prepare_html_for_pdf(html_text)
     archive = pymupdf.Archive(str(archive_dir)) if archive_dir is not None else None
-    story = pymupdf.Story(html=html_text, archive=archive)
+    story = pymupdf.Story(html=cleaned_html, archive=archive, user_css=user_css)
     buffer = io.BytesIO()
     writer = pymupdf.DocumentWriter(buffer)
-    page = pymupdf.paper_rect("a4")
-    content = page + (36, 36, -36, -36)
+    page = pymupdf.paper_rect("a4-l" if landscape else "a4")
+    margin = 28 if landscape else 36
+    content = page + (margin, margin, -margin, -margin)
     more = True
     while more:
         device = writer.begin_page(page)
@@ -936,7 +1004,40 @@ def pdf_to_word(source: Path, name: str) -> Path:
     return output
 
 
+def _portable_libreoffice_candidates() -> list[Path]:
+    """Return local/portable locations where a non-installed LibreOffice soffice.exe can live."""
+    candidates: list[Path] = []
+    override = os.environ.get("EASYFILES_LIBREOFFICE", "").strip()
+    if override:
+        custom = Path(override)
+        candidates.extend((custom, custom / "program" / "soffice.exe"))
+
+    roots: list[Path] = [Path(__file__).resolve().parent.parent]
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        roots.append(Path(local_app_data) / "EasyFiles")
+
+    relative_paths = (
+        Path("tools") / "libreoffice" / "program" / "soffice.exe",
+        Path("tools") / "LibreOfficePortable" / "App" / "libreoffice" / "program" / "soffice.exe",
+        Path("libreoffice") / "program" / "soffice.exe",
+        Path("LibreOfficePortable") / "App" / "libreoffice" / "program" / "soffice.exe",
+    )
+    for root in roots:
+        for rel in relative_paths:
+            candidates.append(root / rel)
+    return candidates
+
+
 def _libreoffice() -> str:
+    for candidate in _portable_libreoffice_candidates():
+        if candidate.is_file():
+            return str(candidate)
     executable = shutil.which("soffice")
     if executable:
         return executable
@@ -946,24 +1047,169 @@ def _libreoffice() -> str:
             candidate = Path(directory) / "LibreOffice" / "program" / "soffice.exe"
             if candidate.is_file():
                 return str(candidate)
-    raise RuntimeError("Instale o LibreOffice para converter documentos do Word, PowerPoint ou Excel em PDF.")
+    raise RuntimeError(
+        "Instale o LibreOffice (ou extraia uma versão portátil em %LOCALAPPDATA%\\EasyFiles\\libreoffice) "
+        "para converter documentos do Word, PowerPoint ou Excel em PDF."
+    )
+
+
+def _ms_office_progid(suffix: str) -> str | None:
+    ext = suffix.lower()
+    if ext in (".doc", ".docx", ".odt", ".rtf"):
+        return "Word.Application"
+    if ext in (".ppt", ".pptx", ".odp"):
+        return "PowerPoint.Application"
+    if ext in (".xls", ".xlsx", ".ods"):
+        return "Excel.Application"
+    return None
+
+
+def _has_com_progid(progid: str) -> bool:
+    if os.name != "nt":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid):
+            return True
+    except OSError:
+        return False
+
+
+def _try_ms_office_to_pdf(source: Path, dest_pdf: Path) -> bool:
+    """Convert via Microsoft Office COM invisibly in the background when LibreOffice is absent."""
+    progid = _ms_office_progid(source.suffix)
+    if not progid or not _has_com_progid(progid):
+        return False
+
+    scripts = {
+        "Word.Application": (
+            "$app = $null; $doc = $null; "
+            "try { "
+            "$app = New-Object -ComObject Word.Application; "
+            "$app.Visible = $false; $app.DisplayAlerts = 0; "
+            "$doc = $app.Documents.Open($env:EASYFILES_SRC, $false, $true); "
+            "$doc.ExportAsFixedFormat($env:EASYFILES_DST, 17) "
+            "} finally { "
+            "if ($doc) { $doc.Close($false) | Out-Null }; "
+            "if ($app) { $app.Quit() | Out-Null } "
+            "}"
+        ),
+        "PowerPoint.Application": (
+            "$app = $null; $pres = $null; "
+            "try { "
+            "$app = New-Object -ComObject PowerPoint.Application; "
+            "$pres = $app.Presentations.Open($env:EASYFILES_SRC, $true, $false, $false); "
+            "$pres.SaveAs($env:EASYFILES_DST, 32) "
+            "} finally { "
+            "if ($pres) { $pres.Close() | Out-Null }; "
+            "if ($app) { $app.Quit() | Out-Null } "
+            "}"
+        ),
+        "Excel.Application": (
+            "$app = $null; $wb = $null; "
+            "try { "
+            "$app = New-Object -ComObject Excel.Application; "
+            "$app.Visible = $false; $app.DisplayAlerts = $false; "
+            "$wb = $app.Workbooks.Open($env:EASYFILES_SRC, 0, $true); "
+            "$wb.ExportAsFixedFormat(0, $env:EASYFILES_DST) "
+            "} finally { "
+            "if ($wb) { $wb.Close($false) | Out-Null }; "
+            "if ($app) { $app.Quit() | Out-Null } "
+            "}"
+        ),
+    }
+    env = {**os.environ, "EASYFILES_SRC": str(source.resolve()), "EASYFILES_DST": str(dest_pdf.resolve())}
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", scripts[progid]],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
+    return result.returncode == 0 and dest_pdf.is_file()
+
+
+_PROGRESS_LOCAL = threading.local()
+
+
+@contextmanager
+def office_progress_hook(callback):
+    """Attach a per-thread ``callback(message, percent)`` while converting Office documents."""
+    previous = getattr(_PROGRESS_LOCAL, "callback", None)
+    _PROGRESS_LOCAL.callback = callback
+    try:
+        yield
+    finally:
+        _PROGRESS_LOCAL.callback = previous
+
+
+def _report_progress(message: str, percent: int | None = None) -> None:
+    callback = getattr(_PROGRESS_LOCAL, "callback", None)
+    if callback is not None:
+        callback(message, percent)
 
 
 def office_to_pdf(source: Path, name: str) -> Path:
     name = with_extension(name, ".pdf")
-    executable = _libreoffice()
     with tempfile.TemporaryDirectory() as temp:
         temp_dir = Path(temp)
+        converted = temp_dir / f"{source.stem}.pdf"
+        try:
+            executable = _libreoffice()
+        except RuntimeError:
+            if not source.is_file():
+                raise
+            if _try_ms_office_to_pdf(source, converted):
+                with converted.open("rb") as source_file, output_file(name) as (output, target):
+                    shutil.copyfileobj(source_file, target)
+                return output
+            try:
+                executable = portable_libreoffice.ensure_libreoffice_portable(progress=_report_progress)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Não foi possível preparar o LibreOffice portátil automaticamente ({exc}). "
+                    "Verifique sua conexão com a internet ou instale o LibreOffice manualmente."
+                ) from exc
+
+        _report_progress("Convertendo documento para PDF…", None)
+        staged_source = temp_dir / source.name
+        shutil.copyfile(source, staged_source)
+        isolated_home = temp_dir / "home"
+        isolated_roaming = isolated_home / "AppData" / "Roaming"
+        isolated_local = isolated_home / "AppData" / "Local"
+        isolated_roaming.mkdir(parents=True, exist_ok=True)
+        isolated_local.mkdir(parents=True, exist_ok=True)
+        isolated_env = {
+            **os.environ,
+            "HOME": str(isolated_home),
+            "USERPROFILE": str(isolated_home),
+            "APPDATA": str(isolated_roaming),
+            "LOCALAPPDATA": str(isolated_local),
+            "TMP": str(temp_dir),
+            "TEMP": str(temp_dir),
+        }
         result = subprocess.run(
             [
-                executable, f"-env:UserInstallation={(temp_dir / 'profile').as_uri()}",
-                "--headless", "--convert-to", "pdf", "--outdir", str(temp_dir),
-                str(source.resolve()),
+                executable,
+                f"-env:UserInstallation={(temp_dir / 'profile').as_uri()}",
+                "--headless",
+                "--norestore",
+                "--nolockcheck",
+                "--nodefault",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(temp_dir),
+                str(staged_source),
             ],
+            cwd=str(temp_dir),
+            env=isolated_env,
             capture_output=True, text=True, timeout=180, check=False,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-        converted = temp_dir / f"{source.stem}.pdf"
         if result.returncode != 0 or not converted.is_file():
             detail = (result.stderr or result.stdout).strip()
             raise RuntimeError(f"Falha ao converter o documento com o LibreOffice. {detail}")

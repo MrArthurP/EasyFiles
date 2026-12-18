@@ -68,6 +68,7 @@ class CatalogTests(unittest.TestCase):
         imagens = next(g for g in conversor.groups if g.id == "conv_images")
         self.assertEqual([sub.label for sub in imagens.groups], ["PNG", "JPG", "WEBP", "TIFF", "BMP"])
         self.assertIn("images_to_pdf", imagens.operations)
+        self.assertEqual(OPERATIONS["images_to_pdf"].icon, "file-pdf")
         png_group = next(sub for sub in imagens.groups if sub.id == "img_png")
         self.assertEqual(
             png_group.operations,

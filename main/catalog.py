@@ -31,7 +31,12 @@ from operations import (
 )
 
 # Pages syntax shown by the "?" button next to the pages field.
-PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = todas as páginas"
+PAGES_HELP = (
+    "Intervalos e listas: 1-5, 6, 9 (vírgula ou ; separa)\n"
+    "Atalhos: f = primeira • l = última (ex.: 3-l)\n"
+    "Pares/ímpares: o = ímpares • e = pares (ex.: 1-3o, 2-6e)\n"
+    "Deixe vazio para aplicar em todas as páginas"
+)
 
 PDF_TYPES = ("Arquivos PDF (*.pdf)", "Todos os arquivos (*.*)")
 IMAGE_TYPES = ("Imagens (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp)", "Todos os arquivos (*.*)")
@@ -50,9 +55,17 @@ MD_TYPES = ("Arquivos Markdown (*.md;*.markdown)", "Todos os arquivos (*.*)")
 DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
 
-PAGES_REQUIRED_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo"
+PAGES_REQUIRED_HELP = (
+    "Intervalos e listas: 1-5, 6, 9 (vírgula ou ; separa)\n"
+    "Atalhos: f = primeira • l = última (ex.: 3-l)\n"
+    "Pares/ímpares: o = ímpares • e = pares (ex.: 1-3o, 2-6e)"
+)
 TABLE_FORMAT_HELP = "xlsx, json, md, html e txt geram um arquivo\ncsv gera uma pasta, com um arquivo por tabela"
-ORDER_HELP = "Ex.: 3, 1, 2-4\nas páginas saem na ordem escrita; 5-1 inverte\npáginas não citadas são removidas"
+ORDER_HELP = (
+    "As páginas saem na ordem escrita; 5-1 ou l-f inverte\n"
+    "Atalhos: f = primeira • l = última • o = ímpares • e = pares\n"
+    "Ex.: 3, 1, 2-4, l ou 1-5o, 1-5e (não citadas são removidas)"
+)
 MARGINS_HELP = "Ex.: 10, 10, 5, 5\nesquerda, direita, superior, inferior (mm)\num só número vale para os quatro lados"
 
 
@@ -721,7 +734,7 @@ _OPERATION_LIST = (
         (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_png,
     ),
     Operation(
-        "images_to_pdf", "Imagens para PDF", "images", "multi", Pick(True, IMAGE_TYPES),
+        "images_to_pdf", "Imagens para PDF", "file-pdf", "multi", Pick(True, IMAGE_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "imagens.pdf"),), _images_to_pdf,
     ),
     Operation(
