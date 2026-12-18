@@ -107,7 +107,9 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("has_external_word_app()", js)
         self.assertIn("has_external_markdown_app()", js)
         self.assertIn("has_external_pdf_app()", js)
-        self.assertIn("fit_viewer(preview.viewer_width", js)
+        self.assertIn("presentWordFrame(", js)
+        self.assertIn("viewerWidth: preview.viewer_width", js)
+        self.assertIn("api.fit_viewer(viewerWidth || null)", js)
         self.assertIn("applyWordZoom(", js)
         self.assertIn("openHistory(", js)
         self.assertIn("renderPageNumbersForm(", js)
@@ -598,6 +600,7 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("styledPlainHtml", js)
         self.assertIn(".compare-frame.html-mode", css)
         self.assertIn("api.has_external_powerpoint_app()", js)
+        self.assertNotIn("api.fit_viewer(preview.viewer_width", js)
 
         api = webapp.WebApi()
         window = Mock()
