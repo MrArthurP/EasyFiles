@@ -4,6 +4,7 @@ The HTML interface reads this catalog; it has no tkinter or pywebview dependency
 """
 
 import argparse
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -14,7 +15,7 @@ import operations
 import pptx_operations
 from downloads import output_name
 from extraction import IMAGE_FORMATS, TABLE_FORMATS
-from operations import SIGNATURE_POSITIONS
+from operations import DEFAULT_SIGNATURE_FONT, SIGNATURE_FONTS, SIGNATURE_POSITIONS
 
 # Pages syntax shown by the "?" button next to the pages field.
 PAGES_HELP = "Ex.: 1, 2-3, 6\nvírgula separa; hífen indica intervalo\nvazio = todas as páginas"
@@ -224,7 +225,29 @@ def _unlock(paths: list[Path], values: dict[str, str]) -> Path:
 
 
 def _sign(paths: list[Path], values: dict[str, str]) -> Path:
-    return operations.sign_pdf(paths[0], _name(values["name"]), values["text"], values["position"], values["pages"])
+    mode = values.get("mode") or "Automática"
+    placements_raw = values.get("placements")
+    if isinstance(placements_raw, str) and placements_raw.strip():
+        placements = json.loads(placements_raw)
+    elif isinstance(placements_raw, list):
+        placements = placements_raw
+    else:
+        placements = None
+    if mode == "Manual" and placements is None:
+        raise ValueError("posicione ao menos uma assinatura no visualizador")
+    image_raw = (values.get("image_path") or "").strip()
+    image_path = Path(image_raw) if image_raw else None
+    font_name = values.get("font") or DEFAULT_SIGNATURE_FONT
+    return operations.sign_pdf(
+        paths[0],
+        _name(values["name"]),
+        values.get("text", ""),
+        values.get("position") or SIGNATURE_POSITIONS[0],
+        values.get("pages", ""),
+        font_name=font_name,
+        image_path=image_path,
+        placements=placements,
+    )
 
 
 def _redact(paths: list[Path], values: dict[str, str]) -> Path:
@@ -354,7 +377,9 @@ _OPERATION_LIST = (
     Operation(
         "sign", "Assinar PDF", "signature", "pdf", Pick(False, PDF_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automática", ("Automática", "Manual")),
             Field("text", "Texto da assinatura", "text"),
+            Field("font", "Fonte da assinatura", "choice", DEFAULT_SIGNATURE_FONT, tuple(SIGNATURE_FONTS)),
             Field("position", "Posição", "choice", SIGNATURE_POSITIONS[0], SIGNATURE_POSITIONS),
             PAGES,
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_assinado.pdf"),

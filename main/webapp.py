@@ -1,20 +1,25 @@
 """Window and JavaScript bridge: the pywebview window that shows the HTML interface in ui/."""
 
+import base64
 import ctypes
+import io
 import json
 import os
 import sys
 import threading
 from contextlib import contextmanager
 from ctypes import wintypes
+from datetime import datetime
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Iterator
 
 import webview
+from PIL import Image
 
 import app_settings
+import operations
 from catalog import CATEGORIES, OPERATIONS, form_fields
 from downloads import downloads_dir
 
@@ -65,6 +70,7 @@ class WebApi:
         self._lock = threading.Lock()
         self._holds = 0  # > 0 while a native dialog is open, so losing focus does not hide the window
         self._job: dict = {"state": "idle"}
+        self._history: list[dict] = []
 
     def attach(self, window: webview.Window) -> None:
         self._window = window
@@ -80,6 +86,19 @@ class WebApi:
         self._window.resize(width, height)
         self._window.move(int(right - width - MARGIN), int(bottom - height - MARGIN))
 
+    def fit_viewer(self) -> dict[str, int]:
+        """Resize the window to a centered square (~50% of screen) for the PDF viewer."""
+        left, top, right, bottom = _work_area()
+        work_w = max(460.0, right - left)
+        work_h = max(460.0, bottom - top)
+        size = max(460, min(int(work_w * 0.5), int(work_h * 0.72)))
+        if self._window is not None:
+            x = int(left + (work_w - size) / 2)
+            y = int(top + (work_h - size) / 2)
+            self._window.resize(size, size)
+            self._window.move(x, y)
+        return {"width": size, "height": size}
+
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""
         if self._window is None:
@@ -92,11 +111,8 @@ class WebApi:
             self._window.hide()
 
     def on_blur(self) -> None:
-        """Called by the interface when the window loses focus: hide it, unless a dialog is open."""
-        with self._lock:
-            hold = self._holds
-        if hold == 0 and not self.quitting:
-            self.hide_window()
+        """Kept as a no-op so clicking outside never hides the window or PDF viewer."""
+        return None
 
     def on_closing(self) -> bool:
         if self.quitting:
@@ -106,6 +122,8 @@ class WebApi:
 
     def quit(self) -> None:
         self.quitting = True
+        with self._lock:
+            self._history.clear()
         if self._window is not None:
             self._window.destroy()
 
@@ -147,6 +165,47 @@ class WebApi:
     def form(self, operation_id: str, paths: list[str]) -> list[dict]:
         return form_fields(OPERATIONS[operation_id], [Path(path) for path in paths])
 
+    def get_signature_fonts(self) -> dict[str, dict[str, str]]:
+        return {
+            name: {"css": spec["css"], "style": spec.get("style", "normal")}
+            for name, spec in operations.SIGNATURE_FONTS.items()
+        }
+
+    def pick_signature_image(self) -> dict[str, str]:
+        """Pick a PNG signature image and return its path, file name, and base64 preview."""
+        with self._dialog():
+            selected = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False,
+                file_types=("Imagens PNG (*.png)", "Todos os arquivos (*.*)"),
+            )
+        if not selected:
+            return {"path": "", "name": "", "preview": ""}
+        path = Path(selected[0])
+        return {"path": str(path), "name": path.name, "preview": _png_preview_data_url(path)}
+
+    def pdf_info(self, path: str) -> dict:
+        with operations._open_unlocked(Path(path)) as document:
+            return {
+                "page_count": document.page_count,
+                "pages": [{"width": float(page.rect.width), "height": float(page.rect.height)} for page in document],
+            }
+
+    def pdf_page_image(self, path: str, page_number: int, max_width: int = 900) -> dict:
+        import pymupdf
+
+        with operations._open_unlocked(Path(path)) as document:
+            if not 1 <= page_number <= document.page_count:
+                raise ValueError(f"página fora do intervalo: {page_number}")
+            page = document[page_number - 1]
+            scale = max(0.5, min(2.2, max_width / max(float(page.rect.width), 1.0)))
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
+            encoded = base64.b64encode(pix.tobytes("png")).decode("ascii")
+            return {
+                "src": f"data:image/png;base64,{encoded}",
+                "width": float(page.rect.width),
+                "height": float(page.rect.height),
+            }
+
     def start(self, operation_id: str, paths: list[str], values: dict[str, str]) -> bool:
         """Run the operation in a background thread; poll job_status() for the result."""
         with self._lock:
@@ -162,23 +221,59 @@ class WebApi:
         with self._lock:
             return dict(self._job)
 
-    def open_result(self) -> None:
+    def _resolve_recorded_path(self, target_path: str | None, empty_message: str) -> Path:
         with self._lock:
-            if self._job.get("state") != "done" or not self._job.get("path"):
-                raise ValueError("Não há resultado disponível para abrir.")
-            path = Path(self._job["path"])
+            if target_path is not None:
+                allowed = {item["path"] for item in self._history}
+                if self._job.get("path"):
+                    allowed.add(self._job["path"])
+                if target_path not in allowed:
+                    raise ValueError("Item não encontrado no histórico da sessão.")
+                path = Path(target_path)
+            else:
+                if self._job.get("state") != "done" or not self._job.get("path"):
+                    raise ValueError(empty_message)
+                path = Path(self._job["path"])
         if not path.exists():
             raise FileNotFoundError(f"O resultado não foi encontrado: {path}")
-        os.startfile(path)
+        return path
+
+    def open_result(self) -> None:
+        os.startfile(self._resolve_recorded_path(None, "Não há resultado disponível para abrir."))
+
+    def get_history(self) -> list[dict]:
+        with self._lock:
+            return [dict(item) for item in self._history]
+
+    def open_history_item(self, target_path: str) -> None:
+        os.startfile(self._resolve_recorded_path(target_path, "Não há resultado disponível para abrir."))
+
+    def read_result_html(self, target_path: str | None = None) -> str:
+        path = self._resolve_recorded_path(target_path, "Não há resultado disponível para visualizar.")
+        if path.suffix.lower() not in (".html", ".htm"):
+            raise ValueError("O resultado não é uma página HTML.")
+        return path.read_text(encoding="utf-8")
 
     def _work(self, operation, paths: list[str], values: dict[str, str]) -> None:
+        entry = None
         try:
             output = operation.run([Path(path) for path in paths], values)
             job = {"state": "done", "path": str(output)}
+            entry = {
+                "op_id": operation.id,
+                "op_label": operation.label,
+                "icon": operation.icon,
+                "color": operation.color,
+                "path": str(output),
+                "name": output.name,
+                "time": datetime.now().strftime("%H:%M"),
+            }
         except Exception as exc:  # shown to the user in the interface
             job = {"state": "error", "message": str(exc) or type(exc).__name__}
         with self._lock:
             self._job = job
+            if entry is not None:
+                self._history.insert(0, entry)
 
     # ----- settings -----
 
@@ -225,6 +320,17 @@ class WebApi:
         finally:
             with self._lock:
                 self._holds -= 1
+
+
+def _png_preview_data_url(path: Path) -> str:
+    with Image.open(path) as image:
+        rgba = image.convert("RGBA")
+        if max(rgba.size) > 600:
+            rgba.thumbnail((600, 600), Image.LANCZOS)
+        buffer = io.BytesIO()
+        rgba.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):

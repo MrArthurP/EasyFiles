@@ -33,15 +33,79 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('id="icon-size-slider"', html)
         self.assertIn('id="icon-size-preview"', html)
         self.assertIn('src="../assets/EF.ico"', html)
-        self.assertIn("width: 260px;", css)
-        self.assertIn("height: 388px;", css)
+        self.assertIn('id="view-sign-viewer"', html)
+        self.assertIn('id="viewer-page"', html)
+        self.assertIn('id="viewer-close"', html)
+        self.assertIn('id="minimize"', html)
+        self.assertIn('id="view-compare-viewer"', html)
+        self.assertIn('id="compare-frame"', html)
+        self.assertIn('id="history-btn"', html)
+        self.assertIn('id="view-history"', html)
+        self.assertIn('class="legend-add"', html)
+        self.assertIn("width: var(--card-width, 260px);", css)
+        self.assertIn("height: var(--card-height, 388px);", css)
         self.assertIn(".navigation-depth span.active", css)
         self.assertIn("#view-main,\n#view-category {\n  overflow: visible;\n}", css)
         self.assertIn(".size-panel.open", css)
         self.assertIn("--tile-size", css)
+        self.assertIn(".card.viewer-mode", css)
+        self.assertIn(".legend-sub", css)
         self.assertIn("api.open_result()", js)
+        self.assertIn("openCompareViewer(", js)
+        self.assertIn("openHistory(", js)
         self.assertIn("operationDepth()", js)
         self.assertIn("applyIconSize(", js)
+        self.assertIn("cardDimensions(", js)
+        self.assertNotIn("api.on_blur()", js)
+        self.assertIn("renderSignForm(", js)
+        self.assertIn("openSignViewer(", js)
+
+    def test_on_blur_does_not_hide_window(self):
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        api.on_blur()
+        window.hide.assert_not_called()
+
+    def test_fit_viewer_centers_square_window_and_renders_pdf_pages(self):
+        import pymupdf
+        from PIL import Image
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        with patch.object(webapp, "_work_area", return_value=(0.0, 0.0, 1920.0, 1040.0)):
+            size = api.fit_viewer()
+        self.assertEqual(size["width"], size["height"])
+        self.assertGreaterEqual(size["width"], 460)
+        window.resize.assert_called_once_with(size["width"], size["height"])
+        expected_x = int((1920.0 - size["width"]) / 2)
+        expected_y = int((1040.0 - size["height"]) / 2)
+        window.move.assert_called_once_with(expected_x, expected_y)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pdf_path = root / "doc.pdf"
+            doc = pymupdf.open()
+            doc.new_page(width=400, height=600)
+            doc.new_page(width=600, height=400)
+            doc.save(str(pdf_path))
+            doc.close()
+
+            info = api.pdf_info(str(pdf_path))
+            self.assertEqual(info["page_count"], 2)
+            page_img = api.pdf_page_image(str(pdf_path), 1)
+            self.assertTrue(page_img["src"].startswith("data:image/png;base64,"))
+            self.assertEqual(page_img["width"], 400.0)
+            self.assertEqual(page_img["height"], 600.0)
+
+            png_path = root / "sig.png"
+            Image.new("RGBA", (80, 30), (0, 0, 0, 255)).save(png_path)
+            window.create_file_dialog.return_value = [str(png_path)]
+            picked = api.pick_signature_image()
+            self.assertEqual(picked["name"], "sig.png")
+            self.assertTrue(picked["preview"].startswith("data:image/png;base64,"))
+            self.assertIn("Manuscrita (Segoe Script)", api.get_signature_fonts())
 
     def test_get_and_set_icon_size_setting(self):
         import os
@@ -84,6 +148,54 @@ class OpenResultTests(unittest.TestCase):
             with patch.object(webapp.os, "startfile", side_effect=OSError("sem aplicativo")):
                 with self.assertRaisesRegex(OSError, "sem aplicativo"):
                     api.open_result()
+
+    def test_reads_compare_html_result_for_internal_viewer(self):
+        api = webapp.WebApi()
+        with self.assertRaisesRegex(ValueError, "Não há resultado"):
+            api.read_result_html()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            html_file = root / "comparacao.html"
+            html_file.write_text("<html><body>diff</body></html>", encoding="utf-8")
+            api._job = {"state": "done", "path": str(html_file)}
+            self.assertEqual(api.read_result_html(), "<html><body>diff</body></html>")
+
+            pdf_file = root / "outro.pdf"
+            pdf_file.touch()
+            api._job = {"state": "done", "path": str(pdf_file)}
+            with self.assertRaisesRegex(ValueError, "HTML"):
+                api.read_result_html()
+
+    def test_session_history_records_generated_files_and_clears_on_quit(self):
+        from catalog import OPERATIONS
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out1 = root / "primeiro.pdf"
+            out2 = root / "comparacao.html"
+            out1.write_bytes(b"pdf")
+            out2.write_text("<html>diff</html>", encoding="utf-8")
+
+            from dataclasses import replace
+
+            op_pdf = replace(OPERATIONS["repair"], run=lambda paths, values: out1)
+            op_cmp = replace(OPERATIONS["compare"], run=lambda paths, values: out2)
+            api._work(op_pdf, [str(out1)], {"name": "primeiro.pdf"})
+            api._work(op_cmp, [str(out1), str(out1)], {"name": "comparacao.html"})
+
+            history = api.get_history()
+            self.assertEqual([item["name"] for item in history], ["comparacao.html", "primeiro.pdf"])
+            self.assertEqual(api.read_result_html(str(out2)), "<html>diff</html>")
+            with patch.object(webapp.os, "startfile") as startfile:
+                api.open_history_item(str(out1))
+                startfile.assert_called_once_with(out1)
+
+            api.quit()
+            self.assertEqual(api.get_history(), [])
+            window.destroy.assert_called_once()
 
 
 if __name__ == "__main__":

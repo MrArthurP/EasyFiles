@@ -17,7 +17,6 @@ from typing import Iterator
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
-from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
@@ -28,6 +27,16 @@ from page_ranges import parse_page_order, parse_pages
 
 MM = 72 / 25.4  # PDF points per millimeter
 SIGNATURE_POSITIONS = ("Inferior direita", "Inferior esquerda", "Inferior centro", "Superior direita")
+SIGNATURE_FONTS: dict[str, dict[str, str]] = {
+    "Manuscrita (Segoe Script)": {"file": "segoesc.ttf", "fallback": "tiit", "css": "'Segoe Script', cursive"},
+    "Caneta (Ink Free)": {"file": "Inkfree.ttf", "fallback": "tiit", "css": "'Ink Free', cursive"},
+    "Caligráfica (Gabriola)": {"file": "Gabriola.ttf", "fallback": "tiit", "css": "'Gabriola', cursive"},
+    "Escrita à mão (Segoe Print)": {"file": "segoepr.ttf", "fallback": "tiit", "css": "'Segoe Print', cursive"},
+    "Clássica Itálico (Times)": {"file": "timesi.ttf", "fallback": "tiit", "css": "'Times New Roman', serif", "style": "italic"},
+    "Moderna Itálico (Segoe UI)": {"file": "segoeuii.ttf", "fallback": "heit", "css": "'Segoe UI', sans-serif", "style": "italic"},
+    "Simples Itálico (Arial)": {"file": "ariali.ttf", "fallback": "heit", "css": "'Arial', sans-serif", "style": "italic"},
+}
+DEFAULT_SIGNATURE_FONT = "Manuscrita (Segoe Script)"
 # level -> (rewrite images above this dpi, down to this dpi, JPEG quality); None keeps images untouched
 COMPRESSION_LEVELS = {"Baixa": None, "Recomendada": (150, 110, 75), "Extrema": (110, 72, 50)}
 OCR_MODES = ("Pular páginas com texto", "Forçar OCR em todas")
@@ -233,23 +242,128 @@ def unlock_pdf(source: Path, output_name: str, password: str) -> Path:
     return _write(writer, output_name)
 
 
-def sign_pdf(source: Path, output_name: str, text: str, position: str, pages: str = "") -> Path:
-    """Stamp a visual signature (name and date). It is not a cryptographic digital signature."""
+def sign_pdf(
+    source: Path,
+    output_name: str,
+    text: str = "",
+    position: str = SIGNATURE_POSITIONS[0],
+    pages: str = "",
+    font_name: str = DEFAULT_SIGNATURE_FONT,
+    image_path: Path | None = None,
+    placements: list[dict] | None = None,
+) -> Path:
+    """Stamp one or more visual signatures (styled text+date or PNG image). Not cryptographic."""
+    import pymupdf
+
     text = text.strip()
-    if not text:
+    if image_path is not None:
+        image_path = Path(image_path)
+        if not image_path.is_file():
+            raise FileNotFoundError(f"imagem da assinatura não encontrada: {image_path}")
+        with Image.open(image_path) as probe:
+            probe.verify()
+    elif not text:
         raise ValueError("informe o texto da assinatura")
-    if position not in SIGNATURE_POSITIONS:
-        raise ValueError("posição da assinatura inválida")
-    reader = PdfReader(source)
-    selected = set(parse_pages(pages, len(reader.pages)))
-    writer = PdfWriter()
-    for number, page in enumerate(reader.pages, start=1):
-        writer.add_page(page)
-        if number in selected:
-            width, height = float(page.mediabox.width), float(page.mediabox.height)
-            overlay = PdfReader(_make_signature(width, height, text, position)).pages[0]
-            writer.pages[-1].merge_page(overlay)
-    return _write(writer, output_name)
+
+    if font_name not in SIGNATURE_FONTS:
+        raise ValueError("fonte de assinatura inválida")
+
+    font = None if image_path is not None else _signature_font(font_name, pymupdf)
+    date_font = None if image_path is not None else pymupdf.Font("helv")
+
+    with _open_unlocked(source) as document:
+        if placements is not None:
+            if not placements:
+                raise ValueError("posicione ao menos uma assinatura no PDF")
+            for item in placements:
+                number = int(item["page"])
+                if not 1 <= number <= document.page_count:
+                    raise ValueError(f"página fora do intervalo: {number}")
+                page = document[number - 1]
+                _normalize_page_orientation(page)
+                x = float(item["x"])
+                y = float(item["y"])
+                width = max(0.02, float(item["width"]))
+                height = max(0.02, float(item["height"]))
+                rect = pymupdf.Rect(
+                    page.rect.x0 + x * page.rect.width,
+                    page.rect.y0 + y * page.rect.height,
+                    page.rect.x0 + (x + width) * page.rect.width,
+                    page.rect.y0 + (y + height) * page.rect.height,
+                )
+                _stamp_signature(page, rect, text, font, date_font, image_path, pymupdf)
+        else:
+            if position not in SIGNATURE_POSITIONS:
+                raise ValueError("posição da assinatura inválida")
+            for number in parse_pages(pages, document.page_count):
+                page = document[number - 1]
+                _normalize_page_orientation(page)
+                rect = _automatic_signature_rect(page.rect, text, font, position, image_path is not None)
+                _stamp_signature(page, rect, text, font, date_font, image_path, pymupdf)
+
+        if image_path is None:
+            document.subset_fonts()
+        data = document.tobytes(garbage=4, deflate=True)
+    return _write_bytes(data, output_name)
+
+
+def _normalize_page_orientation(page) -> None:
+    """Bake any /Rotate into the page stream and wrap graphics state so stamps align to visual orientation."""
+    if page.rotation:
+        page.remove_rotation()
+    page.wrap_contents()
+
+
+def _signature_font(font_name: str, pymupdf):
+    spec = SIGNATURE_FONTS[font_name]
+    windir = Path(os.environ.get("WINDIR", "C:/Windows"))
+    candidate = windir / "Fonts" / spec["file"]
+    if candidate.is_file():
+        return pymupdf.Font(fontfile=str(candidate))
+    return pymupdf.Font(spec["fallback"])
+
+
+def _automatic_signature_rect(page_rect, text: str, font, position: str, has_image: bool):
+    import pymupdf
+
+    is_landscape = page_rect.width > page_rect.height
+    margin = min(36.0, page_rect.width * 0.06, page_rect.height * 0.06)
+    if has_image:
+        stamp_width, stamp_height = (160.0, 52.0) if is_landscape else (140.0, 52.0)
+    else:
+        stamp_width = max(120.0, font.text_length(text, fontsize=16) + 16.0)
+        stamp_height = 38.0
+    stamp_width = min(stamp_width, max(60.0, page_rect.width - 2 * margin))
+    if position.endswith("esquerda"):
+        x0 = page_rect.x0 + margin
+    elif position.endswith("centro"):
+        x0 = page_rect.x0 + (page_rect.width - stamp_width) / 2
+    else:
+        x0 = page_rect.x1 - margin - stamp_width
+    y0 = page_rect.y1 - margin - stamp_height if position.startswith("Inferior") else page_rect.y0 + margin
+    return pymupdf.Rect(x0, y0, x0 + stamp_width, y0 + stamp_height)
+
+
+def _stamp_signature(page, rect, text: str, font, date_font, image_path: Path | None, pymupdf) -> None:
+    if image_path is not None:
+        page.insert_image(rect, filename=str(image_path), keep_proportion=True)
+        return
+    date_area = min(13.0, max(8.0, rect.height * 0.30))
+    text_area = max(10.0, rect.height - date_area)
+    line_y = rect.y0 + text_area
+    fontsize = min(24.0, max(7.0, text_area * 0.68))
+    measured = max(1.0, font.text_length(text, fontsize=fontsize))
+    max_text_width = max(16.0, rect.width - 8.0)
+    if measured > max_text_width:
+        fontsize = max(6.0, fontsize * max_text_width / measured)
+    writer = pymupdf.TextWriter(page.rect)
+    writer.append((rect.x0 + 4.0, line_y - 4.0), text, font=font, fontsize=fontsize)
+    writer.write_text(page, color=(0.08, 0.09, 0.12))
+    page.draw_line(pymupdf.Point(rect.x0, line_y), pymupdf.Point(rect.x1, line_y), color=(0.2, 0.2, 0.24), width=0.6)
+    date_size = max(5.5, min(8.5, date_area * 0.68))
+    date_writer = pymupdf.TextWriter(page.rect)
+    date_writer.append((rect.x0 + 4.0, line_y + date_size + 2.0), date.today().strftime("%d/%m/%Y"), font=date_font, fontsize=date_size)
+    date_writer.write_text(page, color=(0.4, 0.4, 0.44))
 
 
 def compress_pdf(source: Path, output_name: str, level: str = "Recomendada") -> Path:
@@ -455,30 +569,6 @@ def _make_watermark(width: float, height: float, text: str) -> BytesIO:
     watermark.drawCentredString(0, 0, text)
     watermark.restoreState()
     watermark.save()
-    buffer.seek(0)
-    return buffer
-
-
-def _make_signature(width: float, height: float, text: str, position: str) -> BytesIO:
-    buffer = BytesIO()
-    stamp = canvas.Canvas(buffer, pagesize=(width, height))
-    margin = 36
-    stamp_width = max(120.0, stringWidth(text, "Helvetica-Oblique", 16) + 16)
-    if position.endswith("esquerda"):
-        x = margin
-    elif position.endswith("centro"):
-        x = (width - stamp_width) / 2
-    else:
-        x = width - margin - stamp_width
-    y = margin if position.startswith("Inferior") else height - margin - 32
-    stamp.setFont("Helvetica-Oblique", 16)
-    stamp.drawString(x + 8, y + 16, text)
-    stamp.setLineWidth(0.5)
-    stamp.line(x, y + 12, x + stamp_width, y + 12)
-    stamp.setFont("Helvetica", 8)
-    stamp.setFillGray(0.4)
-    stamp.drawString(x + 8, y, date.today().strftime("%d/%m/%Y"))
-    stamp.save()
     buffer.seek(0)
     return buffer
 
