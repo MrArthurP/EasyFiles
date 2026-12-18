@@ -111,6 +111,8 @@ As telas mantêm o tamanho da janela principal; quando necessário, role o conte
 Os pontos abaixo do título indicam a profundidade da navegação. Ao concluir uma
 operação, use **Abrir** para abrir o arquivo ou a pasta gerada no aplicativo padrão.
 
+O botão de histórico no topo esquerdo da janela principal lista os arquivos gerados ou modificados
+durante a sessão atual (o histórico é mantido apenas em memória e limpo ao encerrar o app).
 A engrenagem no topo da janela abre as **configurações**, onde é possível desligar
 cada animação (subir a janela, ícones pulando ao abrir, ícones ao passar o mouse e
 texto digitando), ajustar o **Tamanho dos ícones** (com controle deslizante entre
@@ -155,9 +157,13 @@ otimiza a estrutura), Recomendada e Extrema (reduzem a resolução das imagens).
 texto pesquisável e selecionável a PDFs digitalizados sem alterar a aparência das páginas;
 é possível pular páginas que já têm texto ou forçar OCR em todas.
 **Recortar** corta margens em milímetros (esquerda, direita, superior, inferior).
-**Assinar** carimba um texto e a data (assinatura visual, não criptográfica).
+**Assinar** permite escolher o modo **Automática** (posição fixa nas páginas escolhidas)
+ou **Manual** (abre um visualizador quadrado centralizado para clicar e arrastar com o
+botão esquerdo ou adicionar múltiplas assinaturas com o botão direito), podendo alterar
+a fonte do texto ou usar uma imagem PNG com a assinatura (assinatura visual, não criptográfica).
 **Ocultar texto** remove definitivamente os trechos informados (separados por `;`).
-**Comparar** gera uma página HTML com os textos de dois PDFs lado a lado.
+**Comparar** gera uma página HTML com os textos de dois PDFs lado a lado e, ao clicar
+em **Abrir**, exibe a comparação diretamente no visualizador interno do app.
 Não estão incluídos: recursos de IA (resumir e traduzir), digitalizar, PDF para PDF/A
 (precisa do Ghostscript), editar PDF e formulários.
 

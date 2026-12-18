@@ -106,6 +106,65 @@ class PdfToolsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             operations.sign_pdf(self.source, "x", "Maria", "Meio")
 
+    def test_sign_supports_custom_fonts_png_and_multiple_manual_placements(self):
+        placements = [
+            {"page": 1, "x": 0.1, "y": 0.2, "width": 0.35, "height": 0.12},
+            {"page": 1, "x": 0.5, "y": 0.7, "width": 0.35, "height": 0.12},
+            {"page": 3, "x": 0.2, "y": 0.5, "width": 0.35, "height": 0.12},
+        ]
+        signed_text = operations.sign_pdf(
+            self.source, "manual_texto", "João Conceição",
+            font_name="Caneta (Ink Free)", placements=placements,
+        )
+        with pymupdf.open(signed_text) as doc:
+            self.assertEqual(doc[0].get_text().count("João Conceição"), 2)
+            self.assertEqual(doc[1].get_text().count("João Conceição"), 0)
+            self.assertEqual(doc[2].get_text().count("João Conceição"), 1)
+
+        sig_png = self.root / "assinatura.png"
+        Image.new("RGBA", (120, 40), (10, 40, 160, 220)).save(sig_png)
+        signed_png = operations.sign_pdf(
+            self.source, "manual_png", image_path=sig_png,
+            placements=[{"page": 2, "x": 0.2, "y": 0.4, "width": 0.4, "height": 0.15}],
+        )
+        with pymupdf.open(signed_png) as doc:
+            self.assertEqual(len(doc[0].get_images()), 0)
+            self.assertEqual(len(doc[1].get_images()), 1)
+
+        with self.assertRaisesRegex(ValueError, "ao menos uma"):
+            operations.sign_pdf(self.source, "vazio", "Maria", placements=[])
+        with self.assertRaisesRegex(ValueError, "fonte"):
+            operations.sign_pdf(self.source, "fonte_bad", "Maria", font_name="Inexistente")
+
+    def test_sign_adapts_to_landscape_and_rotated_pages(self):
+        landscape_src = self.root / "paisagem.pdf"
+        doc = pymupdf.open()
+        p_native = doc.new_page(width=842, height=595)
+        p_native.insert_text((50, 80), "Paisagem nativa", fontsize=14)
+        for rot in (90, 180, 270):
+            p_rot = doc.new_page(width=400, height=600)
+            p_rot.insert_text((40, 80), f"Rotacionada {rot}", fontsize=14)
+            p_rot.set_rotation(rot)
+        doc.save(str(landscape_src))
+        doc.close()
+
+        signed = operations.sign_pdf(landscape_src, "paisagem_assinada", "Ana Costa", "Inferior direita")
+        with pymupdf.open(signed) as out:
+            for index, expected_size in enumerate([(842, 595), (600, 400), (400, 600), (600, 400)]):
+                page = out[index]
+                self.assertEqual((round(page.rect.width), round(page.rect.height)), expected_size)
+                spans = [
+                    span
+                    for block in page.get_text("dict")["blocks"]
+                    if block["type"] == 0
+                    for line in block["lines"]
+                    for span in line["spans"]
+                    if "Ana Costa" in span["text"]
+                ]
+                self.assertEqual(len(spans), 1)
+                self.assertGreater(spans[0]["bbox"][0], page.rect.width * 0.5)
+                self.assertGreater(spans[0]["bbox"][1], page.rect.height * 0.8)
+
     def test_compress_shrinks_image_heavy_pdfs_and_repair_opens_damaged_ones(self):
         noisy = self.root / "ruido.png"
         Image.effect_noise((1600, 1600), 80).convert("RGB").save(noisy)

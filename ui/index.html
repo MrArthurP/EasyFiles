@@ -12,6 +12,7 @@
     <header class="topbar">
       <div class="bar-side">
         <button id="back" class="icon-btn" type="button" aria-label="Voltar"></button>
+        <button id="history-btn" class="icon-btn" type="button" aria-label="Histórico"></button>
       </div>
       <h1 id="title" class="title">EasyFiles</h1>
       <div class="bar-side end">
@@ -27,6 +28,11 @@
 
     <section id="view-category" class="view hidden">
       <div id="cat-grid" class="grid"></div>
+    </section>
+
+    <section id="view-history" class="view hidden">
+      <p id="history-error" class="error" role="alert"></p>
+      <div id="history-list" class="list"></div>
     </section>
 
     <section id="view-settings" class="view hidden">
@@ -73,9 +79,51 @@
         <p id="error" class="error"></p>
         <div class="actions">
           <button id="cancel" class="btn ghost" type="button">Cancelar</button>
-          <button class="btn primary" type="submit">Executar</button>
+          <button id="form-submit" class="btn primary" type="submit">Executar</button>
         </div>
       </form>
+    </section>
+
+    <section id="view-sign-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-nav">
+          <button id="viewer-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
+          <span id="viewer-page-label" class="viewer-page-label">Página 1 / 1</span>
+          <button id="viewer-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-meta">
+          <span id="viewer-count" class="viewer-count">0 assinaturas</span>
+          <button id="viewer-remove" class="btn ghost btn-sm" type="button" disabled>Remover</button>
+        </div>
+      </div>
+      <div id="viewer-stage" class="viewer-stage">
+        <div id="viewer-page" class="viewer-page">
+          <img id="viewer-img" class="viewer-img" alt="Página do PDF" draggable="false">
+          <div id="viewer-overlays" class="viewer-overlays"></div>
+        </div>
+      </div>
+      <p id="viewer-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Clique/arraste (esq.): posicionar ou mover • Botão direito: nova assinatura</span>
+        <div class="actions">
+          <button id="viewer-back" class="btn ghost" type="button">Voltar</button>
+          <button id="viewer-close" class="btn ghost" type="button">Fechar</button>
+          <button id="viewer-apply" class="btn primary" type="button">Assinar PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-compare-viewer" class="view viewer-view hidden">
+      <div class="compare-stage">
+        <iframe id="compare-frame" class="compare-frame" title="Comparação de PDFs" sandbox=""></iframe>
+      </div>
+      <div class="viewer-footer">
+        <span id="compare-legend" class="viewer-tip"><span class="legend-add">Verde</span>: adicionado • <span class="legend-chg">Amarelo</span>: alterado • <span class="legend-sub">Vermelho</span>: removido</span>
+        <div class="actions">
+          <button id="compare-back" class="btn ghost" type="button">Voltar</button>
+          <button id="compare-close" class="btn primary" type="button">Fechar</button>
+        </div>
+      </div>
     </section>
 
     <section id="view-progress" class="view hidden">
