@@ -44,6 +44,8 @@ const ICONS = {
   "list-ol": "f0cb",
   "lock": "f023",
   "magnifying-glass": "f002",
+  "magnifying-glass-minus": "f010",
+  "magnifying-glass-plus": "f00e",
   "minus": "f068",
   "images": "f302",
   "object-group": "f247",
@@ -72,18 +74,107 @@ const $ = (id) => document.getElementById(id);
 const card = $("card");
 const state = { view: "main", op: null, paths: [], parent: "main", category: null, group: null, poll: null };
 const DEFAULT_ICON_SIZE = 88;
+const DEFAULT_TEXT_SIZE = 13;
 let api = null;
 let catalog = [];
 let operations = {};
 let typeTimer = null;
-let iconSizeTimer = null;
 let iconSizeBounds = { min: 48, max: 96, default: DEFAULT_ICON_SIZE };
+let textSizeBounds = { min: 11, max: 16, default: DEFAULT_TEXT_SIZE };
+let savedSettingsSnapshot = null;
+let draftSettings = null;
+let settingsControls = {};
 let signatureFonts = {};
 let textFonts = {};
+let anonymizeEntities = [];
 let signState = null;
+let redactState = null;
+let cropState = null;
 let watermarkState = null;
 let viewerDrag = null;
+let redactDrag = null;
+let cropDrag = null;
+let stagePan = null;
+let hidingTimer = null;
 let compareReturnView = "result";
+let compareZoom = 1.0;
+let zoomRenderTimer = null;
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3.0;
+const ZOOM_STEP = 0.25;
+
+function clampZoom(value) {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100));
+}
+
+function updateZoomUi(prefix, zoom) {
+  $(`${prefix}-zoom-reset`).textContent = `${Math.round(zoom * 100)}%`;
+  $(`${prefix}-zoom-out`).disabled = zoom <= MIN_ZOOM + 0.001;
+  $(`${prefix}-zoom-in`).disabled = zoom >= MAX_ZOOM - 0.001;
+}
+
+function layoutZoomedPdfPage(stageId, pageId, meta, zoom) {
+  const stage = $(stageId);
+  const availW = Math.max(100, stage.clientWidth - 16);
+  const availH = Math.max(100, stage.clientHeight - 16);
+  const fitScale = Math.min(availW / meta.width, availH / meta.height);
+  const scale = fitScale * (zoom || 1);
+  const pageEl = $(pageId);
+  pageEl.style.width = `${Math.floor(meta.width * scale)}px`;
+  pageEl.style.height = `${Math.floor(meta.height * scale)}px`;
+}
+
+function schedulePdfZoomImageRefresh(imgId, pageNumber, zoom, meta) {
+  if (!meta) return;
+  clearTimeout(zoomRenderTimer);
+  zoomRenderTimer = setTimeout(async () => {
+    const targetMaxWidth = Math.round(Math.min(2400, 900 * Math.max(1, zoom)));
+    try {
+      const pageData = await api.pdf_page_image(state.paths[0], pageNumber, targetMaxWidth);
+      $(imgId).src = pageData.src;
+    } catch {
+      // Keep the current rendered bitmap if the viewer closes mid-request.
+    }
+  }, 180);
+}
+
+function bindZoomControls(prefix, getZoom, setZoom, wheelStageId = null) {
+  setIcon($(`${prefix}-zoom-out`), "magnifying-glass-minus");
+  setIcon($(`${prefix}-zoom-in`), "magnifying-glass-plus");
+  $(`${prefix}-zoom-out`).addEventListener("click", () => setZoom(getZoom() - ZOOM_STEP));
+  $(`${prefix}-zoom-in`).addEventListener("click", () => setZoom(getZoom() + ZOOM_STEP));
+  $(`${prefix}-zoom-reset`).addEventListener("click", () => setZoom(1.0));
+  if (wheelStageId) {
+    $(wheelStageId).addEventListener("wheel", (event) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 0.15 : -0.15;
+      setZoom(getZoom() + delta);
+    }, { passive: false });
+  }
+}
+
+function bindStagePan(stageId) {
+  const stage = $(stageId);
+  stage.addEventListener("mousedown", (event) => {
+    const wantsPan = event.button === 1 || (event.button === 0 && event.ctrlKey);
+    if (!wantsPan) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stagePan = {
+      stage,
+      startX: event.clientX,
+      startY: event.clientY,
+      scrollLeft: stage.scrollLeft,
+      scrollTop: stage.scrollTop,
+    };
+    stage.classList.add("panning");
+  }, { capture: true });
+  stage.addEventListener("auxclick", (event) => {
+    if (event.button === 1) event.preventDefault();
+  });
+}
 
 function setIcon(element, name) {
   element.textContent = String.fromCodePoint(parseInt(ICONS[name], 16));
@@ -96,15 +187,46 @@ function fit() {
 }
 
 function showView(view) {
-  if (view !== "sign-viewer" && view !== "compare-viewer") {
+  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "redact-viewer" && view !== "crop-viewer") {
     card.classList.remove("viewer-mode");
   }
-  for (const name of ["main", "category", "history", "settings", "form", "sign-viewer", "compare-viewer", "progress", "result"]) {
+  for (const name of ["main", "category", "history", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "progress", "result"]) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
   $(`view-${view}`).scrollTop = 0;
   clearHint();
+}
+
+function minimizeWindow({ viewer = false } = {}) {
+  if (state.view === "settings" && !viewer && warnUnsavedSettings()) {
+    return;
+  }
+  clearTimeout(hidingTimer);
+  if (document.body.classList.contains("no-window-anim")) {
+    card.classList.remove("rise", "sink");
+    if (viewer) card.classList.remove("viewer-mode");
+    api.hide_window();
+    return;
+  }
+  card.classList.remove("rise", "sink");
+  void card.offsetWidth;
+  card.classList.add("sink");
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(hidingTimer);
+    card.removeEventListener("animationend", onEnd);
+    card.classList.remove("sink");
+    if (viewer) card.classList.remove("viewer-mode");
+    api.hide_window();
+  };
+  const onEnd = (event) => {
+    if (event.target === card && event.animationName === "sink") finish();
+  };
+  card.addEventListener("animationend", onEnd);
+  hidingTimer = setTimeout(finish, 320);
 }
 
 function setHeader(title, color, { back = false, gear = false, history = false, depth = 0 } = {}) {
@@ -131,6 +253,7 @@ function setHeader(title, color, { back = false, gear = false, history = false, 
 }
 
 function operationDepth() {
+  if (state.parent === "category_root") return 2;
   if (state.parent !== "category" || !state.category) return 1;
   return state.category.groups.length > 1 ? 3 : 2;
 }
@@ -193,8 +316,9 @@ function openCategory(category) {
   const grid = $("cat-grid");
   grid.innerHTML = "";
   category.groups.forEach((group, index) => {
-    grid.append(tile(group.label, group.icon, category.color, index, () => openGroup(category, group)));
+    grid.append(tile(group.label, group.icon, group.color || category.color, index, () => openGroup(category, group)));
   });
+  $("view-category").classList.toggle("scrollable", category.groups.length > 6);
   state.category = category;
   state.group = null;
   setHeader(category.label, category.color, { back: true, depth: 1 });
@@ -205,7 +329,8 @@ function openCategory(category) {
 function openGroup(category, group) {
   // A group with a single operation goes straight to its file picker.
   if (group.operations.length === 1) {
-    beginOperation(group.operations[0], "main", null, null);
+    const parent = category.groups.length > 1 ? "category_root" : "main";
+    beginOperation(group.operations[0], parent, parent === "category_root" ? category : null, null);
     return;
   }
   const grid = $("cat-grid");
@@ -213,9 +338,10 @@ function openGroup(category, group) {
   group.operations.forEach((op, index) => {
     grid.append(tile(op.label, op.icon, op.color, index, () => beginOperation(op, "category", category, group)));
   });
+  $("view-category").classList.toggle("scrollable", group.operations.length > 6);
   state.category = category;
   state.group = group;
-  setHeader(category.groups.length > 1 ? group.label : category.label, category.color, {
+  setHeader(category.groups.length > 1 ? group.label : category.label, group.color || category.color, {
     back: true, depth: category.groups.length > 1 ? 2 : 1,
   });
   showView("category");
@@ -225,6 +351,8 @@ function openGroup(category, group) {
 function returnTo() {
   if (state.parent === "category" && state.category && state.group) {
     openGroup(state.category, state.group);
+  } else if (state.parent === "category_root" && state.category) {
+    openCategory(state.category);
   } else {
     renderMain();
   }
@@ -233,13 +361,20 @@ function returnTo() {
 function goBack() {
   if (state.view === "sign-viewer") {
     exitSignViewer();
+  } else if (state.view === "redact-viewer") {
+    exitRedactViewer();
+  } else if (state.view === "crop-viewer") {
+    exitCropViewer();
   } else if (state.view === "compare-viewer") {
     exitCompareViewer();
   } else if (state.view === "form" || state.view === "result") {
     returnTo();
   } else if (state.view === "category" && state.group && state.category.groups.length > 1) {
     openCategory(state.category);
-  } else if (state.view === "category" || state.view === "settings" || state.view === "history") {
+  } else if (state.view === "settings") {
+    if (warnUnsavedSettings()) return;
+    renderMain();
+  } else if (state.view === "category" || state.view === "history") {
     renderMain();
   }
 }
@@ -287,6 +422,14 @@ function renderForm(op, paths, fields) {
   }
   if (op.id === "watermark") {
     renderWatermarkForm(box, fields);
+    return;
+  }
+  if (op.id === "redact") {
+    renderRedactForm(box, fields);
+    return;
+  }
+  if (op.id === "crop") {
+    renderCropForm(box, fields);
     return;
   }
 
@@ -884,9 +1027,11 @@ async function openSignViewer() {
   signState.pageCount = info.page_count;
   signState.pagesInfo = info.pages;
   signState.page = 1;
+  signState.zoom = 1.0;
   signState.placements = [];
   signState.activeId = null;
   signState.nextId = 1;
+  updateZoomUi("viewer", 1.0);
 
   card.classList.add("viewer-mode");
   await api.fit_viewer();
@@ -912,7 +1057,8 @@ async function loadViewerPage(pageNumber) {
   $("viewer-prev").disabled = clamped <= 1;
   $("viewer-next").disabled = clamped >= signState.pageCount;
 
-  const pageData = await api.pdf_page_image(state.paths[0], clamped);
+  const maxW = Math.round(Math.min(2400, 900 * Math.max(1, signState.zoom || 1)));
+  const pageData = await api.pdf_page_image(state.paths[0], clamped, maxW);
   const img = $("viewer-img");
   await new Promise((resolve) => {
     img.onload = resolve;
@@ -926,13 +1072,20 @@ function layoutViewerPage() {
   if (!signState || state.view !== "sign-viewer") return;
   const meta = signState.pagesInfo[signState.page - 1];
   if (!meta) return;
-  const stage = $("viewer-stage");
-  const availW = Math.max(100, stage.clientWidth - 16);
-  const availH = Math.max(100, stage.clientHeight - 16);
-  const scale = Math.min(availW / meta.width, availH / meta.height);
-  const pageEl = $("viewer-page");
-  pageEl.style.width = `${Math.floor(meta.width * scale)}px`;
-  pageEl.style.height = `${Math.floor(meta.height * scale)}px`;
+  layoutZoomedPdfPage("viewer-stage", "viewer-page", meta, signState.zoom || 1);
+}
+
+function setSignZoom(nextZoom) {
+  if (!signState) return;
+  signState.zoom = clampZoom(nextZoom);
+  updateZoomUi("viewer", signState.zoom);
+  layoutViewerPage();
+  renderViewerOverlays();
+  if (signState.zoom > 1.05) {
+    schedulePdfZoomImageRefresh(
+      "viewer-img", signState.page, signState.zoom, signState.pagesInfo[signState.page - 1],
+    );
+  }
 }
 
 function defaultSignatureBox(pageNumber) {
@@ -1068,12 +1221,632 @@ function renderViewerOverlays() {
   $("viewer-remove").disabled = signState.activeId === null;
 }
 
-function pageNormalizedPoint(event) {
-  const rect = $("viewer-page").getBoundingClientRect();
+function normalizedPointIn(element, event) {
+  const rect = element.getBoundingClientRect();
   return {
     x: Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width))),
     y: Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height))),
   };
+}
+
+function pageNormalizedPoint(event) {
+  return normalizedPointIn($("viewer-page"), event);
+}
+
+// ----- anonymization form & interactive PDF redaction viewer -----
+
+function renderRedactForm(box, fields) {
+  const map = Object.fromEntries(fields.map((field) => [field.key, field]));
+  const defaults = (map.entities?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const catalogItems = anonymizeEntities.length
+    ? anonymizeEntities
+    : defaults.map((key) => ({ key, label: key.toUpperCase() }));
+
+  redactState = {
+    mode: map.mode?.value || "Automática",
+    entities: new Set(defaults.length ? defaults : catalogItems.map((item) => item.key)),
+    pages: map.pages?.value || "",
+    name: map.name.value,
+    tool: "text",
+    page: 1,
+    pageCount: 1,
+    pagesInfo: [],
+    wordsByPage: {},
+    placements: [],
+    activeId: null,
+    nextId: 1,
+  };
+
+  const autoGroup = document.createElement("div");
+  const syncRedactForm = () => {
+    const isManual = redactState.mode === "Manual";
+    autoGroup.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir visualizador" : "Executar";
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de anonimização", ["Automática", "Manual"], redactState.mode, (mode) => {
+      redactState.mode = mode;
+      syncRedactForm();
+    }),
+  );
+
+  const entityField = document.createElement("div");
+  entityField.className = "field";
+  const labelRow = document.createElement("div");
+  labelRow.className = "field-label field-label-split";
+  const labelText = document.createElement("span");
+  labelText.textContent = "O que anonimizar";
+  const quickActions = document.createElement("div");
+  quickActions.className = "entity-actions";
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "link-btn";
+  allBtn.textContent = "Todos";
+  const noneBtn = document.createElement("button");
+  noneBtn.type = "button";
+  noneBtn.className = "link-btn";
+  noneBtn.textContent = "Limpar";
+  quickActions.append(allBtn, noneBtn);
+  labelRow.append(labelText, quickActions);
+
+  const entityList = document.createElement("div");
+  entityList.className = "entity-list";
+  const checkboxes = [];
+  for (const item of catalogItems) {
+    const row = document.createElement("label");
+    row.className = "entity-option";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = redactState.entities.has(item.key);
+    cb.addEventListener("change", () => {
+      if (cb.checked) redactState.entities.add(item.key);
+      else redactState.entities.delete(item.key);
+    });
+    const text = document.createElement("span");
+    text.textContent = item.label;
+    row.append(cb, text);
+    entityList.append(row);
+    checkboxes.push({ key: item.key, cb });
+  }
+  allBtn.addEventListener("click", () => {
+    for (const { key, cb } of checkboxes) {
+      cb.checked = true;
+      redactState.entities.add(key);
+    }
+  });
+  noneBtn.addEventListener("click", () => {
+    redactState.entities.clear();
+    for (const { cb } of checkboxes) cb.checked = false;
+  });
+
+  entityField.append(labelRow, entityList);
+  const pagesField = buildFieldElement(map.pages);
+  pagesField.querySelector("input").addEventListener("input", (event) => {
+    redactState.pages = event.target.value;
+  });
+  autoGroup.append(entityField, pagesField);
+
+  const nameField = buildFieldElement(map.name);
+  nameField.querySelector("input").addEventListener("input", (event) => {
+    redactState.name = event.target.value;
+  });
+
+  box.append(autoGroup, nameField);
+  syncRedactForm();
+}
+
+function submitRedactForm() {
+  $("error").textContent = "";
+  if (!redactState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (redactState.mode === "Manual") {
+    openRedactViewer();
+    return;
+  }
+  if (!redactState.entities.size) {
+    $("error").textContent = "Selecione ao menos um tipo de dado para anonimizar.";
+    return;
+  }
+  runOperation({
+    mode: "Automática",
+    entities: [...redactState.entities].join(","),
+    pages: redactState.pages,
+    name: redactState.name,
+  });
+}
+
+function setRedactTool(tool) {
+  if (!redactState) return;
+  redactState.tool = tool;
+  for (const btn of document.querySelectorAll("#view-redact-viewer .tool-btn")) {
+    btn.classList.toggle("active", btn.dataset.tool === tool);
+  }
+  $("redact-page").style.cursor = tool === "text" ? "text" : "crosshair";
+  const tips = {
+    text: "Arraste sobre o texto ou clique em uma palavra • Clique em uma área para mover/redimensionar",
+    rect: "Clique ou arraste para criar um quadrado • Clique em uma área para mover/redimensionar",
+    circle: "Clique ou arraste para criar um círculo • Clique em uma área para mover/redimensionar",
+  };
+  $("redact-tip").textContent = tips[tool] || tips.text;
+}
+
+async function openRedactViewer() {
+  $("error").textContent = "";
+  let info;
+  try {
+    info = await api.pdf_info(state.paths[0]);
+  } catch (error) {
+    $("error").textContent = error.message || String(error);
+    return;
+  }
+  redactState.pageCount = info.page_count;
+  redactState.pagesInfo = info.pages;
+  redactState.page = 1;
+  redactState.zoom = 1.0;
+  redactState.wordsByPage = {};
+  redactState.placements = [];
+  redactState.activeId = null;
+  redactState.nextId = 1;
+  updateZoomUi("redact", 1.0);
+  setRedactTool("text");
+
+  card.classList.add("viewer-mode");
+  await api.fit_viewer();
+  setHeader("Anonimizar PDF", state.op.color, { back: true, depth: operationDepth() });
+  showView("redact-viewer");
+  $("redact-error").textContent = "";
+  await loadRedactPage(1);
+}
+
+function exitRedactViewer() {
+  redactDrag = null;
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
+}
+
+async function loadRedactPage(pageNumber) {
+  if (!redactState) return;
+  const clamped = Math.max(1, Math.min(redactState.pageCount, pageNumber));
+  redactState.page = clamped;
+  $("redact-page-label").textContent = `Página ${clamped} / ${redactState.pageCount}`;
+  $("redact-prev").disabled = clamped <= 1;
+  $("redact-next").disabled = clamped >= redactState.pageCount;
+
+  const maxW = Math.round(Math.min(2400, 900 * Math.max(1, redactState.zoom || 1)));
+  const [pageData, words] = await Promise.all([
+    api.pdf_page_image(state.paths[0], clamped, maxW),
+    redactState.wordsByPage[clamped]
+      ? Promise.resolve(redactState.wordsByPage[clamped])
+      : api.pdf_page_words(state.paths[0], clamped),
+  ]);
+  redactState.wordsByPage[clamped] = words;
+
+  const img = $("redact-img");
+  await new Promise((resolve) => {
+    img.onload = resolve;
+    img.src = pageData.src;
+  });
+  layoutRedactPage();
+  renderRedactOverlays();
+}
+
+function layoutRedactPage() {
+  if (!redactState || state.view !== "redact-viewer") return;
+  const meta = redactState.pagesInfo[redactState.page - 1];
+  if (!meta) return;
+  layoutZoomedPdfPage("redact-stage", "redact-page", meta, redactState.zoom || 1);
+}
+
+function setRedactZoom(nextZoom) {
+  if (!redactState) return;
+  redactState.zoom = clampZoom(nextZoom);
+  updateZoomUi("redact", redactState.zoom);
+  layoutRedactPage();
+  renderRedactOverlays();
+  if (redactState.zoom > 1.05) {
+    schedulePdfZoomImageRefresh(
+      "redact-img", redactState.page, redactState.zoom, redactState.pagesInfo[redactState.page - 1],
+    );
+  }
+}
+
+function clampRedactItem(item) {
+  item.width = Math.max(0.012, Math.min(0.98, item.width));
+  item.height = Math.max(0.012, Math.min(0.98, item.height));
+  item.x = Math.max(0, Math.min(1 - item.width, item.x));
+  item.y = Math.max(0, Math.min(1 - item.height, item.y));
+}
+
+function addRedactItem({ shape, x, y, width, height }) {
+  const item = { id: redactState.nextId++, page: redactState.page, shape, x, y, width, height };
+  clampRedactItem(item);
+  redactState.placements.push(item);
+  redactState.activeId = item.id;
+  $("redact-error").textContent = "";
+  return item;
+}
+
+function removeRedactItem(id) {
+  redactState.placements = redactState.placements.filter((item) => item.id !== id);
+  if (redactState.activeId === id) {
+    const onPage = redactState.placements.filter((item) => item.page === redactState.page);
+    const fallback = onPage[onPage.length - 1] || redactState.placements[redactState.placements.length - 1];
+    redactState.activeId = fallback ? fallback.id : null;
+  }
+  renderRedactOverlays();
+}
+
+function findWordIndexAt(words, pt, pad = 0.008) {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (pt.x >= w.x - pad && pt.x <= w.x + w.width + pad && pt.y >= w.y - pad && pt.y <= w.y + w.height + pad) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function wordsInRedactSelection(startPt, endPt) {
+  const words = (redactState && redactState.wordsByPage[redactState.page]) || [];
+  if (!words.length) return [];
+  const dist = Math.hypot(endPt.x - startPt.x, endPt.y - startPt.y);
+  if (dist < 0.012) {
+    const hit = findWordIndexAt(words, endPt, 0.004);
+    return hit >= 0 ? [words[hit]] : [];
+  }
+  const idxA = findWordIndexAt(words, startPt, 0.006);
+  const idxB = findWordIndexAt(words, endPt, 0.006);
+  if (idxA >= 0 && idxB >= 0 && words[idxA].block === words[idxB].block) {
+    const lo = Math.min(idxA, idxB);
+    const hi = Math.max(idxA, idxB);
+    return words.slice(lo, hi + 1);
+  }
+  const x0 = Math.min(startPt.x, endPt.x);
+  const y0 = Math.min(startPt.y, endPt.y);
+  const x1 = Math.max(startPt.x, endPt.x);
+  const y1 = Math.max(startPt.y, endPt.y);
+  return words.filter((w) => w.x + w.width >= x0 && w.x <= x1 && w.y + w.height >= y0 && w.y <= y1);
+}
+
+function commitRedactTextSelection(selectedWords) {
+  if (!selectedWords.length) {
+    const words = redactState.wordsByPage[redactState.page] || [];
+    if (!words.length) {
+      $("redact-error").textContent = "Nenhuma palavra selecionável nesta página; use Quadrado ou Círculo.";
+    }
+    return;
+  }
+  const groups = new Map();
+  for (const w of selectedWords) {
+    const key = `${w.block}:${w.line}`;
+    if (!groups.has(key)) {
+      groups.set(key, { x0: w.x, y0: w.y, x1: w.x + w.width, y1: w.y + w.height });
+    } else {
+      const box = groups.get(key);
+      box.x0 = Math.min(box.x0, w.x);
+      box.y0 = Math.min(box.y0, w.y);
+      box.x1 = Math.max(box.x1, w.x + w.width);
+      box.y1 = Math.max(box.y1, w.y + w.height);
+    }
+  }
+  for (const box of groups.values()) {
+    const padX = 0.002;
+    const padY = 0.002;
+    addRedactItem({
+      shape: "rect",
+      x: box.x0 - padX,
+      y: box.y0 - padY,
+      width: (box.x1 - box.x0) + padX * 2,
+      height: (box.y1 - box.y0) + padY * 2,
+    });
+  }
+}
+
+function commitRedactShapeDraw(shape, startPt, endPt) {
+  const w = Math.abs(endPt.x - startPt.x);
+  const h = Math.abs(endPt.y - startPt.y);
+  if (w >= 0.015 || h >= 0.015) {
+    addRedactItem({
+      shape,
+      x: Math.min(startPt.x, endPt.x),
+      y: Math.min(startPt.y, endPt.y),
+      width: Math.max(0.018, w),
+      height: Math.max(0.018, h),
+    });
+    return;
+  }
+  const meta = redactState.pagesInfo[redactState.page - 1] || { width: 595, height: 842 };
+  const defW = shape === "circle" ? 0.11 : 0.18;
+  const defH = shape === "circle" ? Math.max(0.03, defW * (meta.width / Math.max(1, meta.height))) : 0.045;
+  addRedactItem({
+    shape,
+    x: endPt.x - defW / 2,
+    y: endPt.y - defH / 2,
+    width: defW,
+    height: defH,
+  });
+}
+
+function renderRedactOverlays() {
+  if (!redactState) return;
+  const layer = $("redact-overlays");
+  layer.replaceChildren();
+
+  for (const item of redactState.placements) {
+    if (item.page !== redactState.page) continue;
+    const el = document.createElement("div");
+    el.className = "redact-overlay";
+    if (item.shape === "circle") el.classList.add("circle");
+    el.classList.toggle("active", item.id === redactState.activeId);
+    el.dataset.id = String(item.id);
+    el.style.left = `${item.x * 100}%`;
+    el.style.top = `${item.y * 100}%`;
+    el.style.width = `${item.width * 100}%`;
+    el.style.height = `${item.height * 100}%`;
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "sig-remove";
+    removeBtn.textContent = "×";
+    removeBtn.setAttribute("aria-label", "Remover marcação");
+
+    const resizeHandle = document.createElement("span");
+    resizeHandle.className = "sig-resize";
+
+    el.append(removeBtn, resizeHandle);
+    layer.append(el);
+  }
+
+  if (redactDrag && redactDrag.kind === "draw") {
+    const draft = document.createElement("div");
+    draft.className = `redact-draft ${redactDrag.shape === "circle" ? "circle" : ""}`;
+    const x0 = Math.min(redactDrag.startPt.x, redactDrag.currentPt.x);
+    const y0 = Math.min(redactDrag.startPt.y, redactDrag.currentPt.y);
+    const w = Math.abs(redactDrag.currentPt.x - redactDrag.startPt.x);
+    const h = Math.abs(redactDrag.currentPt.y - redactDrag.startPt.y);
+    draft.style.left = `${x0 * 100}%`;
+    draft.style.top = `${y0 * 100}%`;
+    draft.style.width = `${Math.max(0.005, w) * 100}%`;
+    draft.style.height = `${Math.max(0.005, h) * 100}%`;
+    layer.append(draft);
+  } else if (redactDrag && redactDrag.kind === "select-text") {
+    for (const w of redactDrag.selectedWords) {
+      const mark = document.createElement("div");
+      mark.className = "redact-word-preview";
+      mark.style.left = `${w.x * 100}%`;
+      mark.style.top = `${w.y * 100}%`;
+      mark.style.width = `${w.width * 100}%`;
+      mark.style.height = `${w.height * 100}%`;
+      layer.append(mark);
+    }
+  }
+
+  const total = redactState.placements.length;
+  $("redact-count").textContent = total === 1 ? "1 marcação" : `${total} marcações`;
+  $("redact-remove").disabled = redactState.activeId === null;
+}
+
+// ----- crop form & interactive crop ruler viewer -----
+
+function defaultCropBox(meta = { width: 595, height: 842 }) {
+  const marginPt = 10 * (72 / 25.4);
+  const mx = Math.max(0.03, Math.min(0.15, marginPt / Math.max(1, meta.width)));
+  const my = Math.max(0.03, Math.min(0.15, marginPt / Math.max(1, meta.height)));
+  return { x: mx, y: my, width: 1 - 2 * mx, height: 1 - 2 * my };
+}
+
+function renderCropForm(box, fields) {
+  const map = Object.fromEntries(fields.map((field) => [field.key, field]));
+  cropState = {
+    mode: map.mode?.value || "Automático",
+    margins: map.margins?.value || "10, 10, 10, 10",
+    pages: map.pages?.value || "",
+    name: map.name.value,
+    page: 1,
+    pageCount: 1,
+    pagesInfo: [],
+    zoom: 1.0,
+    applyAll: true,
+    allBox: defaultCropBox(),
+    perPage: {},
+  };
+
+  const marginsField = buildFieldElement(map.margins);
+  marginsField.querySelector("input").addEventListener("input", (event) => {
+    cropState.margins = event.target.value;
+  });
+
+  const syncCropForm = () => {
+    const isManual = cropState.mode === "Manual";
+    marginsField.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir visualizador" : "Executar";
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de corte", ["Automático", "Manual"], cropState.mode, (mode) => {
+      cropState.mode = mode;
+      syncCropForm();
+    }),
+    marginsField,
+  );
+
+  const pagesField = buildFieldElement(map.pages);
+  pagesField.querySelector("input").addEventListener("input", (event) => {
+    cropState.pages = event.target.value;
+  });
+  const nameField = buildFieldElement(map.name);
+  nameField.querySelector("input").addEventListener("input", (event) => {
+    cropState.name = event.target.value;
+  });
+  box.append(pagesField, nameField);
+  syncCropForm();
+}
+
+function submitCropForm() {
+  $("error").textContent = "";
+  if (!cropState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (cropState.mode === "Manual") {
+    openCropViewer();
+    return;
+  }
+  if (!cropState.margins.trim()) {
+    $("error").textContent = "Informe as margens a cortar.";
+    return;
+  }
+  runOperation({
+    mode: "Automático",
+    margins: cropState.margins,
+    pages: cropState.pages,
+    name: cropState.name,
+  });
+}
+
+function activeCropBox() {
+  if (!cropState) return defaultCropBox();
+  if (cropState.applyAll) return cropState.allBox;
+  if (!cropState.perPage[cropState.page]) {
+    cropState.perPage[cropState.page] = { ...cropState.allBox };
+  }
+  return cropState.perPage[cropState.page];
+}
+
+async function openCropViewer() {
+  $("error").textContent = "";
+  let info;
+  try {
+    info = await api.pdf_info(state.paths[0]);
+  } catch (error) {
+    $("error").textContent = error.message || String(error);
+    return;
+  }
+  cropState.pageCount = info.page_count;
+  cropState.pagesInfo = info.pages;
+  cropState.page = 1;
+  cropState.zoom = 1.0;
+  cropState.applyAll = true;
+  cropState.allBox = defaultCropBox(info.pages[0]);
+  cropState.perPage = {};
+  $("crop-all-pages").checked = true;
+  updateZoomUi("crop", 1.0);
+
+  card.classList.add("viewer-mode");
+  await api.fit_viewer();
+  setHeader("Recortar PDF", state.op.color, { back: true, depth: operationDepth() });
+  showView("crop-viewer");
+  $("crop-error").textContent = "";
+  await loadCropPage(1);
+}
+
+function exitCropViewer() {
+  cropDrag = null;
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
+}
+
+async function loadCropPage(pageNumber) {
+  if (!cropState) return;
+  const clamped = Math.max(1, Math.min(cropState.pageCount, pageNumber));
+  cropState.page = clamped;
+  $("crop-page-label").textContent = `Página ${clamped} / ${cropState.pageCount}`;
+  $("crop-prev").disabled = clamped <= 1;
+  $("crop-next").disabled = clamped >= cropState.pageCount;
+
+  const maxW = Math.round(Math.min(2400, 900 * Math.max(1, cropState.zoom || 1)));
+  const pageData = await api.pdf_page_image(state.paths[0], clamped, maxW);
+  const img = $("crop-img");
+  await new Promise((resolve) => {
+    img.onload = resolve;
+    img.src = pageData.src;
+  });
+  layoutCropPage();
+  renderCropOverlay();
+}
+
+function layoutCropPage() {
+  if (!cropState || state.view !== "crop-viewer") return;
+  const meta = cropState.pagesInfo[cropState.page - 1];
+  if (!meta) return;
+  layoutZoomedPdfPage("crop-stage", "crop-page", meta, cropState.zoom || 1);
+}
+
+function setCropZoom(nextZoom) {
+  if (!cropState) return;
+  cropState.zoom = clampZoom(nextZoom);
+  updateZoomUi("crop", cropState.zoom);
+  layoutCropPage();
+  renderCropOverlay();
+  if (cropState.zoom > 1.05) {
+    schedulePdfZoomImageRefresh(
+      "crop-img", cropState.page, cropState.zoom, cropState.pagesInfo[cropState.page - 1],
+    );
+  }
+}
+
+function renderCropOverlay() {
+  if (!cropState) return;
+  const layer = $("crop-overlays");
+  layer.replaceChildren();
+  const box = activeCropBox();
+
+  const el = document.createElement("div");
+  el.className = "crop-box";
+  el.style.left = `${box.x * 100}%`;
+  el.style.top = `${box.y * 100}%`;
+  el.style.width = `${box.width * 100}%`;
+  el.style.height = `${box.height * 100}%`;
+
+  for (const edge of ["n", "s", "w", "e"]) {
+    const bar = document.createElement("span");
+    bar.className = `crop-edge ${edge}`;
+    bar.dataset.dir = edge;
+    el.append(bar);
+  }
+  for (const corner of ["nw", "ne", "sw", "se"]) {
+    const handle = document.createElement("span");
+    handle.className = `crop-handle ${corner}`;
+    handle.dataset.dir = corner;
+    el.append(handle);
+  }
+  layer.append(el);
+
+  const meta = cropState.pagesInfo[cropState.page - 1] || { width: 595, height: 842 };
+  const PT_TO_MM = 25.4 / 72;
+  const leftMm = Math.round(box.x * meta.width * PT_TO_MM);
+  const rightMm = Math.round(Math.max(0, (1 - box.x - box.width) * meta.width * PT_TO_MM));
+  const topMm = Math.round(box.y * meta.height * PT_TO_MM);
+  const bottomMm = Math.round(Math.max(0, (1 - box.y - box.height) * meta.height * PT_TO_MM));
+  $("crop-dims").textContent = `E:${leftMm} D:${rightMm} S:${topMm} I:${bottomMm} mm`;
+}
+
+function updateCropBoxFromDrag(dir, startBox, dx, dy) {
+  const MIN = 0.04;
+  let x0 = startBox.x;
+  let y0 = startBox.y;
+  let x1 = startBox.x + startBox.width;
+  let y1 = startBox.y + startBox.height;
+
+  if (dir === "move") {
+    const nx = Math.max(0, Math.min(1 - startBox.width, startBox.x + dx));
+    const ny = Math.max(0, Math.min(1 - startBox.height, startBox.y + dy));
+    return { x: nx, y: ny, width: startBox.width, height: startBox.height };
+  }
+  if (dir.includes("w")) x0 = Math.max(0, Math.min(x1 - MIN, startBox.x + dx));
+  if (dir.includes("e")) x1 = Math.min(1, Math.max(x0 + MIN, startBox.x + startBox.width + dx));
+  if (dir.includes("n")) y0 = Math.max(0, Math.min(y1 - MIN, startBox.y + dy));
+  if (dir.includes("s")) y1 = Math.min(1, Math.max(y0 + MIN, startBox.y + startBox.height + dy));
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 function styledCompareHtml(rawHtml) {
@@ -1094,10 +1867,20 @@ function styledCompareHtml(rawHtml) {
   return /<\/head>/i.test(rawHtml) ? rawHtml.replace(/<\/head>/i, `${theme}</head>`) : `${theme}${rawHtml}`;
 }
 
+function applyCompareZoom(nextZoom) {
+  compareZoom = clampZoom(nextZoom);
+  updateZoomUi("compare", compareZoom);
+  const frame = $("compare-frame");
+  frame.style.width = `${(100 / compareZoom).toFixed(4)}%`;
+  frame.style.height = `${(100 / compareZoom).toFixed(4)}%`;
+  frame.style.transform = `scale(${compareZoom})`;
+}
+
 async function openCompareViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const html = targetPath ? await api.read_result_html(targetPath) : await api.read_result_html();
   compareReturnView = returnView;
   $("compare-frame").srcdoc = styledCompareHtml(html);
+  applyCompareZoom(1.0);
   card.classList.add("viewer-mode");
   await api.fit_viewer();
   const label = title || (state.op ? state.op.label : "Comparar PDFs");
@@ -1244,16 +2027,22 @@ function cardDimensions(size) {
   };
 }
 
-function applyIconSize(size, { resize = true } = {}) {
+function updateIconSizePreview(size) {
   const parsed = Number.isFinite(Number(size)) ? Math.round(Number(size)) : iconSizeBounds.default;
   const clamped = Math.max(iconSizeBounds.min, Math.min(iconSizeBounds.max, parsed));
+  card.style.setProperty("--preview-tile-size", `${clamped}px`);
+  $("icon-size-value").textContent = `${clamped} px`;
+  $("icon-size-slider").value = String(clamped);
+  return clamped;
+}
+
+function applyIconSize(size, { resize = true } = {}) {
+  const clamped = updateIconSizePreview(size);
   const { width, height, rowGap, colGap } = cardDimensions(clamped);
   card.style.setProperty("--tile-size", `${clamped}px`);
   card.style.setProperty("--grid-row-gap", `${rowGap}px`);
   card.style.setProperty("--grid-col-gap", `${colGap}px`);
   card.classList.toggle("large-icons", clamped > iconSizeBounds.max);
-  $("icon-size-value").textContent = `${clamped} px`;
-  $("icon-size-slider").value = String(clamped);
   if (resize) {
     card.style.setProperty("--card-width", `${width}px`);
     card.style.setProperty("--card-height", `${height}px`);
@@ -1262,38 +2051,105 @@ function applyIconSize(size, { resize = true } = {}) {
   return clamped;
 }
 
+function updateTextSizePreview(size) {
+  const parsed = Number.isFinite(Number(size)) ? Math.round(Number(size)) : textSizeBounds.default;
+  const clamped = Math.max(textSizeBounds.min, Math.min(textSizeBounds.max, parsed));
+  $("text-size-value").textContent = `${clamped} px`;
+  $("text-size-slider").value = String(clamped);
+  $("text-size-preview").style.fontSize = `${clamped}px`;
+  return clamped;
+}
+
+function applyTextSize(size) {
+  const clamped = updateTextSizePreview(size);
+  document.documentElement.style.setProperty("--font-size", `${clamped}px`);
+  return clamped;
+}
+
+function snapshotFromSettings(data) {
+  return {
+    window_animation: Boolean(data.settings.window_animation),
+    icon_appear_animation: Boolean(data.settings.icon_appear_animation),
+    icon_hover_animation: Boolean(data.settings.icon_hover_animation),
+    tooltip_typing_animation: Boolean(data.settings.tooltip_typing_animation),
+    icon_size: Number(data.settings.icon_size ?? iconSizeBounds.default),
+    text_size: Number(data.settings.text_size ?? textSizeBounds.default),
+    download_dir: data.download_dir || "",
+  };
+}
+
+function hasSettingsChanges() {
+  if (!savedSettingsSnapshot || !draftSettings) return false;
+  return Object.keys(savedSettingsSnapshot).some((key) => draftSettings[key] !== savedSettingsSnapshot[key]);
+}
+
+function syncSettingsDirtyUi() {
+  const dirty = hasSettingsChanges();
+  $("settings-apply").disabled = !dirty;
+  $("settings-discard").disabled = !dirty;
+  if (!dirty) {
+    $("settings-warning").textContent = "";
+    $("settings-warning").classList.add("hidden");
+  }
+}
+
+function warnUnsavedSettings() {
+  if (!hasSettingsChanges()) return false;
+  const box = $("settings-warning");
+  box.textContent = "As alterações não serão aplicadas se você sair sem confirmar. Clique em \"Aplicar\" para salvar ou em \"Descartar\" para desfazer.";
+  box.classList.remove("hidden");
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  $("settings-apply").focus();
+  return true;
+}
+
+function paintDraftSettings() {
+  if (!draftSettings) return;
+  for (const [key] of SETTINGS) {
+    const ctrl = settingsControls[key];
+    if (!ctrl) continue;
+    const checked = Boolean(draftSettings[key]);
+    ctrl.input.checked = checked;
+    ctrl.paint(checked);
+  }
+  updateIconSizePreview(draftSettings.icon_size);
+  updateTextSizePreview(draftSettings.text_size);
+  $("folder-path").textContent = draftSettings.download_dir;
+  syncSettingsDirtyUi();
+}
+
 function applySettings(data) {
   if (data.icon_size_bounds) iconSizeBounds = data.icon_size_bounds;
-  const slider = $("icon-size-slider");
-  slider.min = String(iconSizeBounds.min);
-  slider.max = String(iconSizeBounds.max);
+  if (data.text_size_bounds) textSizeBounds = data.text_size_bounds;
+  const iconSlider = $("icon-size-slider");
+  iconSlider.min = String(iconSizeBounds.min);
+  iconSlider.max = String(iconSizeBounds.max);
   $("icon-size-min").textContent = `${iconSizeBounds.min} px`;
   $("icon-size-max").textContent = `${iconSizeBounds.max} px`;
+
+  const textSlider = $("text-size-slider");
+  textSlider.min = String(textSizeBounds.min);
+  textSlider.max = String(textSizeBounds.max);
+  $("text-size-min").textContent = `${textSizeBounds.min} px`;
+  $("text-size-max").textContent = `${textSizeBounds.max} px`;
+
   for (const [key, , bodyClass] of SETTINGS) {
     document.body.classList.toggle(bodyClass, !Boolean(data.settings[key]));
   }
   applyIconSize(data.settings.icon_size);
-}
-
-function setIconSizePanelOpen(open) {
-  $("icon-size-toggle").setAttribute("aria-expanded", String(open));
-  $("icon-size-panel").classList.toggle("open", open);
-  $("icon-size-panel").setAttribute("aria-hidden", String(!open));
-  if (open) {
-    setTimeout(() => {
-      $("icon-size-panel").scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }, 180);
-  }
+  applyTextSize(data.settings.text_size);
 }
 
 async function openSettings() {
   const data = await api.get_settings();
   applySettings(data);
-  setIconSizePanelOpen(false);
+  savedSettingsSnapshot = snapshotFromSettings(data);
+  draftSettings = { ...savedSettingsSnapshot };
+  settingsControls = {};
   const list = $("setting-list");
   list.innerHTML = "";
-  for (const [key, label, bodyClass] of SETTINGS) {
-    const on = Boolean(data.settings[key]);
+  for (const [key, label] of SETTINGS) {
+    const on = Boolean(draftSettings[key]);
     const row = document.createElement("div");
     row.className = "row";
 
@@ -1320,28 +2176,48 @@ async function openSettings() {
       state_text.classList.toggle("off", !checked);
     };
     paint(on);
-    input.addEventListener("change", async () => {
+    input.addEventListener("change", () => {
+      draftSettings[key] = input.checked;
       paint(input.checked);
-      document.body.classList.toggle(bodyClass, !input.checked);
-      await api.set_setting(key, input.checked);
+      syncSettingsDirtyUi();
     });
+    settingsControls[key] = { input, paint };
 
     right.append(state_text, switchLabel);
     row.append(name, right);
     list.append(row);
   }
-  $("folder-path").textContent = data.download_dir;
+  paintDraftSettings();
   setHeader("Configurações", "multi", { back: true, depth: 1 });
   showView("settings");
   fit();
 }
 
 async function pickFolder() {
-  const folder = await api.pick_download_dir();
-  if (folder) {
+  const folder = await api.browse_download_dir();
+  if (folder && draftSettings) {
+    draftSettings.download_dir = folder;
     $("folder-path").textContent = folder;
+    syncSettingsDirtyUi();
     fit();
   }
+}
+
+async function applyDraftSettings() {
+  if (!draftSettings) return;
+  const updated = await api.set_settings(draftSettings);
+  applySettings(updated);
+  savedSettingsSnapshot = snapshotFromSettings(updated);
+  draftSettings = { ...savedSettingsSnapshot };
+  paintDraftSettings();
+  fit();
+}
+
+function discardDraftSettings() {
+  if (!savedSettingsSnapshot) return;
+  draftSettings = { ...savedSettingsSnapshot };
+  paintDraftSettings();
+  fit();
 }
 
 // ----- entry points -----
@@ -1349,7 +2225,8 @@ async function pickFolder() {
 // Called by the tray menu (through WebApi.show): opens the operation, or the main screen when no operation is given.
 window.openFrom = async (opId) => {
   await booted;
-  card.classList.remove("rise");
+  clearTimeout(hidingTimer);
+  card.classList.remove("rise", "sink");
   void card.offsetWidth; // restart the slide-up animation
   card.classList.add("rise");
   if (opId && operations[opId]) {
@@ -1372,6 +2249,7 @@ const booted = ready.then(async (bridge) => {
   catalog = await api.get_catalog();
   signatureFonts = await api.get_signature_fonts();
   textFonts = await api.get_text_fonts();
+  anonymizeEntities = await api.get_anonymize_entities();
   for (const category of catalog) {
     for (const group of category.groups) {
       for (const op of group.operations) operations[op.id] = op;
@@ -1380,11 +2258,21 @@ const booted = ready.then(async (bridge) => {
   setIcon($("back"), "arrow-left");
   setIcon($("history-btn"), "clock-rotate-left");
   setIcon($("gear"), "gear");
-  setIcon($("icon-size-chevron"), "chevron-down");
   setIcon($("pick-folder"), "folder-open");
   setIcon($("minimize"), "minus");
   setIcon($("viewer-prev"), "chevron-left");
   setIcon($("viewer-next"), "chevron-right");
+  setIcon($("redact-prev"), "chevron-left");
+  setIcon($("redact-next"), "chevron-right");
+  setIcon($("crop-prev"), "chevron-left");
+  setIcon($("crop-next"), "chevron-right");
+  bindZoomControls("viewer", () => (signState ? signState.zoom || 1 : 1), setSignZoom, "viewer-stage");
+  bindZoomControls("redact", () => (redactState ? redactState.zoom || 1 : 1), setRedactZoom, "redact-stage");
+  bindZoomControls("crop", () => (cropState ? cropState.zoom || 1 : 1), setCropZoom, "crop-stage");
+  bindZoomControls("compare", () => compareZoom, applyCompareZoom);
+  bindStagePan("viewer-stage");
+  bindStagePan("redact-stage");
+  bindStagePan("crop-stage");
   $("back").addEventListener("click", goBack);
   $("history-btn").addEventListener("click", openHistory);
   $("history-btn").addEventListener("mouseenter", () => typeHint("Histórico"));
@@ -1392,25 +2280,28 @@ const booted = ready.then(async (bridge) => {
   $("gear").addEventListener("click", openSettings);
   $("gear").addEventListener("mouseenter", () => typeHint("Configurações"));
   $("gear").addEventListener("mouseleave", clearHint);
-  $("icon-size-toggle").addEventListener("click", () => {
-    const isOpen = $("icon-size-toggle").getAttribute("aria-expanded") === "true";
-    setIconSizePanelOpen(!isOpen);
-  });
   $("icon-size-slider").addEventListener("input", (event) => {
-    const size = applyIconSize(event.target.value, { resize: false });
-    clearTimeout(iconSizeTimer);
-    iconSizeTimer = setTimeout(() => api.set_setting("icon_size", size), 150);
+    const size = updateIconSizePreview(event.target.value);
+    if (draftSettings) {
+      draftSettings.icon_size = size;
+      syncSettingsDirtyUi();
+    }
   });
-  $("icon-size-slider").addEventListener("change", async (event) => {
-    clearTimeout(iconSizeTimer);
-    const size = applyIconSize(event.target.value, { resize: true });
-    fit();
-    await api.set_setting("icon_size", size);
+  $("text-size-slider").addEventListener("input", (event) => {
+    const size = updateTextSizePreview(event.target.value);
+    if (draftSettings) {
+      draftSettings.text_size = size;
+      syncSettingsDirtyUi();
+    }
   });
-  $("minimize").addEventListener("click", () => api.hide_window());
+  $("settings-apply").addEventListener("click", applyDraftSettings);
+  $("settings-discard").addEventListener("click", discardDraftSettings);
+  $("minimize").addEventListener("click", () => {
+    minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
+  });
   $("cancel").addEventListener("click", returnTo);
   $("back-result").addEventListener("click", returnTo);
-  $("close-result").addEventListener("click", () => api.hide_window());
+  $("close-result").addEventListener("click", () => minimizeWindow());
   $("open-result").addEventListener("click", async () => {
     $("open-error").textContent = "";
     try {
@@ -1424,10 +2315,7 @@ const booted = ready.then(async (bridge) => {
     }
   });
   $("compare-back").addEventListener("click", exitCompareViewer);
-  $("compare-close").addEventListener("click", () => {
-    card.classList.remove("viewer-mode");
-    api.hide_window();
-  });
+  $("compare-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
   $("pick-folder").addEventListener("click", pickFolder);
   $("form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1437,6 +2325,14 @@ const booted = ready.then(async (bridge) => {
     }
     if (state.op && state.op.id === "watermark") {
       submitWatermarkForm();
+      return;
+    }
+    if (state.op && state.op.id === "redact") {
+      submitRedactForm();
+      return;
+    }
+    if (state.op && state.op.id === "crop") {
+      submitCropForm();
       return;
     }
     const values = {};
@@ -1452,10 +2348,7 @@ const booted = ready.then(async (bridge) => {
     if (signState && signState.activeId !== null) removeSignature(signState.activeId);
   });
   $("viewer-back").addEventListener("click", exitSignViewer);
-  $("viewer-close").addEventListener("click", () => {
-    card.classList.remove("viewer-mode");
-    api.hide_window();
-  });
+  $("viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
   $("viewer-apply").addEventListener("click", () => {
     if (!signState || !signState.placements.length) {
       $("viewer-error").textContent = "Clique no PDF para posicionar ao menos uma assinatura.";
@@ -1463,6 +2356,111 @@ const booted = ready.then(async (bridge) => {
     }
     card.classList.remove("viewer-mode");
     runOperation(buildSignValues());
+  });
+
+  $("redact-prev").addEventListener("click", () => loadRedactPage(redactState.page - 1));
+  $("redact-next").addEventListener("click", () => loadRedactPage(redactState.page + 1));
+  for (const btn of document.querySelectorAll("#view-redact-viewer .tool-btn")) {
+    btn.addEventListener("click", () => setRedactTool(btn.dataset.tool));
+  }
+  $("redact-remove").addEventListener("click", () => {
+    if (redactState && redactState.activeId !== null) removeRedactItem(redactState.activeId);
+  });
+  $("redact-viewer-back").addEventListener("click", exitRedactViewer);
+  $("redact-viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("redact-viewer-apply").addEventListener("click", () => {
+    if (!redactState || !redactState.placements.length) {
+      $("redact-error").textContent = "Selecione texto ou adicione ao menos uma forma para anonimizar.";
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation({
+      mode: "Manual",
+      name: redactState.name,
+      placements: JSON.stringify(
+        redactState.placements.map(({ page, shape, x, y, width, height }) => ({
+          page, shape, x, y, width, height,
+        })),
+      ),
+    });
+  });
+
+  $("redact-page").addEventListener("mousedown", (event) => {
+    if (!redactState || event.button !== 0) return;
+    const removeBtn = event.target.closest(".sig-remove");
+    if (removeBtn) {
+      const overlay = removeBtn.closest(".redact-overlay");
+      if (overlay) removeRedactItem(Number(overlay.dataset.id));
+      return;
+    }
+    const pt = normalizedPointIn($("redact-page"), event);
+    const resizeHandle = event.target.closest(".sig-resize");
+    if (resizeHandle) {
+      const overlay = resizeHandle.closest(".redact-overlay");
+      const item = overlay && redactState.placements.find((p) => p.id === Number(overlay.dataset.id));
+      if (!item) return;
+      redactState.activeId = item.id;
+      redactDrag = { kind: "resize", item, startX: pt.x, startY: pt.y, startW: item.width, startH: item.height };
+      renderRedactOverlays();
+      return;
+    }
+    const hit = event.target.closest(".redact-overlay");
+    if (hit) {
+      const item = redactState.placements.find((p) => p.id === Number(hit.dataset.id));
+      if (!item) return;
+      redactState.activeId = item.id;
+      redactDrag = { kind: "move", item, offsetX: pt.x - item.x, offsetY: pt.y - item.y };
+      renderRedactOverlays();
+      return;
+    }
+    $("redact-error").textContent = "";
+    if (redactState.tool === "text") {
+      redactDrag = { kind: "select-text", startPt: pt, currentPt: pt, selectedWords: wordsInRedactSelection(pt, pt) };
+    } else {
+      redactDrag = { kind: "draw", shape: redactState.tool, startPt: pt, currentPt: pt };
+    }
+    renderRedactOverlays();
+  });
+
+  $("crop-prev").addEventListener("click", () => loadCropPage(cropState.page - 1));
+  $("crop-next").addEventListener("click", () => loadCropPage(cropState.page + 1));
+  $("crop-all-pages").addEventListener("change", (event) => {
+    if (!cropState) return;
+    cropState.applyAll = event.target.checked;
+    renderCropOverlay();
+  });
+  $("crop-reset").addEventListener("click", () => {
+    if (!cropState) return;
+    const meta = cropState.pagesInfo[cropState.page - 1];
+    const fresh = defaultCropBox(meta);
+    if (cropState.applyAll) cropState.allBox = fresh;
+    else cropState.perPage[cropState.page] = fresh;
+    renderCropOverlay();
+  });
+  $("crop-viewer-back").addEventListener("click", exitCropViewer);
+  $("crop-viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("crop-viewer-apply").addEventListener("click", () => {
+    if (!cropState) return;
+    card.classList.remove("viewer-mode");
+    const payload = cropState.applyAll
+      ? { all: cropState.allBox }
+      : { all: cropState.allBox, pages: cropState.perPage };
+    runOperation({
+      mode: "Manual",
+      pages: cropState.pages,
+      name: cropState.name,
+      crop_boxes: JSON.stringify(payload),
+    });
+  });
+
+  $("crop-page").addEventListener("mousedown", (event) => {
+    if (!cropState || event.button !== 0) return;
+    const pt = normalizedPointIn($("crop-page"), event);
+    const handle = event.target.closest("[data-dir]");
+    const dir = handle ? handle.dataset.dir : (event.target.closest(".crop-box") ? "move" : null);
+    if (!dir) return;
+    event.preventDefault();
+    cropDrag = { dir, startPt: pt, startBox: { ...activeCropBox() } };
   });
 
   $("viewer-page").addEventListener("mousedown", (event) => {
@@ -1516,6 +2514,51 @@ const booted = ready.then(async (bridge) => {
   });
 
   window.addEventListener("mousemove", (event) => {
+    if (stagePan) {
+      stagePan.stage.scrollLeft = stagePan.scrollLeft - (event.clientX - stagePan.startX);
+      stagePan.stage.scrollTop = stagePan.scrollTop - (event.clientY - stagePan.startY);
+      return;
+    }
+    if (cropDrag && cropState) {
+      const pt = normalizedPointIn($("crop-page"), event);
+      const updated = updateCropBoxFromDrag(
+        cropDrag.dir,
+        cropDrag.startBox,
+        pt.x - cropDrag.startPt.x,
+        pt.y - cropDrag.startPt.y,
+      );
+      if (cropState.applyAll) cropState.allBox = updated;
+      else cropState.perPage[cropState.page] = updated;
+      renderCropOverlay();
+      return;
+    }
+    if (redactDrag && redactState) {
+      const pt = normalizedPointIn($("redact-page"), event);
+      if (redactDrag.kind === "move") {
+        const { item } = redactDrag;
+        item.x = pt.x - redactDrag.offsetX;
+        item.y = pt.y - redactDrag.offsetY;
+        clampRedactItem(item);
+        const el = $("redact-overlays").querySelector(`[data-id="${item.id}"]`);
+        if (el) {
+          el.style.left = `${item.x * 100}%`;
+          el.style.top = `${item.y * 100}%`;
+        }
+      } else if (redactDrag.kind === "resize") {
+        const { item } = redactDrag;
+        item.width = Math.min(1 - item.x, Math.max(0.012, redactDrag.startW + (pt.x - redactDrag.startX)));
+        item.height = Math.min(1 - item.y, Math.max(0.012, redactDrag.startH + (pt.y - redactDrag.startY)));
+        renderRedactOverlays();
+      } else if (redactDrag.kind === "draw") {
+        redactDrag.currentPt = pt;
+        renderRedactOverlays();
+      } else if (redactDrag.kind === "select-text") {
+        redactDrag.currentPt = pt;
+        redactDrag.selectedWords = wordsInRedactSelection(redactDrag.startPt, pt);
+        renderRedactOverlays();
+      }
+      return;
+    }
     if (!viewerDrag || !signState) return;
     const pt = pageNormalizedPoint(event);
     const { item } = viewerDrag;
@@ -1536,19 +2579,62 @@ const booted = ready.then(async (bridge) => {
   });
 
   window.addEventListener("mouseup", () => {
+    if (stagePan) {
+      stagePan.stage.classList.remove("panning");
+      stagePan = null;
+    }
+    cropDrag = null;
     viewerDrag = null;
+    if (redactDrag && redactState) {
+      const pending = redactDrag;
+      redactDrag = null;
+      if (pending.kind === "select-text") {
+        commitRedactTextSelection(pending.selectedWords);
+      } else if (pending.kind === "draw") {
+        commitRedactShapeDraw(pending.shape, pending.startPt, pending.currentPt);
+      }
+      renderRedactOverlays();
+    }
   });
 
   window.addEventListener("resize", () => {
     if (state.view === "sign-viewer") {
       layoutViewerPage();
       renderViewerOverlays();
+    } else if (state.view === "redact-viewer") {
+      layoutRedactPage();
+      renderRedactOverlays();
+    } else if (state.view === "crop-viewer") {
+      layoutCropPage();
+      renderCropOverlay();
     }
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      api.hide_window();
+      minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
+    } else if (event.ctrlKey && card.classList.contains("viewer-mode")) {
+      const applyZoom =
+        state.view === "sign-viewer" ? setSignZoom
+        : state.view === "redact-viewer" ? setRedactZoom
+        : state.view === "crop-viewer" ? setCropZoom
+        : state.view === "compare-viewer" ? applyCompareZoom
+        : null;
+      const current =
+        state.view === "sign-viewer" ? (signState?.zoom || 1)
+        : state.view === "redact-viewer" ? (redactState?.zoom || 1)
+        : state.view === "crop-viewer" ? (cropState?.zoom || 1)
+        : compareZoom;
+      if (applyZoom && (event.key === "+" || event.key === "=")) {
+        event.preventDefault();
+        applyZoom(current + ZOOM_STEP);
+      } else if (applyZoom && event.key === "-") {
+        event.preventDefault();
+        applyZoom(current - ZOOM_STEP);
+      } else if (applyZoom && event.key === "0") {
+        event.preventDefault();
+        applyZoom(1.0);
+      }
     } else if (state.view === "sign-viewer" && signState) {
       if ((event.key === "Delete" || event.key === "Backspace") && signState.activeId !== null) {
         removeSignature(signState.activeId);
@@ -1556,6 +2642,20 @@ const booted = ready.then(async (bridge) => {
         loadViewerPage(signState.page - 1);
       } else if (event.key === "ArrowRight" && signState.page < signState.pageCount) {
         loadViewerPage(signState.page + 1);
+      }
+    } else if (state.view === "redact-viewer" && redactState) {
+      if ((event.key === "Delete" || event.key === "Backspace") && redactState.activeId !== null) {
+        removeRedactItem(redactState.activeId);
+      } else if (event.key === "ArrowLeft" && redactState.page > 1) {
+        loadRedactPage(redactState.page - 1);
+      } else if (event.key === "ArrowRight" && redactState.page < redactState.pageCount) {
+        loadRedactPage(redactState.page + 1);
+      }
+    } else if (state.view === "crop-viewer" && cropState) {
+      if (event.key === "ArrowLeft" && cropState.page > 1) {
+        loadCropPage(cropState.page - 1);
+      } else if (event.key === "ArrowRight" && cropState.page < cropState.pageCount) {
+        loadCropPage(cropState.page + 1);
       }
     }
   });

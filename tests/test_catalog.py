@@ -53,6 +53,14 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "não coincidem"):
             OPERATIONS["protect"].run([Path("inexistente.pdf")], values)
 
+    def test_conversor_is_grouped_by_source_format(self):
+        conversor = next(c for c in CATEGORIES if c.id == "conversor")
+        labels = [group.label for group in conversor.groups]
+        self.assertEqual(
+            labels,
+            ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "TXT", "Markdown", "HTML"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

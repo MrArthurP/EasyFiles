@@ -88,6 +88,33 @@ class PdfToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "maiores que a página"):
             operations.crop_pdf(self.source, "x", (200, 200, 0, 0))
 
+    def test_crop_manual_supports_normalized_boxes_and_rotated_pages(self):
+        cropped = operations.crop_pdf(
+            self.source,
+            "manual_crop",
+            crop_boxes={"all": {"x": 0.1, "y": 0.2, "width": 0.7, "height": 0.5}},
+        )
+        box = PdfReader(cropped).pages[0].cropbox
+        self.assertAlmostEqual(float(box.left), 30.0, places=2)
+        self.assertAlmostEqual(float(box.right), 240.0, places=2)
+        self.assertAlmostEqual(float(box.top), 240.0, places=2)
+        self.assertAlmostEqual(float(box.bottom), 90.0, places=2)
+
+        rotated = self.root / "crop_rot.pdf"
+        writer = PdfWriter()
+        writer.add_page(PdfReader(self.source).pages[0])
+        writer.pages[0].rotate(90)
+        with rotated.open("wb") as file:
+            writer.write(file)
+        rot_cropped = operations.crop_pdf(
+            rotated,
+            "manual_crop_rot",
+            crop_boxes={"pages": {"1": {"x": 0.1, "y": 0.0, "width": 0.9, "height": 1.0}}},
+        )
+        rot_box = PdfReader(rot_cropped).pages[0].cropbox
+        self.assertAlmostEqual(float(rot_box.bottom), 30.0, places=2)
+        self.assertAlmostEqual(float(rot_box.left), 0.0, places=2)
+
     def test_unlock_needs_the_right_password(self):
         locked = operations.protect_pdf(self.source, "protegido", "segredo")
         with self.assertRaisesRegex(ValueError, "senha incorreta"):
@@ -240,6 +267,81 @@ class PdfToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "não foi encontrado"):
             operations.redact_pdf(self.source, "x", "inexistente")
 
+    def test_redact_automatic_uses_regex_and_nlp_by_selected_entities(self):
+        from anonymizer import _valid_cpf
+
+        sample_cpf = "529.982.247-25"
+        self.assertTrue(_valid_cpf("52998224725"))
+
+        sensitive = make_pdf(
+            self.root / "dados_sensiveis.pdf",
+            [
+                f"Contrato de Maria Aparecida dos Santos, CPF {sample_cpf},\n"
+                "CPF demonstrativo 000.000.000-00, registro 00000, registro profissional,\n"
+                "nascida em 14/05/1991 às 8h40, email maria.santos@exemplo.com.br,\n"
+                "tel (11) 98765-4321, residente na Avenida Paulista, 1000,\n"
+                "CEP 74.000-000, São Paulo, prontuário PA-2026-11-09-00481,\n"
+                "funcionária da Empresa Exemplo Ltda, peso 82,4 kg.\n"
+                "Cláusula padrão preservada."
+            ],
+            size=(600, 800),
+        )
+
+        only_cpf_person = operations.redact_pdf(
+            sensitive, "anon_cpf_nome", mode="Automática", entities=["cpf", "person"]
+        )
+        text_partial = page_texts(only_cpf_person)[0]
+        self.assertNotIn("529.982.247-25", text_partial)
+        self.assertNotIn("000.000.000-00", text_partial)
+        self.assertNotIn("Maria Aparecida", text_partial)
+        self.assertIn("maria.santos@exemplo.com.br", text_partial)
+        self.assertIn("Empresa Exemplo Ltda", text_partial)
+        self.assertIn("Cláusula padrão preservada", text_partial)
+
+        full = operations.redact_pdf(
+            sensitive,
+            "anon_completo",
+            mode="Automática",
+            entities="cpf,person,address,birth_date,time,email,phone,identifier,organization,numbers",
+        )
+        text_full = page_texts(full)[0]
+        for secret in (
+            "529.982.247-25",
+            "000.000.000-00",
+            "14/05/1991",
+            "8h40",
+            "maria.santos@exemplo.com.br",
+            "98765-4321",
+            "74.000-000",
+            "00000",
+            "PA-2026-11-09-00481",
+            "82,4",
+        ):
+            self.assertNotIn(secret, text_full)
+        self.assertIn("Cláusula padrão preservada", text_full)
+
+    def test_redact_manual_supports_rects_and_circles(self):
+        manual_src = self.root / "manual_redact.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page(width=400, height=400)
+        page.insert_text((40, 80), "TEXTO_RETANGULO", fontsize=14)
+        page.insert_text((40, 180), "TEXTO_CIRCULO", fontsize=14)
+        page.insert_text((40, 320), "PRESERVADO", fontsize=14)
+        doc.save(str(manual_src))
+        doc.close()
+
+        placements = [
+            {"page": 1, "shape": "rect", "x": 0.05, "y": 0.14, "width": 0.55, "height": 0.12},
+            {"page": 1, "shape": "circle", "x": 0.05, "y": 0.38, "width": 0.55, "height": 0.14},
+        ]
+        out = operations.redact_pdf(manual_src, "manual_anon", mode="Manual", placements=placements)
+        with pymupdf.open(out) as result_doc:
+            extracted = result_doc[0].get_text()
+            self.assertNotIn("TEXTO_RETANGULO", extracted)
+            self.assertNotIn("TEXTO_CIRCULO", extracted)
+            self.assertIn("PRESERVADO", extracted)
+            self.assertGreater(len(result_doc[0].get_drawings()), 0)
+
     def test_compare_lists_both_versions_of_a_changed_line(self):
         other = make_pdf(self.root / "outra.pdf", ["um", "DOIS alterado", "tres"])
         result = operations.compare_pdfs(self.source, other, "comparacao")
@@ -368,19 +470,33 @@ class ConversionTests(unittest.TestCase):
 
     def test_pdf_to_markdown_marks_headings_bold_lines_and_bullets(self):
         document = pymupdf.open()
-        page = document.new_page(width=400, height=400)
-        page.insert_text((40, 60), "Titulo grande", fontsize=28)
-        page.insert_text((40, 120), "Texto comum do corpo do documento.", fontsize=11)
-        page.insert_text((40, 160), "Outro paragrafo comum com mais texto.", fontsize=11)
-        page.insert_text((40, 200), "Negrito", fontsize=11, fontname="hebo")
-        page.insert_text((40, 240), "• primeiro item", fontsize=11)
+        page = document.new_page(width=400, height=520)
+        page.insert_text((40, 50), "Titulo grande", fontsize=28)
+        page.insert_text((40, 95), "Texto comum do corpo do documento.", fontsize=11)
+        page.insert_text((40, 125), "Outro paragrafo comum com mais texto.", fontsize=11)
+        page.insert_text((40, 155), "Negrito", fontsize=11, fontname="hebo")
+        page.insert_text((40, 185), "• primeiro item", fontsize=11)
+        for row in range(2):
+            for column in range(2):
+                cell = pymupdf.Rect(40 + column * 120, 220 + row * 30, 160 + column * 120, 250 + row * 30)
+                page.draw_rect(cell)
+                label = f"Col {column + 1}" if row == 0 else f"Dado {column + 1}"
+                page.insert_text((cell.x0 + 6, cell.y0 + 20), label, fontsize=10)
+        img_file = self.root / "foto_md.png"
+        Image.new("RGB", (60, 40), (40, 120, 220)).save(img_file)
+        page.insert_image(pymupdf.Rect(40, 310, 160, 390), filename=str(img_file))
         source = self.root / "md.pdf"
         document.save(str(source))
         document.close()
-        text = conversions.pdf_to_markdown(source, "doc").read_text(encoding="utf-8")
+
+        out = conversions.pdf_to_markdown(source, "doc")
+        text = out.read_text(encoding="utf-8")
         self.assertIn("# Titulo grande", text)
         self.assertIn("**Negrito**", text)
         self.assertIn("- primeiro item", text)
+        self.assertIn("| Col 1 | Col 2 |\n| --- | --- |\n| Dado 1 | Dado 2 |", text)
+        self.assertIn("![Imagem 1](doc_imagens/imagem_001.png)", text)
+        self.assertTrue((self.root / "Downloads" / "doc_imagens" / "imagem_001.png").is_file())
         with self.assertRaisesRegex(ValueError, "não contém texto"):
             blank = pymupdf.open()
             blank.new_page()
@@ -389,12 +505,85 @@ class ConversionTests(unittest.TestCase):
             blank.close()
             conversions.pdf_to_markdown(blank_path, "x")
 
+    def test_word_to_markdown_converts_headings_lists_tables_and_images(self):
+        from docx import Document
+        from docx.shared import Inches
+
+        docx_path = self.root / "documento.docx"
+        doc = Document()
+        doc.add_heading("Relatório Word", level=1)
+        p = doc.add_paragraph("Texto com ")
+        r_bold = p.add_run("negrito")
+        r_bold.bold = True
+        p.add_run(" e ")
+        r_italic = p.add_run("itálico")
+        r_italic.italic = True
+        doc.add_paragraph("Item de lista", style="List Bullet")
+
+        table = doc.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "Nome"
+        table.cell(0, 1).text = "Nota"
+        table.cell(1, 0).text = "Ana"
+        table.cell(1, 1).text = "10"
+
+        pic = self.root / "word_pic.png"
+        Image.new("RGB", (50, 40), (200, 60, 40)).save(pic)
+        doc.add_picture(str(pic), width=Inches(1.0))
+        doc.save(str(docx_path))
+
+        out = conversions.word_to_markdown(docx_path, "relatorio")
+        md = out.read_text(encoding="utf-8")
+        self.assertIn("# Relatório Word", md)
+        self.assertIn("Texto com **negrito** e *itálico*", md)
+        self.assertIn("- Item de lista", md)
+        self.assertIn("| Nome | Nota |\n| --- | --- |\n| Ana | 10 |", md)
+        self.assertIn("![Imagem 1](relatorio_imagens/imagem_001.png)", md)
+        self.assertTrue((self.root / "Downloads" / "relatorio_imagens" / "imagem_001.png").is_file())
+
+        bad_doc = self.root / "antigo.doc"
+        bad_doc.write_bytes(b"old")
+        with self.assertRaisesRegex(ValueError, r"\.docx"):
+            conversions.word_to_markdown(bad_doc, "x")
+
     def test_html_to_pdf_renders_the_text(self):
         html = self.root / "pagina.html"
         html.write_text("<html><body><h1>Olá mundo</h1><p>Texto da página.</p></body></html>", encoding="utf-8")
         result = conversions.html_to_pdf(html, "pagina")
         self.assertEqual(result.name, "pagina.pdf")
         self.assertIn("Olá mundo", page_texts(result)[0])
+
+    def test_txt_and_markdown_conversions(self):
+        from docx import Document
+
+        txt = self.root / "notas.txt"
+        txt.write_text("Primeira linha\nSegunda linha\n\nSegundo parágrafo.", encoding="utf-8")
+        txt_pdf = conversions.txt_to_pdf(txt, "notas_pdf")
+        self.assertIn("Primeira linha", page_texts(txt_pdf)[0])
+        txt_docx = conversions.txt_to_word(txt, "notas_word")
+        self.assertIn("Segundo parágrafo.", "\n".join(p.text for p in Document(txt_docx).paragraphs))
+
+        img = self.root / "ilustracao.png"
+        Image.new("RGB", (60, 40), (50, 100, 180)).save(img)
+        md = self.root / "guia.md"
+        md.write_text(
+            "# Título MD\n\nTexto **forte** e *itálico*.\n\n- item A\n- item B\n\n"
+            "| Col1 | Col2 |\n| --- | --- |\n| V1 | V2 |\n\n![Foto](ilustracao.png)\n",
+            encoding="utf-8",
+        )
+        md_html = conversions.markdown_to_html(md, "guia_html").read_text(encoding="utf-8")
+        self.assertIn("<h1>Título MD</h1>", md_html)
+        self.assertIn("<strong>forte</strong>", md_html)
+        self.assertIn("<td>V2</td>", md_html)
+        self.assertIn('src="ilustracao.png"', md_html)
+
+        md_pdf = conversions.markdown_to_pdf(md, "guia_pdf")
+        self.assertIn("Título MD", page_texts(md_pdf)[0])
+
+        md_docx = conversions.markdown_to_word(md, "guia_word")
+        word_doc = Document(md_docx)
+        self.assertIn("Título MD", "\n".join(p.text for p in word_doc.paragraphs))
+        self.assertEqual(word_doc.tables[0].cell(1, 1).text, "V2")
+        self.assertGreater(len(word_doc.inline_shapes), 0)
 
 
 if __name__ == "__main__":

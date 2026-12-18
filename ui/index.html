@@ -38,29 +38,40 @@
     <section id="view-settings" class="view hidden">
       <div id="setting-list" class="list"></div>
       <div class="setting-group">
-        <button id="icon-size-toggle" class="row row-button" type="button" aria-expanded="false" aria-controls="icon-size-panel">
+        <div class="row">
           <span class="label">Tamanho dos ícones</span>
-          <span class="right">
-            <span id="icon-size-value" class="state">88 px</span>
-            <span id="icon-size-chevron" class="fa chevron" aria-hidden="true"></span>
-          </span>
-        </button>
-        <div id="icon-size-panel" class="size-panel" aria-hidden="true">
-          <div class="size-panel-inner">
-            <div class="size-controls">
-              <div class="slider-wrap">
-                <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
-                <div class="size-bounds">
-                  <span id="icon-size-min">48 px</span>
-                  <span id="icon-size-max">96 px</span>
-                </div>
-              </div>
-              <div class="preview-slot" title="Pré-visualização real">
-                <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
-                  <img src="../assets/EF.ico" alt="Logo EasyFiles">
-                </div>
-              </div>
+          <span id="icon-size-value" class="state">88 px</span>
+        </div>
+        <div class="size-controls">
+          <div class="slider-wrap">
+            <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
+            <div class="size-bounds">
+              <span id="icon-size-min">48 px</span>
+              <span id="icon-size-max">96 px</span>
             </div>
+          </div>
+          <div class="preview-slot" title="Pré-visualização real">
+            <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
+              <img src="../assets/EF.ico" alt="Logo EasyFiles">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="setting-group">
+        <div class="row">
+          <span class="label">Tamanho do texto</span>
+          <span id="text-size-value" class="state">13 px</span>
+        </div>
+        <div class="size-controls">
+          <div class="slider-wrap">
+            <input id="text-size-slider" class="size-slider" type="range" min="11" max="16" step="1" value="13" aria-label="Tamanho do texto">
+            <div class="size-bounds">
+              <span id="text-size-min">11 px</span>
+              <span id="text-size-max">16 px</span>
+            </div>
+          </div>
+          <div class="text-preview-slot" title="Pré-visualização do texto">
+            <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
           </div>
         </div>
       </div>
@@ -70,6 +81,11 @@
           <button id="pick-folder" class="icon-btn" type="button" aria-label="Escolher pasta"></button>
         </div>
         <span id="folder-path" class="path"></span>
+      </div>
+      <p id="settings-warning" class="settings-warning hidden" role="alert"></p>
+      <div class="actions settings-actions">
+        <button id="settings-discard" class="btn ghost" type="button" disabled>Descartar</button>
+        <button id="settings-apply" class="btn primary" type="button" disabled>Aplicar</button>
       </div>
     </section>
 
@@ -90,6 +106,11 @@
           <button id="viewer-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
           <span id="viewer-page-label" class="viewer-page-label">Página 1 / 1</span>
           <button id="viewer-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="viewer-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="viewer-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="viewer-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
         </div>
         <div class="viewer-meta">
           <span id="viewer-count" class="viewer-count">0 assinaturas</span>
@@ -113,7 +134,92 @@
       </div>
     </section>
 
+    <section id="view-redact-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-nav">
+          <button id="redact-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
+          <span id="redact-page-label" class="viewer-page-label">Página 1 / 1</span>
+          <button id="redact-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-tools" role="group" aria-label="Ferramenta de anonimização">
+          <button id="redact-tool-text" class="tool-btn active" type="button" data-tool="text">Texto</button>
+          <button id="redact-tool-rect" class="tool-btn" type="button" data-tool="rect">Quadrado</button>
+          <button id="redact-tool-circle" class="tool-btn" type="button" data-tool="circle">Círculo</button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="redact-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="redact-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="redact-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <span id="redact-count" class="viewer-count">0 marcações</span>
+          <button id="redact-remove" class="btn ghost btn-sm" type="button" disabled>Remover</button>
+        </div>
+      </div>
+      <div id="redact-stage" class="viewer-stage">
+        <div id="redact-page" class="viewer-page">
+          <img id="redact-img" class="viewer-img" alt="Página do PDF" draggable="false">
+          <div id="redact-overlays" class="viewer-overlays"></div>
+        </div>
+      </div>
+      <p id="redact-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span id="redact-tip" class="viewer-tip">Arraste sobre o texto ou desenhe formas • Clique para mover ou redimensionar</span>
+        <div class="actions">
+          <button id="redact-viewer-back" class="btn ghost" type="button">Voltar</button>
+          <button id="redact-viewer-close" class="btn ghost" type="button">Fechar</button>
+          <button id="redact-viewer-apply" class="btn primary" type="button">Anonimizar PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-crop-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-nav">
+          <button id="crop-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
+          <span id="crop-page-label" class="viewer-page-label">Página 1 / 1</span>
+          <button id="crop-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="crop-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="crop-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="crop-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <label class="crop-all-toggle">
+            <input id="crop-all-pages" type="checkbox" checked>
+            <span>Todas as páginas</span>
+          </label>
+          <span id="crop-dims" class="viewer-count">E:0 D:0 S:0 I:0 mm</span>
+          <button id="crop-reset" class="btn ghost btn-sm" type="button">Restaurar</button>
+        </div>
+      </div>
+      <div id="crop-stage" class="viewer-stage">
+        <div id="crop-page" class="viewer-page">
+          <img id="crop-img" class="viewer-img" alt="Página do PDF" draggable="false">
+          <div id="crop-overlays" class="viewer-overlays crop-overlays"></div>
+        </div>
+      </div>
+      <p id="crop-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Arraste a régua/bordas ou cantos para recortar • Scroll ou Ctrl+Esq: mover</span>
+        <div class="actions">
+          <button id="crop-viewer-back" class="btn ghost" type="button">Voltar</button>
+          <button id="crop-viewer-close" class="btn ghost" type="button">Fechar</button>
+          <button id="crop-viewer-apply" class="btn primary" type="button">Recortar PDF</button>
+        </div>
+      </div>
+    </section>
+
     <section id="view-compare-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <span class="viewer-page-label">Comparação lado a lado</span>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="compare-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="compare-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="compare-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+      </div>
       <div class="compare-stage">
         <iframe id="compare-frame" class="compare-frame" title="Comparação de PDFs" sandbox=""></iframe>
       </div>
