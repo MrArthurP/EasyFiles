@@ -35,6 +35,7 @@ const ICONS = {
   "cubes": "f1b3",
   "diagram-project": "f542",
   "display": "e163",
+  "download": "f019",
   "droplet": "f043",
   "eraser": "f12d",
   "eye": "f06e",
@@ -152,6 +153,8 @@ let pipelineState = {
 let pipelineUseState = { record: null, inputPaths: [] };
 let pipelineReturnPending = null;
 let pendingDeletePipeline = null;
+let updateStatus = { available: false, checked: false, download: { state: "idle" } };
+let updatePollTimer = null;
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3.0;
@@ -3584,6 +3587,66 @@ async function openOutputFile(targetPath, { returnView = "result", opId = null, 
   }
 }
 
+function applyUpdateUi(info) {
+  updateStatus = info || { available: false, checked: false, download: { state: "idle" } };
+  const hasUpdate = Boolean(updateStatus.available);
+  const minDot = $("minimize-dot");
+  const menuDot = $("menu-about-dot");
+  if (minDot) minDot.classList.toggle("hidden", !hasUpdate);
+  if (menuDot) menuDot.classList.toggle("hidden", !hasUpdate);
+  const minBtn = $("minimize");
+  if (minBtn) {
+    minBtn.title = hasUpdate
+      ? `Nova atualização v${updateStatus.latest_version} disponível (clique direito: Informações)`
+      : "Minimizar (clique direito: opções)";
+  }
+
+  const cardBox = $("about-update-card");
+  if (!cardBox) return;
+  cardBox.classList.toggle("hidden", !hasUpdate);
+  if (!hasUpdate) return;
+
+  $("about-update-title").textContent = `Nova atualização disponível: v${updateStatus.latest_version}`;
+  $("about-update-sub").textContent = `Versão atual: v${updateStatus.current_version}`;
+  const dl = updateStatus.download || { state: "idle" };
+  const btn = $("about-update-btn");
+  const errEl = $("about-update-error");
+  btn.classList.toggle("hidden", !updateStatus.installer_url && dl.state === "idle");
+  if (dl.state === "downloading") {
+    btn.disabled = true;
+    btn.textContent = dl.message || "Baixando…";
+    errEl.textContent = "";
+  } else if (dl.state === "launched") {
+    btn.disabled = false;
+    btn.textContent = "Instalador aberto";
+    errEl.textContent = "";
+  } else if (dl.state === "error") {
+    btn.disabled = false;
+    btn.textContent = "Tentar novamente";
+    errEl.textContent = dl.message || "Não foi possível baixar a atualização.";
+  } else {
+    btn.disabled = false;
+    btn.textContent = "Atualizar";
+    errEl.textContent = "";
+  }
+}
+
+window.refreshUpdateUi = async () => {
+  if (!api || typeof api.get_update_status !== "function") return;
+  applyUpdateUi(await api.get_update_status());
+};
+
+function pollUpdateDownload() {
+  clearTimeout(updatePollTimer);
+  updatePollTimer = setTimeout(async () => {
+    const info = await api.get_update_status();
+    applyUpdateUi(info);
+    if (info.download && info.download.state === "downloading") {
+      pollUpdateDownload();
+    }
+  }, 300);
+}
+
 async function openAbout() {
   closeMinimizeMenu();
   if (state.view === "settings" && warnUnsavedSettings()) return;
@@ -3612,6 +3675,10 @@ async function openAbout() {
     valEl.textContent = value;
     row.append(keyEl, valEl);
     list.append(row);
+  }
+  await window.refreshUpdateUi();
+  if (!updateStatus.checked && typeof api.check_for_updates === "function") {
+    api.check_for_updates().then((fresh) => applyUpdateUi(fresh)).catch(() => {});
   }
   card.classList.remove("viewer-mode");
   setHeader("Informações", "multi", { back: true, depth: 1 });
@@ -4018,8 +4085,9 @@ const booted = ready.then(async (bridge) => {
   setIcon($("history-btn"), "clock-rotate-left");
   setIcon($("gear"), "gear");
   setIcon($("pick-folder"), "folder-open");
-  setIcon($("minimize"), "minus");
+  setIcon($("minimize-icon"), "minus");
   setIcon($("menu-about-icon"), "circle-info");
+  setIcon($("about-update-icon"), "download");
   setIcon($("menu-quit-icon"), "power-off");
   setIcon($("viewer-prev"), "chevron-left");
   setIcon($("viewer-next"), "chevron-right");
@@ -4616,6 +4684,12 @@ const booted = ready.then(async (bridge) => {
     await validatePipelineUseUi();
   });
   $("pipeline-use-run").addEventListener("click", processPipelineUse);
+  $("about-update-btn").addEventListener("click", async () => {
+    const started = await api.start_update_install();
+    await window.refreshUpdateUi();
+    if (started) pollUpdateDownload();
+  });
+  $("about-update-link").addEventListener("click", () => api.open_release_page());
   $("pipeline-delete-cancel").addEventListener("click", closePipelineDeleteConfirm);
   $("pipeline-delete-confirm").addEventListener("click", (event) => {
     if (event.target === $("pipeline-delete-confirm")) {
@@ -4642,5 +4716,6 @@ const booted = ready.then(async (bridge) => {
   });
 
   applySettings(await api.get_settings());
+  await window.refreshUpdateUi();
   renderMain();
 });
