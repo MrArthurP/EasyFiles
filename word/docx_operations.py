@@ -18,11 +18,16 @@ from docx.shared import Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
+_ROOT = Path(__file__).resolve().parent.parent
+for _folder in ("main", "pdf"):
+    _dir = str(_ROOT / _folder)
+    if _dir not in sys.path:
+        sys.path.insert(0, _dir)
 
-from downloads import output_file, with_extension
-from extraction import load_images, save_images, save_tables
-from text_replace import replace_in_paragraph
+import anonymizer  # noqa: E402
+from downloads import output_file, with_extension  # noqa: E402
+from extraction import load_images, save_images, save_tables  # noqa: E402
+from text_replace import replace_in_paragraph  # noqa: E402
 
 
 def _open(source: Path) -> Document:
@@ -160,6 +165,138 @@ def _append_page_field(container, alignment, font_name: str, font_size: int) -> 
             element.set(qn("xml:space"), "preserve")
             element.text = text
         run._r.append(element)
+
+
+def strip_metadata(source: Path, output_name: str) -> Path:
+    """Clear author, title, comments and other document core properties from a .docx file."""
+    document = _open(source)
+    props = document.core_properties
+    for attr in (
+        "author",
+        "category",
+        "comments",
+        "content_status",
+        "identifier",
+        "keywords",
+        "last_modified_by",
+        "subject",
+        "title",
+    ):
+        if hasattr(props, attr):
+            setattr(props, attr, "")
+    return _save(document, output_name)
+
+
+def _paragraph_text_nodes(paragraph: Paragraph) -> tuple[str, list[tuple[object, int, int]]]:
+    nodes: list[tuple[object, int, int]] = []
+    parts: list[str] = []
+    cursor = 0
+    for t_el in paragraph._p.iter(qn("w:t")):
+        txt = t_el.text or ""
+        if not txt:
+            continue
+        start = cursor
+        cursor += len(txt)
+        parts.append(txt)
+        nodes.append((t_el, start, cursor))
+    return "".join(parts), nodes
+
+
+def _mask_paragraph_nodes(nodes: list[tuple[object, int, int]], spans: list[tuple[int, int, str]]) -> int:
+    count = 0
+    for span_s, span_e, _cat in reversed(spans):
+        if span_e <= span_s:
+            continue
+        mask = "█" * max(3, min(8, span_e - span_s))
+        placed = False
+        for t_el, n_s, n_e in nodes:
+            if n_e <= span_s or n_s >= span_e:
+                continue
+            current = t_el.text or ""
+            local_s = max(0, span_s - n_s)
+            local_e = min(len(current), span_e - n_s)
+            rep = mask if not placed else ""
+            placed = True
+            t_el.text = current[:local_s] + rep + current[local_e:]
+        if placed:
+            count += 1
+    return count
+
+
+def _find_manual_term_spans(full_text: str, terms: list[str]) -> list[tuple[int, int, str]]:
+    spans: list[tuple[int, int, str]] = []
+    for term in terms:
+        if not term:
+            continue
+        matched = False
+        start = 0
+        while True:
+            idx = full_text.find(term, start)
+            if idx == -1:
+                break
+            spans.append((idx, idx + len(term), "manual"))
+            start = idx + len(term)
+            matched = True
+        if not matched:
+            ws_pattern = r"\s+".join(re.escape(part) for part in term.split() if part)
+            if ws_pattern:
+                for m in re.finditer(ws_pattern, full_text):
+                    spans.append((m.start(), m.end(), "manual"))
+    return anonymizer._merge_spans(spans)
+
+
+def redact_docx(
+    source: Path,
+    output_name: str,
+    *,
+    mode: str = "Automático",
+    entities: str | list[str] | tuple[str, ...] | None = None,
+    terms: list[str] | str | None = None,
+) -> Path:
+    """Anonymize sensitive content in a .docx document automatically (regex + NLP) or manually."""
+    norm_mode = (mode or "Automático").strip()
+    if norm_mode == "Manual":
+        if isinstance(terms, str):
+            raw_terms = [part.strip() for part in terms.split(";") if part.strip()]
+        elif isinstance(terms, (list, tuple)):
+            raw_terms = [str(part).strip() for part in terms if str(part).strip()]
+        else:
+            raw_terms = []
+        unique_terms = sorted(dict.fromkeys(raw_terms), key=len, reverse=True)
+        if not unique_terms:
+            raise ValueError("selecione ao menos um trecho para anonimizar no documento")
+        document = _open(source)
+        found = 0
+        for paragraph in _all_paragraphs(document):
+            full_text, nodes = _paragraph_text_nodes(paragraph)
+            if not full_text.strip():
+                continue
+            spans = _find_manual_term_spans(full_text, unique_terms)
+            if spans:
+                found += _mask_paragraph_nodes(nodes, spans)
+        if not found:
+            raise ValueError("nenhum trecho selecionado foi encontrado no documento")
+        return _save(document, output_name)
+
+    if norm_mode not in ("Automático", "Automática"):
+        raise ValueError("modo de anonimização inválido")
+
+    selected = anonymizer.parse_entity_selection(entities)
+    if not selected:
+        raise ValueError("selecione ao menos um tipo de dado para anonimizar")
+
+    document = _open(source)
+    found = 0
+    for paragraph in _all_paragraphs(document):
+        full_text, nodes = _paragraph_text_nodes(paragraph)
+        if not full_text.strip():
+            continue
+        spans = anonymizer.detect_sensitive_spans(full_text, selected, use_nlp=True)
+        if spans:
+            found += _mask_paragraph_nodes(nodes, spans)
+    if not found:
+        raise ValueError("nenhum dado sensível foi encontrado com os filtros selecionados")
+    return _save(document, output_name)
 
 
 def _save(document: Document, output_name: str) -> Path:
