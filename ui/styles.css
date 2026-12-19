@@ -213,6 +213,7 @@ select {
 
 .icon-btn,
 .help-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1714,6 +1715,27 @@ select {
   font-size: 13px;
 }
 
+.notif-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 1.5px solid var(--panel);
+  pointer-events: none;
+}
+
+.menu-notif-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  flex: none;
+}
+
 .about-hero {
   display: flex;
   align-items: center;
@@ -1773,6 +1795,63 @@ select {
   font-size: 12px;
   color: var(--text);
   word-break: break-word;
+}
+
+.about-update {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(229, 72, 77, 0.55);
+  border-radius: 10px;
+  background: rgba(229, 72, 77, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.about-update-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.about-update-icon {
+  flex: none;
+  font-size: 16px;
+  color: var(--red);
+}
+
+.about-update-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.about-update-title {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.about-update-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.about-update-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.about-update-actions .btn {
+  flex: 1;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.about-update .error {
+  margin: 0;
+  font-size: 11px;
 }
 
 .tile-svg {

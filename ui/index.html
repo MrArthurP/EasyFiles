@@ -17,13 +17,17 @@
       <h1 id="title" class="title">EasyFiles</h1>
       <div class="bar-side end">
         <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
-        <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar (clique direito: opções)"></button>
+        <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar (clique direito: opções)">
+          <span id="minimize-icon" class="fa" aria-hidden="true"></span>
+          <span id="minimize-dot" class="notif-dot hidden" aria-hidden="true"></span>
+        </button>
       </div>
     </header>
     <div id="minimize-menu" class="min-menu hidden" role="menu" aria-label="Opções do EasyFiles">
       <button id="menu-about-btn" class="min-menu-item" type="button" role="menuitem">
         <span id="menu-about-icon" class="fa min-menu-icon"></span>
         <span>Informações</span>
+        <span id="menu-about-dot" class="menu-notif-dot hidden" aria-hidden="true"></span>
       </button>
       <button id="menu-quit-btn" class="min-menu-item danger" type="button" role="menuitem">
         <span id="menu-quit-icon" class="fa min-menu-icon"></span>
@@ -54,6 +58,20 @@
         </div>
       </div>
       <div id="about-list" class="about-list"></div>
+      <div id="about-update-card" class="about-update hidden" role="status">
+        <div class="about-update-head">
+          <span id="about-update-icon" class="fa about-update-icon" aria-hidden="true"></span>
+          <div class="about-update-info">
+            <strong id="about-update-title" class="about-update-title"></strong>
+            <span id="about-update-sub" class="about-update-sub"></span>
+          </div>
+        </div>
+        <div class="about-update-actions">
+          <button id="about-update-btn" class="btn primary btn-sm" type="button">Atualizar</button>
+          <button id="about-update-link" class="btn ghost btn-sm" type="button">Ver release</button>
+        </div>
+        <p id="about-update-error" class="error" role="alert"></p>
+      </div>
     </section>
 
     <section id="view-settings" class="view hidden">
