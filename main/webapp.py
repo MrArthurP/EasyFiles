@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import webbrowser
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime
@@ -21,6 +22,7 @@ from PIL import Image
 
 import app_info
 import app_settings
+import app_updater
 import conversions
 import docx_viewer
 import operations
@@ -139,6 +141,8 @@ class WebApi:
         self._history: list[dict] = []
         self._viewed_paths: set[str] = set()
         self._on_quit = None
+        self._update_info: dict = app_updater.default_update_status()
+        self._update_job: dict = {"state": "idle", "percent": 0, "message": ""}
 
     def set_quit_callback(self, callback) -> None:
         self._on_quit = callback
@@ -304,6 +308,75 @@ class WebApi:
             viewer_mode=str(settings.get("viewer_mode", app_settings.DEFAULT_VIEWER_MODE)),
             conversions=conversions,
         )
+
+    def start_update_check(self) -> None:
+        """Check GitHub Releases in a daemon thread without blocking startup."""
+        threading.Thread(target=self.check_for_updates, daemon=True).start()
+
+    def get_update_status(self) -> dict:
+        with self._lock:
+            return {**self._update_info, "download": dict(self._update_job)}
+
+    def check_for_updates(self) -> dict:
+        info = app_updater.check_for_update()
+        with self._lock:
+            self._update_info = info
+            payload = {**info, "download": dict(self._update_job)}
+        if self._window is not None:
+            try:
+                self._window.evaluate_js(
+                    "if (typeof refreshUpdateUi === 'function') refreshUpdateUi()"
+                )
+            except Exception:
+                pass
+        return payload
+
+    def open_release_page(self) -> None:
+        with self._lock:
+            url = self._update_info.get("release_url") or app_updater.RELEASES_PAGE_URL
+        webbrowser.open(str(url))
+
+    def start_update_install(self) -> bool:
+        with self._lock:
+            if self._update_job.get("state") == "downloading":
+                return False
+            url = str(self._update_info.get("installer_url") or "")
+            name = str(self._update_info.get("installer_name") or "")
+            release_url = str(self._update_info.get("release_url") or app_updater.RELEASES_PAGE_URL)
+            if not url:
+                webbrowser.open(release_url)
+                return False
+            self._update_job = {"state": "downloading", "percent": 0, "message": "Baixando atualização…"}
+
+        def _worker() -> None:
+            try:
+                def _on_progress(pct: int | None) -> None:
+                    with self._lock:
+                        msg = f"Baixando {pct}%…" if isinstance(pct, int) else "Baixando atualização…"
+                        self._update_job = {
+                            "state": "downloading",
+                            "percent": pct if isinstance(pct, int) else 0,
+                            "message": msg,
+                        }
+
+                setup_path = app_updater.download_installer(url, name, progress=_on_progress)
+                app_updater.launch_installer(setup_path)
+                with self._lock:
+                    self._update_job = {
+                        "state": "launched",
+                        "percent": 100,
+                        "message": "Instalador iniciado.",
+                    }
+            except Exception as exc:
+                with self._lock:
+                    self._update_job = {
+                        "state": "error",
+                        "percent": 0,
+                        "message": str(exc) or type(exc).__name__,
+                    }
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
 
     # ----- catalog and operations -----
 
@@ -775,4 +848,5 @@ def create_window(api: WebApi) -> webview.Window:
     )
     api.attach(window)
     window.events.closing += api.on_closing
+    api.start_update_check()
     return window
