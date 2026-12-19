@@ -18,6 +18,7 @@ for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
 import catalog
 import docx_operations
 import downloads
+import extraction
 import operations
 import pptx_operations
 
@@ -96,6 +97,17 @@ class ExtractionTests(unittest.TestCase):
 
         txt = operations.extract_tables(pdf, "tabelas_txt", "txt").read_text(encoding="utf-8")
         self.assertIn("r1c0\tr1c1", txt)
+
+    def test_xlsx_sanitizes_control_characters(self):
+        out = extraction.save_tables(
+            [("Tab\x01 1", [["Texto\x01 ok\nlinha", "Fim\x0b\x1f"]])],
+            "limpo",
+            "xlsx",
+        )
+        wb = load_workbook(out)
+        self.assertEqual(wb.sheetnames, ["Tab 1"])
+        rows = [[c.value for c in row] for row in wb.worksheets[0].iter_rows()]
+        self.assertEqual(rows, [["Texto ok\nlinha", "Fim"]])
 
     def test_rotated_vertical_pdf_tables_are_reoriented_and_spacer_cols_dropped(self):
         pdf_path = self.root / "tabela_vertical.pdf"
