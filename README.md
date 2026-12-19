@@ -9,6 +9,8 @@ Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows volt
 ## Sumário
 
 - [Instalação e Execução](#instalação-e-execução)
+  - [Pelo Instalador Windows (Recomendado)](#pelo-instalador-windows-recomendado)
+  - [Via Python (Código-fonte)](#via-python-código-fonte)
 - [Visão Geral da Interface](#visão-geral-da-interface)
 - [Funcionalidades por Categoria](#funcionalidades-por-categoria)
   - [PDF](#pdf)
@@ -19,17 +21,28 @@ Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows volt
 - [Histórico, Configurações e Informações](#histórico-configurações-e-informações)
 - [Uso via Linha de Comando (CLI)](#uso-via-linha-de-comando-cli)
 - [Informações Técnicas](#informações-técnicas)
-- [Gerar Executável (`.exe`) e Rodar Testes](#gerar-executável-exe-e-rodar-testes)
+- [Gerar Executável (`.exe`), Instalador e Rodar Testes](#gerar-executável-exe-instalador-e-rodar-testes)
 
 ---
 
 ## Instalação e Execução
 
 ### Pré-requisitos
-- **Windows 10 ou Windows 11** (com Microsoft Edge WebView2 Runtime, já incluso nos sistemas atualizados).
-- **Python 3.10+** padrão ([python.org](https://www.python.org/downloads/)).
+- **Windows 10 ou Windows 11** (com **Microsoft Edge WebView2 Runtime**, já incluso nos sistemas atualizados).
+- **Python 3.10+** padrão ([python.org](https://www.python.org/downloads/)) — necessário **apenas** se você optar pela execução via código-fonte.
 
-### Passo a passo
+### Pelo Instalador Windows (Recomendado)
+
+Não é necessário instalar Python nem dependências manualmente:
+
+1. Baixe e execute o instalador **`EasyFiles-Setup-1.6.0.exe`** (disponível em `dist\` após o build ou na página de releases).
+2. Siga o assistente em português:
+   - Instala por usuário por padrão (sem exigir privilégios de administrador) ou para todos os usuários.
+   - Permite escolher **Criar atalho na Área de Trabalho** e **Iniciar o EasyFiles automaticamente na bandeja do Windows** (`--tray`).
+3. Ao finalizar com **Abrir o EasyFiles agora** marcado — ou ao abrir pelos atalhos do Menu Iniciar / Área de Trabalho — a janela compacta abre diretamente no canto inferior direito da tela e o ícone permanece na área de notificação.
+4. Para remover o aplicativo, use **Configurações → Aplicativos instalados** do Windows ou o atalho de desinstalação no Menu Iniciar.
+
+### Via Python (Código-fonte)
 
 1. Clone ou baixe o repositório e crie um ambiente virtual na raiz do projeto:
 
@@ -220,7 +233,7 @@ Todos os scripts individuais também podem ser executados pelo terminal. Se os a
 
 ---
 
-## Gerar Executável (`.exe`) e Rodar Testes
+## Gerar Executável (`.exe`), Instalador e Rodar Testes
 
 ### Executar todos os testes unitários
 ```powershell
@@ -232,7 +245,20 @@ Feche qualquer instância aberta do `easyfiles.exe` antes de gerar novamente:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --collect-all rapidocr --collect-all onnxruntime --exclude-module tensorflow --exclude-module keras --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm easyfiles.spec
 ```
 
-O executável gerado em `dist\easyfiles.exe` não exige Python instalado na máquina de destino.
+O executável gerado em `dist\easyfiles.exe` empacota todas as dependências (`main`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `ui`, `assets`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e `pt_core_news_md`) e não exige Python instalado na máquina de destino.
+
+### Gerar o instalador Windows (`dist\EasyFiles-Setup-1.6.0.exe`)
+O instalador utiliza o **Inno Setup 6** ([`tools/easyfiles.iss`](tools/easyfiles.iss) + [`tools/build_installer.py`](tools/build_installer.py)):
+
+1. Instale o Inno Setup 6 (uma única vez):
+   ```powershell
+   winget install --id JRSoftware.InnoSetup -e
+   ```
+2. Compile o `.exe` e gere o instalador automaticamente em `dist\`:
+   ```powershell
+   .\.venv\Scripts\python.exe tools\build_installer.py --rebuild-exe
+   ```
+   *(Se `dist\easyfiles.exe` já estiver atualizado, você pode omitir `--rebuild-exe`.)*
