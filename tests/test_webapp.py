@@ -836,6 +836,85 @@ class OpenResultTests(unittest.TestCase):
                 self.assertEqual(out, setup_file)
                 self.assertEqual(run_mock.call_count, 1)
 
+    def test_update_checker_and_ui_notification_dots(self):
+        import io
+        import json
+        import urllib.error
+        import app_updater
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="minimize-dot"', html)
+        self.assertIn('id="menu-about-dot"', html)
+        self.assertIn('id="about-update-card"', html)
+        self.assertIn('id="about-update-btn"', html)
+        self.assertIn('id="about-update-link"', html)
+        self.assertIn(".notif-dot", css)
+        self.assertIn(".menu-notif-dot", css)
+        self.assertIn(".about-update", css)
+        self.assertIn("applyUpdateUi", js)
+        self.assertIn("refreshUpdateUi", js)
+
+        self.assertTrue(app_updater.is_newer_version("v1.7.0", "1.6.0"))
+        self.assertTrue(app_updater.is_newer_version("1.6.1", "1.6.0"))
+        self.assertFalse(app_updater.is_newer_version("v1.6.0", "1.6.0"))
+        self.assertFalse(app_updater.is_newer_version("v1.5.9", "1.6.0"))
+
+        payload = {
+            "tag_name": "v1.7.0",
+            "html_url": "https://github.com/MrArthurP/EasyFiles/releases/tag/v1.7.0",
+            "assets": [
+                {
+                    "name": "easyfiles.exe",
+                    "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/v1.7.0/easyfiles.exe",
+                },
+                {
+                    "name": "EasyFiles-Setup-1.7.0.exe",
+                    "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/v1.7.0/EasyFiles-Setup-1.7.0.exe",
+                },
+            ],
+        }
+
+        class _Resp(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with patch.object(
+            app_updater.urllib.request,
+            "urlopen",
+            return_value=_Resp(json.dumps(payload).encode("utf-8")),
+        ):
+            res = app_updater.check_for_update("1.6.0")
+        self.assertTrue(res["available"])
+        self.assertTrue(res["checked"])
+        self.assertEqual(res["latest_version"], "1.7.0")
+        self.assertEqual(res["installer_name"], "EasyFiles-Setup-1.7.0.exe")
+
+        with patch.object(
+            app_updater.urllib.request,
+            "urlopen",
+            side_effect=urllib.error.URLError("offline"),
+        ):
+            offline = app_updater.check_for_update("1.6.0")
+        self.assertFalse(offline["available"])
+        self.assertFalse(offline["checked"])
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        with patch.object(webapp.app_updater, "check_for_update", return_value=res):
+            status = api.check_for_updates()
+        self.assertTrue(status["available"])
+        self.assertEqual(api.get_update_status()["latest_version"], "1.7.0")
+        window.evaluate_js.assert_called()
+
 
 if __name__ == "__main__":
     unittest.main()
