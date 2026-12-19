@@ -315,6 +315,99 @@
       </div>
     </section>
 
+    <section id="view-pipeline-hub" class="view hidden">
+      <div id="pipeline-hub-grid" class="grid"></div>
+    </section>
+
+    <section id="view-pipeline-list" class="view hidden">
+      <p id="pipeline-list-error" class="error" role="alert"></p>
+      <div id="pipeline-list" class="list"></div>
+      <div id="pipeline-delete-confirm" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="pipeline-delete-title">
+        <div class="pipeline-confirm-dialog">
+          <div id="pipeline-delete-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
+          <p id="pipeline-delete-title" class="pipeline-confirm-title"></p>
+          <p class="pipeline-confirm-note">Esta ação exclui o pipeline permanentemente.</p>
+          <div class="pipeline-confirm-actions">
+            <button id="pipeline-delete-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
+            <button id="pipeline-delete-ok" class="btn danger btn-sm" type="button">Excluir</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-pipeline-use" class="view hidden">
+      <div class="pipeline-use-summary">
+        <span id="pipeline-use-icon" class="fa history-icon"></span>
+        <div class="pipeline-use-meta">
+          <span id="pipeline-use-chain" class="pipeline-use-chain"></span>
+          <span id="pipeline-use-req" class="pipeline-use-req"></span>
+        </div>
+      </div>
+      <div class="pipeline-use-files-box">
+        <div class="row-top">
+          <span class="label">Arquivos de entrada</span>
+          <button id="pipeline-use-add" class="btn ghost btn-sm" type="button">Adicionar</button>
+        </div>
+        <div id="pipeline-use-files" class="pipeline-use-files"></div>
+      </div>
+      <div class="field">
+        <div class="field-label"><span>Nome em Downloads</span></div>
+        <input id="pipeline-use-output" type="text" placeholder="Padrão da última etapa">
+      </div>
+      <p id="pipeline-use-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button id="pipeline-use-run" class="btn primary" type="button" disabled>Processar</button>
+      </div>
+    </section>
+
+    <section id="view-pipeline" class="view viewer-view hidden">
+      <div class="pipeline-workspace">
+        <aside class="pipeline-pane pipeline-palette-col">
+          <div class="pipeline-pane-head">
+            <span class="pipeline-pane-title">Funções</span>
+            <span id="pipeline-palette-count" class="pipeline-badge-muted">0</span>
+          </div>
+          <input id="pipeline-search" class="pipeline-search" type="search" placeholder="Buscar função…" aria-label="Buscar função">
+          <div id="pipeline-filters" class="pipeline-filters" role="group" aria-label="Filtrar por categoria"></div>
+          <div id="pipeline-palette" class="pipeline-palette"></div>
+        </aside>
+
+        <div class="pipeline-pane pipeline-flow-col">
+          <div class="pipeline-identity-bar">
+            <div class="pipeline-icon-wrap">
+              <button id="pipeline-icon-btn" class="pipeline-icon-btn" type="button" title="Escolher ícone do pipeline" aria-label="Escolher ícone do pipeline"></button>
+              <div id="pipeline-icon-popover" class="pipeline-icon-popover hidden" role="dialog" aria-label="Ícone do pipeline">
+                <div class="pipeline-icon-pop-head">
+                  <span>Escolha um ícone</span>
+                  <button id="pipeline-icon-random" class="btn ghost btn-xs" type="button" title="Sortear ícone aleatório">Aleatório</button>
+                </div>
+                <div id="pipeline-icon-grid" class="pipeline-icon-grid"></div>
+              </div>
+            </div>
+            <input id="pipeline-name-input" class="pipeline-name-input" type="text" placeholder="Nome do pipeline (ex.: Contrato pronto)" aria-label="Nome do pipeline">
+          </div>
+          <div id="pipeline-flow" class="pipeline-flow" aria-label="Área de montagem do pipeline"></div>
+          <div class="pipeline-run-bar">
+            <input id="pipeline-output-name" class="pipeline-output-input" type="text" placeholder="Nome de saída padrão em Downloads (opcional)" aria-label="Nome de saída padrão">
+            <p id="pipeline-error" class="error" role="alert"></p>
+            <p id="pipeline-save-msg" class="pipeline-save-msg hidden" role="status"></p>
+            <div class="actions">
+              <button id="pipeline-clear" class="btn ghost" type="button">Limpar</button>
+              <button id="pipeline-save" class="btn primary" type="button" disabled>Salvar pipeline</button>
+            </div>
+          </div>
+        </div>
+
+        <aside id="pipeline-editor-col" class="pipeline-pane pipeline-editor-col" aria-hidden="true">
+          <div class="pipeline-pane-head">
+            <span class="pipeline-pane-title">Detalhes da etapa</span>
+            <button id="pipeline-editor-close" class="pipe-mini-btn" type="button" title="Fechar detalhes" aria-label="Fechar detalhes da etapa">×</button>
+          </div>
+          <div id="pipeline-editor-body" class="pipeline-editor-body"></div>
+        </aside>
+      </div>
+    </section>
+
     <section id="view-progress" class="view hidden">
       <p id="progress-text" class="message">Processando…</p>
       <div class="progress"><div class="progress-fill"></div></div>
