@@ -6,6 +6,7 @@ const COLORS = {
   word: "#3B82F6",
   powerpoint: "#F97316",
   excel: "#22C55E",
+  pink: "#EC4899",
   multi: "#9CA3AF",
 };
 
@@ -14,7 +15,10 @@ const ICONS = {
   "arrow-left": "f060",
   "arrow-right-arrow-left": "f0ec",
   "arrow-up-right-from-square": "f08e",
+  "bolt": "f0e7",
+  "bookmark": "f02e",
   "box-open": "f49e",
+  "briefcase": "f0b1",
   "chevron-down": "f078",
   "chevron-left": "f053",
   "chevron-right": "f054",
@@ -23,9 +27,13 @@ const ICONS = {
   "circle-question": "f059",
   "clock-rotate-left": "f1da",
   "code": "f121",
+  "code-branch": "f126",
   "code-compare": "e13a",
+  "compass": "f14e",
   "compress": "f066",
   "crop-simple": "f565",
+  "cubes": "f1b3",
+  "diagram-project": "f542",
   "display": "e163",
   "droplet": "f043",
   "eraser": "f12d",
@@ -38,31 +46,44 @@ const ICONS = {
   "file-pdf": "f1c1",
   "file-powerpoint": "f1c4",
   "file-word": "f1c2",
+  "filter": "f0b0",
+  "fire": "f06d",
   "folder-open": "f07c",
   "gear": "f013",
+  "gears": "f085",
+  "gem": "f3a5",
   "hashtag": "f292",
   "image": "f03e",
+  "images": "f302",
   "layer-group": "f5fd",
   "list-ol": "f0cb",
   "lock": "f023",
+  "magnet": "f076",
   "magnifying-glass": "f002",
   "magnifying-glass-minus": "f010",
   "magnifying-glass-plus": "f00e",
   "minus": "f068",
-  "images": "f302",
   "object-group": "f247",
+  "paper-plane": "f1d8",
   "pen-to-square": "f044",
+  "pencil": "f303",
+  "plus": "f067",
   "power-off": "f011",
+  "rocket": "f135",
   "rotate-right": "f2f9",
   "scissors": "f0c4",
   "screwdriver-wrench": "f7d9",
   "shield-halved": "f3ed",
+  "shuffle": "f074",
   "signature": "f5b7",
   "sort": "f0dc",
+  "star": "f005",
   "table": "f0ce",
   "trash-can": "f2ed",
   "triangle-exclamation": "f071",
   "unlock": "f09c",
+  "wand-magic-sparkles": "e2ca",
+  "wrench": "f0ad",
 };
 
 // Settings shown in the Configurações screen, with the body class that turns each animation off.
@@ -73,9 +94,13 @@ const SETTINGS = [
   ["tooltip_typing_animation", "Texto digitando", "no-typing-anim"],
 ];
 
+const SVG_ICONS = {
+  pipe: '<svg class="tile-svg" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5a1.5 1.5 0 0 1 1.5-1.5H7A1.5 1.5 0 0 1 8.5 5v.75h4.25A3.25 3.25 0 0 1 16 9v6.25h.5V14.5A1.5 1.5 0 0 1 18 13h2.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H18a1.5 1.5 0 0 1-1.5-1.5v-.75h-.75A3.25 3.25 0 0 1 12.5 15.5V9.25H8.5V10A1.5 1.5 0 0 1 7 11.5H4.5A1.5 1.5 0 0 1 3 10V5Zm2 0v5h1.5V5H5Zm13.5 9.5v5H20v-5h-1.5Z"/></svg>',
+};
+
 const $ = (id) => document.getElementById(id);
 const card = $("card");
-const state = { view: "main", op: null, paths: [], trail: [], poll: null, lastResultPath: "" };
+const state = { view: "main", op: null, paths: [], trail: [], poll: null, lastResultPath: "", resultReturnView: null };
 const DEFAULT_ICON_SIZE = 88;
 const DEFAULT_TEXT_SIZE = 13;
 let api = null;
@@ -107,6 +132,26 @@ let wordZoom = 1.0;
 let mdPreviewData = null;
 let pdfViewerState = null;
 let zoomRenderTimer = null;
+let pipelineState = {
+  catalog: null,
+  icons: [],
+  opById: {},
+  editingId: null,
+  existing: [],
+  name: "",
+  icon: "pipe",
+  returnView: "hub",
+  filterCategory: "all",
+  search: "",
+  steps: [],
+  selectedIdx: null,
+  validation: { valid: false, issues: [], transitions: [], final_output_type: "" },
+  dragPayload: null,
+  nextUid: 1,
+};
+let pipelineUseState = { record: null, inputPaths: [] };
+let pipelineReturnPending = null;
+let pendingDeletePipeline = null;
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3.0;
@@ -185,7 +230,12 @@ function bindStagePan(stageId) {
 }
 
 function setIcon(element, name) {
-  element.textContent = String.fromCodePoint(parseInt(ICONS[name], 16));
+  if (SVG_ICONS[name]) {
+    element.innerHTML = SVG_ICONS[name];
+    return;
+  }
+  const hex = ICONS[name] || ICONS["file-lines"];
+  element.textContent = String.fromCodePoint(parseInt(hex, 16));
 }
 
 function fit() {
@@ -206,10 +256,10 @@ function toggleMinimizeMenu(forceOpen = null) {
 
 function showView(view) {
   closeMinimizeMenu();
-  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer") {
+  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer" && view !== "pipeline") {
     card.classList.remove("viewer-mode");
   }
-  for (const name of ["main", "category", "history", "about", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "word-viewer", "pdf-viewer", "progress", "result"]) {
+  for (const name of ["main", "category", "history", "about", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "word-viewer", "pdf-viewer", "pipeline-hub", "pipeline-list", "pipeline-use", "pipeline", "progress", "result"]) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
@@ -338,6 +388,8 @@ function renderMain() {
     grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
   });
   grid.append(tile("Visualizar", "eye", "multi", catalog.length, openQuickViewer));
+  grid.append(tile("Pipeline", "pipe", "pink", catalog.length + 1, openPipelineHub));
+  $("view-main").classList.toggle("scrollable", grid.children.length > 6);
   setHeader("EasyFiles", "multi", { gear: true, history: true });
   showView("main");
   fit();
@@ -388,6 +440,10 @@ function openTrail(trail) {
 }
 
 function returnTo() {
+  if (state.resultReturnView === "pipeline-use" && pipelineUseState.record) {
+    openPipelineUse(pipelineUseState.record, { keepFiles: true });
+    return;
+  }
   if (state.trail.length) {
     openTrail(state.trail);
   } else {
@@ -421,12 +477,25 @@ function goBack() {
     renderMain();
   } else if (state.view === "history" || state.view === "about") {
     renderMain();
+  } else if (state.view === "pipeline-hub") {
+    renderMain();
+  } else if (state.view === "pipeline-list") {
+    if (pendingDeletePipeline) {
+      closePipelineDeleteConfirm();
+      return;
+    }
+    openPipelineHub();
+  } else if (state.view === "pipeline-use") {
+    openPipelineList();
+  } else if (state.view === "pipeline") {
+    exitPipeline();
   }
 }
 
 // ----- operations: file picker, form, progress and result -----
 
 async function beginOperation(op, trail = []) {
+  state.resultReturnView = null;
   state.op = op;
   state.trail = trail;
   const paths = await api.pick(op.id);
@@ -1119,6 +1188,10 @@ async function openSignViewer() {
 
 function exitSignViewer() {
   viewerDrag = null;
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -1480,6 +1553,10 @@ async function openRedactViewer() {
 
 function exitRedactViewer() {
   redactDrag = null;
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -1834,6 +1911,10 @@ async function openCropViewer() {
 
 function exitCropViewer() {
   cropDrag = null;
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -1962,7 +2043,7 @@ function applyCompareZoom(nextZoom) {
 }
 
 function viewerDepth(returnView) {
-  if (returnView === "main") return 1;
+  if (returnView === "main" || returnView === "pipeline") return 1;
   if (returnView === "history") return 2;
   return operationDepth();
 }
@@ -1981,6 +2062,10 @@ async function openCompareViewer(targetPath = null, returnView = "result", title
 }
 
 function exitCompareViewer() {
+  if (compareReturnView === "pipeline" || compareReturnView === "pipeline-use") {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   if (compareReturnView === "main") {
     renderMain();
@@ -2102,6 +2187,10 @@ async function openMarkdownViewer(targetPath = null, returnView = "result", titl
 }
 
 function exitWordViewer() {
+  if (wordReturnView === "pipeline" || wordReturnView === "pipeline-use") {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   if (wordReturnView === "main") {
     renderMain();
@@ -2180,6 +2269,10 @@ async function openPdfViewer(targetPath, returnView = "result", title = null, co
 function exitPdfViewer() {
   const ret = pdfViewerState ? pdfViewerState.returnView : "result";
   pdfViewerState = null;
+  if (ret === "pipeline" || ret === "pipeline-use") {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   if (ret === "main") {
     renderMain();
@@ -2208,6 +2301,1250 @@ async function openQuickViewer() {
   } catch (error) {
     typeHint(error.message || "Não foi possível abrir o visualizador.");
   }
+}
+
+// ----- pipeline studio -----
+
+async function ensurePipelineCatalog() {
+  if (pipelineState.catalog) return;
+  const [data, icons] = await Promise.all([api.get_pipeline_catalog(), api.get_pipeline_icons()]);
+  pipelineState.catalog = data;
+  pipelineState.icons = icons || ["pipe"];
+  pipelineState.opById = Object.fromEntries(data.operations.map((op) => [op.id, op]));
+}
+
+function pickRandomPipelineIcon(exclude = null) {
+  const pool = (pipelineState.icons && pipelineState.icons.length) ? pipelineState.icons : ["pipe"];
+  const candidates = pool.filter((name) => name !== exclude);
+  const source = candidates.length ? candidates : pool;
+  return source[Math.floor(Math.random() * source.length)];
+}
+
+function hasDuplicatePipelineIdentity() {
+  const name = ($("pipeline-name-input")?.value ?? pipelineState.name ?? "").trim();
+  const icon = pipelineState.icon || "pipe";
+  if (!name) return false;
+  return (pipelineState.existing || []).some(
+    (item) => item.id !== pipelineState.editingId
+      && String(item.name || "").trim() === name
+      && (item.icon || "pipe") === icon,
+  );
+}
+
+function syncPipelineIdentityUi() {
+  const iconBtn = $("pipeline-icon-btn");
+  if (iconBtn) {
+    setIcon(iconBtn, pipelineState.icon || "pipe");
+    iconBtn.style.setProperty("--c", COLORS.pink);
+  }
+  const nameInp = $("pipeline-name-input");
+  if (nameInp && nameInp.value !== pipelineState.name) {
+    nameInp.value = pipelineState.name;
+  }
+  const saveBtn = $("pipeline-save");
+  if (saveBtn) {
+    saveBtn.textContent = pipelineState.editingId ? "Atualizar" : "Salvar";
+  }
+}
+
+function renderPipelineIconPicker() {
+  const grid = $("pipeline-icon-grid");
+  if (!grid) return;
+  grid.replaceChildren();
+  for (const iconName of pipelineState.icons) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pipeline-icon-choice";
+    btn.classList.toggle("active", pipelineState.icon === iconName);
+    btn.title = iconName;
+    setIcon(btn, iconName);
+    btn.addEventListener("click", () => {
+      pipelineState.icon = iconName;
+      syncPipelineControls();
+      renderPipelineIconPicker();
+      $("pipeline-icon-popover").classList.add("hidden");
+    });
+    grid.append(btn);
+  }
+}
+
+function openPipelineHub() {
+  const grid = $("pipeline-hub-grid");
+  grid.innerHTML = "";
+  grid.append(tile("Criar pipeline", "plus", "pink", 0, () => openPipeline(null, "hub")));
+  grid.append(tile("Pipelines", "pipe", "pink", 1, openPipelineList));
+  card.classList.remove("viewer-mode");
+  setHeader("Pipeline", "pink", { back: true, depth: 1 });
+  showView("pipeline-hub");
+  fit();
+}
+
+function closePipelineDeleteConfirm() {
+  pendingDeletePipeline = null;
+  const modal = $("pipeline-delete-confirm");
+  if (modal) modal.classList.add("hidden");
+  const okBtn = $("pipeline-delete-ok");
+  if (okBtn) okBtn.disabled = false;
+}
+
+function askPipelineDeleteConfirm(item) {
+  pendingDeletePipeline = item;
+  setIcon($("pipeline-delete-icon"), "trash-can");
+  $("pipeline-delete-title").textContent = `Excluir pipeline "${item.name}"?`;
+  $("pipeline-delete-ok").disabled = false;
+  $("pipeline-delete-confirm").classList.remove("hidden");
+  $("pipeline-delete-cancel").focus();
+}
+
+async function openPipelineList() {
+  closePipelineDeleteConfirm();
+  await ensurePipelineCatalog();
+  const items = await api.list_pipelines();
+  const list = $("pipeline-list");
+  list.replaceChildren();
+  $("pipeline-list-error").textContent = "";
+
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = "Nenhum pipeline salvo ainda.";
+    const createBtn = document.createElement("button");
+    createBtn.type = "button";
+    createBtn.className = "btn primary";
+    createBtn.textContent = "Criar pipeline";
+    createBtn.addEventListener("click", () => openPipeline(null, "list"));
+    list.append(empty, createBtn);
+  } else {
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "pipeline-saved-row";
+
+      const iconWrap = document.createElement("div");
+      iconWrap.className = "pipeline-saved-icon-wrap";
+
+      const icon = document.createElement("span");
+      icon.className = "fa history-icon";
+      icon.style.color = COLORS.pink;
+      setIcon(icon, item.icon || "pipe");
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "pipeline-edit-badge fa";
+      editBtn.title = `Editar "${item.name}"`;
+      editBtn.setAttribute("aria-label", `Editar ${item.name}`);
+      setIcon(editBtn, "pencil");
+      editBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openPipeline(item, "list");
+      });
+
+      iconWrap.append(icon, editBtn);
+
+      const info = document.createElement("div");
+      info.className = "history-info";
+      const name = document.createElement("span");
+      name.className = "history-name";
+      name.textContent = item.name;
+      name.title = item.name;
+      const meta = document.createElement("span");
+      meta.className = "history-meta";
+      const countLabel = item.steps.length === 1 ? "1 etapa" : `${item.steps.length} etapas`;
+      meta.textContent = item.updated_at ? `${countLabel} • ${item.updated_at}` : countLabel;
+      info.append(name, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "pipeline-saved-actions";
+
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "btn primary btn-sm";
+      useBtn.textContent = "Usar";
+      useBtn.addEventListener("click", () => openPipelineUse(item));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "pipe-mini-btn danger";
+      delBtn.title = `Excluir "${item.name}"`;
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        askPipelineDeleteConfirm(item);
+      });
+
+      actions.append(useBtn, delBtn);
+      row.append(iconWrap, info, actions);
+      list.append(row);
+    }
+  }
+  card.classList.remove("viewer-mode");
+  setHeader("Pipelines", "pink", { back: true, depth: 2 });
+  showView("pipeline-list");
+  fit();
+}
+
+function defaultStepValues(meta) {
+  const values = {};
+  for (const field of meta.fields || []) {
+    values[field.key] = field.value || "";
+  }
+  if (meta.id === "watermark") {
+    values.image_path = "";
+    values.image_name = "";
+  }
+  if (meta.id === "sign") {
+    values.image_path = "";
+    values.image_name = "";
+  }
+  return values;
+}
+
+function stepOutputTypeClient(step) {
+  const meta = pipelineState.opById[step.op_id];
+  if (!meta) return "";
+  if (meta.output_mode === "table_fmt") {
+    const fmt = (step.values.format || "xlsx").toLowerCase();
+    return fmt === "csv" ? "folder(csv)" : fmt;
+  }
+  if (meta.output_mode === "image_fmt") {
+    const fmt = (step.values.format || "png").toLowerCase();
+    return `folder(${fmt})`;
+  }
+  return meta.output_type;
+}
+
+function isNextStepCompatibleClient(prevOut, nextIn) {
+  if (!prevOut) return true;
+  if (prevOut === nextIn) return true;
+  if (prevOut === "docx" && nextIn === "word_doc") return true;
+  if (prevOut === "pptx" && nextIn === "powerpoint_doc") return true;
+  if (prevOut === "xlsx" && nextIn === "excel_doc") return true;
+  if (prevOut === "pdf" && nextIn === "pdf_multi") return true;
+  if (prevOut === "folder(pdf)" && nextIn === "pdf_multi") return true;
+  if (["png", "jpg", "webp", "tiff", "bmp", "ico"].includes(prevOut) && (nextIn === "image" || nextIn === "image_multi")) {
+    return true;
+  }
+  if (prevOut.startsWith("folder(")) {
+    const inner = prevOut.slice(7, -1);
+    if (["png", "jpg", "webp", "tiff", "bmp", "ico"].includes(inner) && nextIn === "image_multi") return true;
+  }
+  return false;
+}
+
+function summarizePipelineStep(step, meta) {
+  const v = step.values || {};
+  if (meta.id === "crop") {
+    if (v.mode === "Manual") {
+      return v.crop_boxes ? "Manual • Área definida" : "Manual • Ajuste na régua";
+    }
+    return `Automático • ${v.margins || "10, 10, 10, 10"} mm${v.pages ? ` • Pág. ${v.pages}` : ""}`;
+  }
+  if (meta.id === "rotate") {
+    return `${v.degrees || "90"}°${v.pages ? ` • Pág. ${v.pages}` : " • Todas"}`;
+  }
+  if (meta.id === "compress") {
+    return `Nível: ${v.level || "Recomendada"}`;
+  }
+  if (meta.id === "ocr_pdf") {
+    return `${v.mode || "Pular com texto"}${v.pages ? ` • Pág. ${v.pages}` : ""}`;
+  }
+  if (meta.id === "sign") {
+    const mode = v.mode || "Automática";
+    if (mode === "Manual") {
+      let count = 0;
+      try { count = JSON.parse(v.placements || "[]").length; } catch {}
+      return `Manual${count ? ` (${count} pos.)` : ""}`;
+    }
+    return `Automática • ${v.image_name ? `PNG: ${v.image_name}` : (v.text || "Texto")}`;
+  }
+  if (meta.id === "redact") {
+    const mode = v.mode || "Automática";
+    if (mode === "Manual") {
+      let count = 0;
+      try { count = JSON.parse(v.placements || "[]").length; } catch {}
+      return `Manual${count ? ` (${count} áreas)` : ""}`;
+    }
+    const cnt = String(v.entities || "").split(",").filter(Boolean).length;
+    return `Automática • ${cnt} tipos`;
+  }
+  if (meta.id === "watermark") {
+    const src = v.image_name ? `PNG: ${v.image_name}` : `"${v.text || "CONFIDENCIAL"}"`;
+    return `${src} • ${v.pattern || "Diagonal (centro)"}`;
+  }
+  if (meta.id === "page_numbers" || meta.id === "word_page_numbers") {
+    return `${v.position || "Inferior centro"} • ${v.size || "10"} pt`;
+  }
+  if (meta.id === "word_replace" || meta.id === "powerpoint_replace") {
+    return v.find ? `"${v.find}" → "${v.replace || ""}"` : "Informe o texto a substituir";
+  }
+  if (meta.id === "protect" || meta.id === "unlock") {
+    return v.password ? "Senha configurada" : "Informe a senha";
+  }
+  if (meta.id.endsWith("_tables") || meta.id.endsWith("_images")) {
+    return `Formato: ${(v.format || "").toUpperCase()}`;
+  }
+  if (v.pages) return `Páginas: ${v.pages}`;
+  if (v.order) return `Ordem: ${v.order}`;
+  return `${meta.input_label} → ${meta.output_label}`;
+}
+
+async function refreshPipelineState({ renderPalette = true, renderFlow = true } = {}) {
+  const payloadSteps = pipelineState.steps.map(({ op_id, values }) => ({ op_id, values }));
+  pipelineState.validation = await api.validate_pipeline(payloadSteps, null);
+  if (renderPalette) renderPipelinePalette();
+  if (renderFlow) renderPipelineFlow();
+  syncPipelineControls();
+}
+
+function syncPipelineControls() {
+  const clearBtn = $("pipeline-clear");
+  const saveBtn = $("pipeline-save");
+  const errEl = $("pipeline-error");
+  const duplicate = hasDuplicatePipelineIdentity();
+
+  clearBtn.disabled = !pipelineState.steps.length && !pipelineState.name.trim();
+  saveBtn.disabled = !pipelineState.steps.length || !pipelineState.validation.valid || duplicate;
+  syncPipelineIdentityUi();
+
+  if (!pipelineState.validation.valid && pipelineState.steps.length > 0 && pipelineState.validation.issues.length) {
+    errEl.textContent = pipelineState.validation.issues[0].message;
+  } else if (duplicate) {
+    errEl.textContent = "Já existe um pipeline com esse mesmo nome e ícone. Altere o nome ou escolha outro ícone.";
+  } else {
+    errEl.textContent = "";
+  }
+}
+
+function renderPipelineFilters() {
+  const box = $("pipeline-filters");
+  box.replaceChildren();
+  const options = [{ id: "all", label: "Todos" }, ...(pipelineState.catalog?.categories || [])];
+  for (const opt of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pipeline-filter-btn";
+    btn.classList.toggle("active", pipelineState.filterCategory === opt.id);
+    btn.textContent = opt.label;
+    btn.addEventListener("click", () => {
+      pipelineState.filterCategory = opt.id;
+      renderPipelineFilters();
+      renderPipelinePalette();
+    });
+    box.append(btn);
+  }
+}
+
+function renderPipelinePalette() {
+  const list = $("pipeline-palette");
+  list.replaceChildren();
+  const allOps = pipelineState.catalog?.operations || [];
+  const q = pipelineState.search.trim().toLowerCase();
+  const cat = pipelineState.filterCategory;
+  const lastStep = pipelineState.steps[pipelineState.steps.length - 1];
+  const tailOut = lastStep ? stepOutputTypeClient(lastStep) : "";
+
+  const filtered = allOps.filter((op) => {
+    if (cat !== "all" && op.category_id !== cat) return false;
+    if (q && !op.label.toLowerCase().includes(q) && !op.category_label.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  $("pipeline-palette-count").textContent = String(filtered.length);
+
+  for (const op of filtered) {
+    const item = document.createElement("div");
+    item.className = "pipe-palette-item";
+    item.draggable = true;
+    item.setAttribute("role", "button");
+    item.tabIndex = 0;
+    item.style.setProperty("--c", COLORS[op.color] || COLORS.multi);
+    item.dataset.opId = op.id;
+
+    if (tailOut) {
+      const ok = isNextStepCompatibleClient(tailOut, op.input_type);
+      item.classList.toggle("compatible", ok);
+      item.classList.toggle("dimmed", !ok);
+    }
+
+    const icon = document.createElement("span");
+    icon.className = "pipe-item-icon fa";
+    setIcon(icon, op.icon);
+
+    const meta = document.createElement("div");
+    meta.className = "pipe-item-meta";
+    const name = document.createElement("span");
+    name.className = "pipe-item-name";
+    name.textContent = op.label;
+    const io = document.createElement("span");
+    io.className = "pipe-item-io";
+    io.textContent = `${op.input_label} → ${op.output_label}`;
+    meta.append(name, io);
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "pipe-item-add";
+    addBtn.title = `Adicionar "${op.label}" ao pipeline`;
+    addBtn.textContent = "+";
+    addBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      insertPipelineStep(op.id);
+    });
+
+    item.append(icon, meta, addBtn);
+
+    item.addEventListener("dragstart", (event) => {
+      pipelineState.dragPayload = { kind: "new", opId: op.id };
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("text/plain", JSON.stringify(pipelineState.dragPayload));
+      }
+      $("pipeline-flow").classList.add("dragging");
+    });
+    item.addEventListener("dragend", () => {
+      pipelineState.dragPayload = null;
+      $("pipeline-flow").classList.remove("dragging", "drag-over");
+    });
+    item.addEventListener("click", () => insertPipelineStep(op.id));
+    item.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        insertPipelineStep(op.id);
+      }
+    });
+
+    list.append(item);
+  }
+}
+
+function makeDropSlot(insertIndex) {
+  const slot = document.createElement("div");
+  slot.className = "pipe-drop-slot";
+  slot.dataset.insertIdx = String(insertIndex);
+  slot.addEventListener("dragover", (event) => {
+    if (!pipelineState.dragPayload) return;
+    event.preventDefault();
+    event.stopPropagation();
+    slot.classList.add("active");
+  });
+  slot.addEventListener("dragleave", () => {
+    slot.classList.remove("active");
+  });
+  slot.addEventListener("drop", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    slot.classList.remove("active");
+    handlePipelineDropAt(insertIndex);
+  });
+  return slot;
+}
+
+function handlePipelineDropAt(insertIndex) {
+  const payload = pipelineState.dragPayload;
+  pipelineState.dragPayload = null;
+  $("pipeline-flow").classList.remove("dragging", "drag-over");
+  if (!payload) return;
+  if (payload.kind === "new") {
+    insertPipelineStep(payload.opId, insertIndex);
+  } else if (payload.kind === "move") {
+    movePipelineStepTo(payload.fromIndex, insertIndex);
+  }
+}
+
+function insertPipelineStep(opId, index = null) {
+  const meta = pipelineState.opById[opId];
+  if (!meta) return;
+  const step = {
+    uid: pipelineState.nextUid++,
+    op_id: opId,
+    values: defaultStepValues(meta),
+  };
+  const targetIdx = index === null ? pipelineState.steps.length : Math.max(0, Math.min(pipelineState.steps.length, index));
+  pipelineState.steps.splice(targetIdx, 0, step);
+  if (pipelineState.selectedIdx !== null && targetIdx <= pipelineState.selectedIdx) {
+    pipelineState.selectedIdx += 1;
+  }
+  $("pipeline-save-msg").classList.add("hidden");
+  refreshPipelineState().then(renderPipelineEditor);
+}
+
+function movePipelineStepTo(fromIndex, targetSlot) {
+  const len = pipelineState.steps.length;
+  if (fromIndex < 0 || fromIndex >= len) return;
+  const [moved] = pipelineState.steps.splice(fromIndex, 1);
+  let insertAt = targetSlot > fromIndex ? targetSlot - 1 : targetSlot;
+  insertAt = Math.max(0, Math.min(pipelineState.steps.length, insertAt));
+  pipelineState.steps.splice(insertAt, 0, moved);
+  if (pipelineState.selectedIdx === fromIndex) {
+    pipelineState.selectedIdx = insertAt;
+  }
+  $("pipeline-save-msg").classList.add("hidden");
+  refreshPipelineState().then(renderPipelineEditor);
+}
+
+function removePipelineStep(idx) {
+  pipelineState.steps.splice(idx, 1);
+  if (!pipelineState.steps.length || pipelineState.selectedIdx === idx) {
+    pipelineState.selectedIdx = null;
+  } else if (pipelineState.selectedIdx !== null && pipelineState.selectedIdx > idx) {
+    pipelineState.selectedIdx -= 1;
+  }
+  $("pipeline-save-msg").classList.add("hidden");
+  refreshPipelineState().then(renderPipelineEditor);
+}
+
+function renderPipelineFlow() {
+  const flow = $("pipeline-flow");
+  flow.replaceChildren();
+  if (!pipelineState.steps.length) {
+    const empty = document.createElement("div");
+    empty.className = "pipeline-drop-empty";
+    const pipeGraphic = document.createElement("span");
+    setIcon(pipeGraphic, "pipe");
+    const msg = document.createElement("span");
+    msg.textContent = "Arraste funções da esquerda para cá (ou clique em +) para construir o seu pipeline de arquivos.";
+    empty.append(pipeGraphic, msg);
+    flow.append(empty);
+    return;
+  }
+
+  const issueSteps = new Set((pipelineState.validation?.issues || []).map((it) => it.step_index));
+  const transitions = pipelineState.validation?.transitions || [];
+
+  flow.append(makeDropSlot(0));
+  pipelineState.steps.forEach((step, idx) => {
+    const meta = pipelineState.opById[step.op_id];
+    if (!meta) return;
+
+    const node = document.createElement("div");
+    node.className = "pipe-node";
+    node.draggable = true;
+    node.style.setProperty("--c", COLORS[meta.color] || COLORS.multi);
+    node.classList.toggle("selected", pipelineState.selectedIdx === idx);
+    node.classList.toggle("invalid", issueSteps.has(idx));
+
+    const num = document.createElement("span");
+    num.className = "pipe-node-num";
+    num.textContent = String(idx + 1);
+
+    const icon = document.createElement("span");
+    icon.className = "pipe-item-icon fa";
+    setIcon(icon, meta.icon);
+
+    const body = document.createElement("div");
+    body.className = "pipe-node-body";
+    const title = document.createElement("span");
+    title.className = "pipe-node-title";
+    title.textContent = meta.label;
+    const summary = document.createElement("span");
+    summary.className = "pipe-node-summary";
+    summary.textContent = summarizePipelineStep(step, meta);
+    body.append(title, summary);
+
+    const actions = document.createElement("div");
+    actions.className = "pipe-node-actions";
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "pipe-mini-btn";
+    upBtn.textContent = "↑";
+    upBtn.title = "Mover etapa para cima";
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      movePipelineStepTo(idx, idx - 1);
+    });
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "pipe-mini-btn";
+    downBtn.textContent = "↓";
+    downBtn.title = "Mover etapa para baixo";
+    downBtn.disabled = idx === pipelineState.steps.length - 1;
+    downBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      movePipelineStepTo(idx, idx + 2);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "pipe-mini-btn danger";
+    delBtn.textContent = "×";
+    delBtn.title = "Remover etapa";
+    delBtn.disabled = false;
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removePipelineStep(idx);
+    });
+
+    actions.append(upBtn, downBtn, delBtn);
+    node.append(num, icon, body, actions);
+
+    node.addEventListener("click", () => {
+      pipelineState.selectedIdx = idx;
+      renderPipelineFlow();
+      renderPipelineEditor();
+    });
+    node.addEventListener("dragstart", (event) => {
+      pipelineState.dragPayload = { kind: "move", fromIndex: idx };
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", JSON.stringify(pipelineState.dragPayload));
+      }
+      flow.classList.add("dragging");
+    });
+    node.addEventListener("dragend", () => {
+      pipelineState.dragPayload = null;
+      flow.classList.remove("dragging", "drag-over");
+    });
+
+    flow.append(node);
+
+    if (idx < pipelineState.steps.length - 1) {
+      const tr = transitions.find((t) => t.from_index === idx);
+      const conn = document.createElement("div");
+      conn.className = "pipe-connector";
+      if (tr && !tr.compatible) conn.classList.add("invalid");
+      const pill = document.createElement("span");
+      pill.className = "pipe-connector-pill";
+      if (tr) {
+        pill.textContent = tr.compatible
+          ? `${tr.from_label} ➔ ${tr.to_label}`
+          : `${tr.from_label} ✕ ${tr.to_label}`;
+        if (tr.message) conn.title = tr.message;
+      } else {
+        pill.textContent = "➔";
+      }
+      conn.append(pill);
+      flow.append(conn);
+      flow.append(makeDropSlot(idx + 1));
+    } else {
+      flow.append(makeDropSlot(idx + 1));
+    }
+  });
+}
+
+function updateSelectedNodeSummary() {
+  const idx = pipelineState.selectedIdx;
+  if (idx === null || !pipelineState.steps[idx]) return;
+  const step = pipelineState.steps[idx];
+  const meta = pipelineState.opById[step.op_id];
+  const nodes = $("pipeline-flow").querySelectorAll(".pipe-node");
+  if (nodes[idx] && meta) {
+    const summaryEl = nodes[idx].querySelector(".pipe-node-summary");
+    if (summaryEl) summaryEl.textContent = summarizePipelineStep(step, meta);
+  }
+}
+
+function renderPipelineCropEditor(box, step, stepIdx) {
+  const v = step.values;
+  const mode = v.mode || "Automático";
+
+  const parseMargins = (raw) => {
+    const parts = String(raw || "10, 10, 10, 10").split(",").map((s) => Number.parseFloat(s.trim()));
+    if (parts.length === 1 && Number.isFinite(parts[0])) return [parts[0], parts[0], parts[0], parts[0]];
+    if (parts.length === 4 && parts.every((n) => Number.isFinite(n))) return parts;
+    return [10, 10, 10, 10];
+  };
+
+  const autoWrap = document.createElement("div");
+  autoWrap.className = "list";
+  const manualWrap = document.createElement("div");
+  manualWrap.className = "list";
+
+  const syncCropMode = (nextMode) => {
+    v.mode = nextMode;
+    autoWrap.classList.toggle("hidden", nextMode === "Manual");
+    manualWrap.classList.toggle("hidden", nextMode !== "Manual");
+    updateSelectedNodeSummary();
+    syncPipelineControls();
+  };
+
+  box.append(makeSegmented("Modo de corte", ["Automático", "Manual"], mode, syncCropMode));
+
+  // Visual diagram of margins
+  const diagram = document.createElement("div");
+  diagram.className = "pipeline-crop-diagram";
+  const outer = document.createElement("div");
+  outer.className = "pipeline-crop-outer";
+  const inner = document.createElement("div");
+  inner.className = "pipeline-crop-inner";
+  outer.append(inner);
+  diagram.append(outer);
+
+  const vals = parseMargins(v.margins);
+  const paintDiagram = () => {
+    const [l, r, t, b] = parseMargins(v.margins);
+    const clampPct = (mm) => Math.max(0, Math.min(42, (Math.max(0, mm) / 210) * 100 * 2.2));
+    const lp = clampPct(l);
+    const rp = clampPct(r);
+    const tp = clampPct(t);
+    const bp = clampPct(b);
+    inner.style.left = `${lp.toFixed(1)}%`;
+    inner.style.right = `${rp.toFixed(1)}%`;
+    inner.style.top = `${tp.toFixed(1)}%`;
+    inner.style.bottom = `${bp.toFixed(1)}%`;
+  };
+  paintDiagram();
+
+  const grid = document.createElement("div");
+  grid.className = "pipeline-crop-grid";
+  const sides = ["Esquerda (mm)", "Direita (mm)", "Superior (mm)", "Inferior (mm)"];
+  const inputs = [];
+  sides.forEach((labelText, sIdx) => {
+    const cell = document.createElement("div");
+    cell.className = "pipeline-crop-cell";
+    const lbl = document.createElement("label");
+    lbl.textContent = labelText;
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.min = "0";
+    inp.step = "0.5";
+    inp.value = String(vals[sIdx]);
+    inp.addEventListener("input", () => {
+      const nums = inputs.map((el) => {
+        const parsed = Number.parseFloat(el.value);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+      });
+      v.margins = nums.join(", ");
+      paintDiagram();
+      updateSelectedNodeSummary();
+    });
+    inputs.push(inp);
+    cell.append(lbl, inp);
+    grid.append(cell);
+  });
+
+  autoWrap.append(diagram, grid);
+
+  // Manual controls inside pipeline (only configured visually when running in "Usar")
+  const warn = document.createElement("div");
+  warn.className = "pipeline-note-box";
+  warn.textContent = stepIdx === 0
+    ? "No modo Manual, a régua visual abrirá com o PDF escolhido ao usar o pipeline."
+    : "Para corte manual pela régua, esta etapa deve ser a 1ª do pipeline (ou use Automático).";
+  manualWrap.append(warn);
+
+  box.append(autoWrap, manualWrap);
+  syncCropMode(mode);
+
+  const pagesMeta = pipelineState.opById.crop.fields.find((f) => f.key === "pages");
+  if (pagesMeta) {
+    const pagesEl = buildFieldElement({ ...pagesMeta, value: v.pages || "" });
+    const pagesInp = pagesEl.querySelector("input");
+    pagesInp.addEventListener("input", () => {
+      v.pages = pagesInp.value;
+      updateSelectedNodeSummary();
+    });
+    box.append(pagesEl);
+  }
+}
+
+function renderPipelineRedactEditor(box, step, stepIdx) {
+  const v = step.values;
+  const mode = v.mode || "Automática";
+  const catalogItems = anonymizeEntities.length
+    ? anonymizeEntities
+    : String(v.entities || "").split(",").filter(Boolean).map((key) => ({ key, label: key.toUpperCase() }));
+  const selected = new Set(String(v.entities || "").split(",").map((s) => s.trim()).filter(Boolean));
+  if (!selected.size && v.entities === undefined) {
+    catalogItems.forEach((it) => selected.add(it.key));
+    v.entities = Array.from(selected).join(",");
+  }
+
+  const autoWrap = document.createElement("div");
+  const manualWrap = document.createElement("div");
+
+  const syncMode = (next) => {
+    v.mode = next;
+    autoWrap.classList.toggle("hidden", next === "Manual");
+    manualWrap.classList.toggle("hidden", next !== "Manual");
+    updateSelectedNodeSummary();
+  };
+
+  box.append(makeSegmented("Modo de anonimização", ["Automática", "Manual"], mode, syncMode));
+
+  const list = document.createElement("div");
+  list.className = "entity-list";
+  for (const item of catalogItems) {
+    const row = document.createElement("label");
+    row.className = "entity-item";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = selected.has(item.key);
+    chk.addEventListener("change", () => {
+      if (chk.checked) selected.add(item.key);
+      else selected.delete(item.key);
+      v.entities = Array.from(selected).join(",");
+      updateSelectedNodeSummary();
+    });
+    const lbl = document.createElement("span");
+    lbl.textContent = item.label;
+    row.append(chk, lbl);
+    list.append(row);
+  }
+  autoWrap.append(list);
+
+  const info = document.createElement("div");
+  info.className = "pipeline-note-box";
+  info.textContent = stepIdx === 0
+    ? "No modo Manual, a tela de seleção abrirá com o PDF escolhido ao usar o pipeline."
+    : "Para seleção manual por clique, esta etapa deve ser a 1ª do pipeline (ou use Automática).";
+  manualWrap.append(info);
+
+  box.append(autoWrap, manualWrap);
+  syncMode(mode);
+
+  const pagesMeta = pipelineState.opById.redact.fields.find((f) => f.key === "pages");
+  if (pagesMeta) {
+    const pagesEl = buildFieldElement({ ...pagesMeta, value: v.pages || "" });
+    pagesEl.querySelector("input").addEventListener("input", (e) => {
+      v.pages = e.target.value;
+      updateSelectedNodeSummary();
+    });
+    box.append(pagesEl);
+  }
+}
+
+function renderPipelineSignEditor(box, step, stepIdx) {
+  const v = step.values;
+  const mode = v.mode || "Automática";
+  const fieldsMap = Object.fromEntries(pipelineState.opById.sign.fields.map((f) => [f.key, f]));
+
+  const autoWrap = document.createElement("div");
+  const manualWrap = document.createElement("div");
+
+  const syncMode = (next) => {
+    v.mode = next;
+    autoWrap.classList.toggle("hidden", next === "Manual");
+    manualWrap.classList.toggle("hidden", next !== "Manual");
+    updateSelectedNodeSummary();
+  };
+
+  box.append(makeSegmented("Modo da assinatura", ["Automática", "Manual"], mode, syncMode));
+
+  const textField = buildFieldElement({ ...fieldsMap.text, value: v.text || "" });
+  const fontField = buildFieldElement({ ...fieldsMap.font, value: v.font || fieldsMap.font.value });
+  const posField = buildFieldElement({ ...fieldsMap.position, value: v.position || fieldsMap.position.value });
+
+  textField.querySelector("input").addEventListener("input", (e) => {
+    v.text = e.target.value;
+    updateSelectedNodeSummary();
+  });
+  fontField.querySelector("select").addEventListener("change", (e) => {
+    v.font = e.target.value;
+  });
+  posField.querySelector("select").addEventListener("change", (e) => {
+    v.position = e.target.value;
+  });
+
+  const imgBtn = document.createElement("button");
+  imgBtn.type = "button";
+  imgBtn.className = "btn ghost btn-sm";
+  imgBtn.textContent = v.image_name ? `PNG: ${v.image_name} (trocar)` : "Usar imagem PNG (opcional)";
+  imgBtn.addEventListener("click", async () => {
+    const picked = await api.pick_signature_image();
+    if (!picked || !picked.path) return;
+    v.image_path = picked.path;
+    v.image_name = picked.name;
+    imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
+    updateSelectedNodeSummary();
+  });
+
+  autoWrap.append(textField, fontField, posField, imgBtn);
+
+  const info = document.createElement("div");
+  info.className = "pipeline-note-box";
+  info.textContent = stepIdx === 0
+    ? "No modo Manual, a tela para posicionar a assinatura abrirá com o PDF escolhido ao usar o pipeline."
+    : "Para posicionamento manual, esta etapa deve ser a 1ª do pipeline (ou use Automática).";
+  manualWrap.append(info);
+
+  box.append(autoWrap, manualWrap);
+  syncMode(mode);
+
+  const pagesEl = buildFieldElement({ ...fieldsMap.pages, value: v.pages || "" });
+  pagesEl.querySelector("input").addEventListener("input", (e) => {
+    v.pages = e.target.value;
+    updateSelectedNodeSummary();
+  });
+  box.append(pagesEl);
+}
+
+function renderPipelineEditor() {
+  const col = $("pipeline-editor-col");
+  const box = $("pipeline-editor-body");
+  box.replaceChildren();
+  const idx = pipelineState.selectedIdx;
+  const isOpen = idx !== null && Boolean(pipelineState.steps[idx]);
+  col.classList.toggle("open", isOpen);
+  col.setAttribute("aria-hidden", String(!isOpen));
+  if (!isOpen) {
+    return;
+  }
+
+  const step = pipelineState.steps[idx];
+  const meta = pipelineState.opById[step.op_id];
+  if (!meta) return;
+
+  const header = document.createElement("div");
+  header.className = "pipeline-step-header";
+  const icon = document.createElement("span");
+  icon.className = "pipe-item-icon fa";
+  icon.style.setProperty("--c", COLORS[meta.color] || COLORS.multi);
+  setIcon(icon, meta.icon);
+  const info = document.createElement("div");
+  info.className = "pipe-item-meta";
+  const title = document.createElement("span");
+  title.className = "pipe-item-name";
+  title.textContent = `Etapa ${idx + 1}: ${meta.label}`;
+  const io = document.createElement("span");
+  io.className = "pipe-item-io";
+  io.textContent = `${meta.input_label} → ${type_label_client(stepOutputType(step), meta)}`;
+  info.append(title, io);
+  header.append(icon, info);
+  box.append(header);
+
+  if (step.op_id === "crop") {
+    renderPipelineCropEditor(box, step, idx);
+    return;
+  }
+  if (step.op_id === "redact") {
+    renderPipelineRedactEditor(box, step, idx);
+    return;
+  }
+  if (step.op_id === "sign") {
+    renderPipelineSignEditor(box, step, idx);
+    return;
+  }
+
+  const isFinal = idx === pipelineState.steps.length - 1;
+  for (const field of meta.fields || []) {
+    if ((field.kind === "name" || field.kind === "folder") && !isFinal) {
+      continue;
+    }
+    const el = buildFieldElement({ ...field, value: step.values[field.key] ?? field.value });
+    const control = el.querySelector(`[data-key="${field.key}"]`);
+    const onFieldChange = () => {
+      step.values[field.key] = control ? control.value : "";
+      updateSelectedNodeSummary();
+      if (field.key === "format") {
+        io.textContent = `${meta.input_label} → ${type_label_client(stepOutputTypeClient(step), meta)}`;
+        refreshPipelineState({ renderPalette: true, renderFlow: true });
+      }
+    };
+    if (control) {
+      if (control.tagName === "SELECT") {
+        control.addEventListener("change", onFieldChange);
+      } else if (control.type === "hidden") {
+        for (const chipBtn of el.querySelectorAll(".format-chip")) {
+          chipBtn.addEventListener("click", onFieldChange);
+        }
+      } else {
+        control.addEventListener("input", onFieldChange);
+      }
+    }
+    box.append(el);
+  }
+
+  if (step.op_id === "watermark") {
+    const imgBtn = document.createElement("button");
+    imgBtn.type = "button";
+    imgBtn.className = "btn ghost btn-sm";
+    imgBtn.textContent = step.values.image_name
+      ? `PNG: ${step.values.image_name} (trocar)`
+      : "Ou escolher imagem PNG";
+    imgBtn.addEventListener("click", async () => {
+      const picked = await api.pick_png_image();
+      if (!picked || !picked.path) return;
+      step.values.image_path = picked.path;
+      step.values.image_name = picked.name;
+      imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
+      updateSelectedNodeSummary();
+    });
+    box.append(imgBtn);
+  }
+}
+
+function stepOutputType(step) {
+  return stepOutputTypeClient(step);
+}
+
+function type_label_client(ioType, meta) {
+  const labels = {
+    pdf: "PDF",
+    docx: "Word (.docx)",
+    pptx: "PowerPoint (.pptx)",
+    xlsx: "Excel (.xlsx)",
+    md: "Markdown (.md)",
+    html: "HTML",
+    txt: "TXT",
+    json: "JSON",
+    csv: "CSV",
+  };
+  if (labels[ioType]) return labels[ioType];
+  if (ioType && ioType.startsWith("folder(")) return `Pasta (${ioType.slice(7, -1).toUpperCase()})`;
+  return meta ? meta.output_label : String(ioType || "").toUpperCase();
+}
+
+async function openPipeline(savedRecord = null, returnView = "hub") {
+  await ensurePipelineCatalog();
+  pipelineState.existing = await api.list_pipelines();
+  pipelineReturnPending = null;
+  pipelineState.returnView = returnView;
+  $("pipeline-error").textContent = "";
+  $("pipeline-save-msg").classList.add("hidden");
+  $("pipeline-icon-popover").classList.add("hidden");
+
+  if (savedRecord) {
+    pipelineState.editingId = savedRecord.id || null;
+    pipelineState.name = savedRecord.name || "";
+    pipelineState.icon = savedRecord.icon || "pipe";
+    pipelineState.steps = (savedRecord.steps || []).map((step) => {
+      const meta = pipelineState.opById[step.op_id];
+      const baseVals = meta ? defaultStepValues(meta) : {};
+      return {
+        uid: pipelineState.nextUid++,
+        op_id: step.op_id,
+        values: { ...baseVals, ...(step.values || {}) },
+      };
+    });
+    pipelineState.selectedIdx = null;
+    $("pipeline-output-name").value = savedRecord.output_name || "";
+  } else {
+    pipelineState.editingId = null;
+    pipelineState.name = "";
+    pipelineState.icon = pickRandomPipelineIcon();
+    pipelineState.steps = [];
+    pipelineState.selectedIdx = null;
+    $("pipeline-output-name").value = "";
+  }
+
+  renderPipelineFilters();
+  renderPipelineIconPicker();
+  syncPipelineIdentityUi();
+  renderPipelinePalette();
+  renderPipelineFlow();
+  renderPipelineEditor();
+  await refreshPipelineState({ renderPalette: true, renderFlow: true });
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(860);
+  setHeader(pipelineState.name || "Criar pipeline", "pink", { back: true, depth: returnView === "list" ? 3 : 2 });
+  showView("pipeline");
+}
+
+function exitPipeline() {
+  pipelineReturnPending = null;
+  $("pipeline-icon-popover").classList.add("hidden");
+  card.classList.remove("viewer-mode");
+  if (pipelineState.returnView === "list") {
+    openPipelineList();
+    return;
+  }
+  openPipelineHub();
+}
+
+function renderPipelineUseFiles() {
+  const box = $("pipeline-use-files");
+  box.replaceChildren();
+  const saved = pipelineUseState.record;
+  const firstMeta = saved && saved.steps.length ? pipelineState.opById[saved.steps[0].op_id] : null;
+  const multiple = Boolean(firstMeta && firstMeta.multiple);
+
+  if (!pipelineUseState.inputPaths.length) {
+    const empty = document.createElement("div");
+    empty.className = "pipeline-use-empty";
+    empty.textContent = multiple ? "Adicione um ou mais arquivos" : "Selecione o arquivo de entrada";
+    box.append(empty);
+  } else {
+    pipelineUseState.inputPaths.forEach((fullPath, idx) => {
+      const chip = document.createElement("div");
+      chip.className = "pipeline-use-file-chip";
+      const lbl = document.createElement("span");
+      lbl.className = "pipeline-use-file-name";
+      lbl.textContent = fullPath.split(/[\\/]/).pop();
+      lbl.title = fullPath;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "pipe-mini-btn danger";
+      rm.textContent = "×";
+      rm.title = "Remover arquivo";
+      rm.addEventListener("click", () => {
+        pipelineUseState.inputPaths.splice(idx, 1);
+        renderPipelineUseFiles();
+        validatePipelineUseUi();
+      });
+      chip.append(lbl, rm);
+      box.append(chip);
+    });
+  }
+  $("pipeline-use-add").textContent = multiple && pipelineUseState.inputPaths.length ? "Adicionar mais" : "Selecionar";
+}
+
+async function validatePipelineUseUi() {
+  const saved = pipelineUseState.record;
+  const errEl = $("pipeline-use-error");
+  const runBtn = $("pipeline-use-run");
+  if (!saved || !pipelineUseState.inputPaths.length) {
+    errEl.textContent = "";
+    runBtn.disabled = true;
+    return;
+  }
+  const check = await api.validate_pipeline(saved.steps, pipelineUseState.inputPaths);
+  if (!check.valid && check.issues.length) {
+    errEl.textContent = check.issues[0].message;
+    runBtn.disabled = true;
+  } else {
+    errEl.textContent = "";
+    runBtn.disabled = false;
+  }
+}
+
+async function openPipelineUse(savedRecord, { keepFiles = false } = {}) {
+  await ensurePipelineCatalog();
+  pipelineReturnPending = null;
+  pipelineUseState.record = savedRecord;
+  if (!keepFiles) {
+    pipelineUseState.inputPaths = [];
+  }
+
+  const iconEl = $("pipeline-use-icon");
+  iconEl.style.color = COLORS.pink;
+  setIcon(iconEl, savedRecord.icon || "pipe");
+
+  const chainLabels = (savedRecord.steps || []).map((s) => pipelineState.opById[s.op_id]?.label || s.op_id);
+  $("pipeline-use-chain").textContent = chainLabels.join(" ➔ ");
+  const firstMeta = savedRecord.steps.length ? pipelineState.opById[savedRecord.steps[0].op_id] : null;
+  $("pipeline-use-req").textContent = firstMeta ? `Entrada: ${firstMeta.input_label}` : "";
+  $("pipeline-use-output").value = savedRecord.output_name || "";
+  $("pipeline-use-error").textContent = "";
+
+  renderPipelineUseFiles();
+  await validatePipelineUseUi();
+
+  card.classList.remove("viewer-mode");
+  setHeader(savedRecord.name, "pink", { back: true, depth: 3 });
+  showView("pipeline-use");
+  fit();
+}
+
+async function launchPipelineUseExecution(stepsOverride = null) {
+  const saved = pipelineUseState.record;
+  if (!saved) return;
+  const stepsToRun = stepsOverride || saved.steps;
+  const outName = $("pipeline-use-output").value.trim();
+  const lastMeta = pipelineState.opById[stepsToRun[stepsToRun.length - 1].op_id];
+
+  state.resultReturnView = "pipeline-use";
+  state.op = {
+    id: lastMeta ? lastMeta.id : stepsToRun[stepsToRun.length - 1].op_id,
+    label: saved.name,
+    color: "pink",
+  };
+
+  const started = await api.start_pipeline(pipelineUseState.inputPaths, stepsToRun, outName);
+  if (!started) {
+    $("pipeline-use-error").textContent = "Já existe um processo em andamento.";
+    return;
+  }
+  setHeader(saved.name, state.op.color, { depth: 3 });
+  setProgressState("Iniciando pipeline…", 0);
+  showView("progress");
+  fit();
+  pollJob();
+}
+
+async function processPipelineUse() {
+  const saved = pipelineUseState.record;
+  if (!saved || !pipelineUseState.inputPaths.length) return;
+  const steps = saved.steps.map((s) => ({ op_id: s.op_id, values: { ...(s.values || {}) } }));
+  const first = steps[0];
+  const firstPath = pipelineUseState.inputPaths[0];
+
+  if (first && firstPath.toLowerCase().endsWith(".pdf")) {
+    if (first.op_id === "crop" && first.values.mode === "Manual" && !first.values.crop_boxes) {
+      pipelineReturnPending = { mode: "use", steps };
+      state.op = { id: "crop", label: saved.name, color: "pdf" };
+      state.paths = [firstPath];
+      cropState = {
+        mode: "Manual",
+        margins: first.values.margins || "10, 10, 10, 10",
+        pages: first.values.pages || "",
+        name: $("pipeline-use-output").value.trim() || "recortado.pdf",
+        page: 1,
+        pageCount: 1,
+        pagesInfo: [],
+        zoom: 1.0,
+        applyAll: true,
+        allBox: defaultCropBox(),
+        perPage: {},
+      };
+      await openCropViewer();
+      $("crop-viewer-apply").textContent = "Processar pipeline";
+      return;
+    }
+    if (first.op_id === "redact" && first.values.mode === "Manual" && !first.values.placements) {
+      pipelineReturnPending = { mode: "use", steps };
+      state.op = { id: "redact", label: saved.name, color: "pdf" };
+      state.paths = [firstPath];
+      redactState = {
+        mode: "Manual",
+        entities: new Set(),
+        pages: first.values.pages || "",
+        name: $("pipeline-use-output").value.trim() || "anonimizado.pdf",
+        tool: "text",
+        page: 1,
+        pageCount: 1,
+        pagesInfo: [],
+        wordsByPage: {},
+        placements: [],
+        activeId: null,
+        nextId: 1,
+      };
+      await openRedactViewer();
+      $("redact-viewer-apply").textContent = "Processar pipeline";
+      return;
+    }
+    if (first.op_id === "sign" && first.values.mode === "Manual" && !first.values.placements) {
+      pipelineReturnPending = { mode: "use", steps };
+      state.op = { id: "sign", label: saved.name, color: "pdf" };
+      state.paths = [firstPath];
+      signState = {
+        mode: "Manual",
+        source: first.values.image_path ? "Imagem" : "Texto",
+        text: first.values.text || "",
+        font: first.values.font || "",
+        imagePath: first.values.image_path || "",
+        imageName: first.values.image_name || "",
+        imagePreview: "",
+        imageRatio: 2.6,
+        position: first.values.position || "",
+        pages: first.values.pages || "",
+        name: $("pipeline-use-output").value.trim() || "assinado.pdf",
+        page: 1,
+        pageCount: 1,
+        pagesInfo: [],
+        zoom: 1.0,
+        placements: [],
+        activeId: null,
+        nextId: 1,
+      };
+      await openSignViewer();
+      $("viewer-apply").textContent = "Processar pipeline";
+      return;
+    }
+  }
+  await launchPipelineUseExecution(steps);
+}
+
+async function returnFromPipelineViewer() {
+  const pending = pipelineReturnPending;
+  pipelineReturnPending = null;
+  $("crop-viewer-apply").textContent = "Recortar PDF";
+  $("redact-viewer-apply").textContent = "Anonimizar PDF";
+  $("viewer-apply").textContent = "Assinar PDF";
+  if (pending && pending.mode === "use" && pipelineUseState.record) {
+    await openPipelineUse(pipelineUseState.record, { keepFiles: true });
+    return;
+  }
+  openPipelineList();
 }
 
 async function openOutputFile(targetPath, { returnView = "result", opId = null, title = null, color = null, fromHistory = false, forceInternal = false } = {}) {
@@ -2816,6 +4153,17 @@ const booted = ready.then(async (bridge) => {
       $("viewer-error").textContent = "Clique no PDF para posicionar ao menos uma assinatura.";
       return;
     }
+    if (pipelineReturnPending) {
+      const steps = pipelineReturnPending.steps || [];
+      if (steps[0]) {
+        Object.assign(steps[0].values, buildSignValues());
+      }
+      pipelineReturnPending = null;
+      $("viewer-apply").textContent = "Assinar PDF";
+      card.classList.remove("viewer-mode");
+      launchPipelineUseExecution(steps);
+      return;
+    }
     card.classList.remove("viewer-mode");
     runOperation(buildSignValues());
   });
@@ -2835,15 +4183,28 @@ const booted = ready.then(async (bridge) => {
       $("redact-error").textContent = "Selecione texto ou adicione ao menos uma forma para anonimizar.";
       return;
     }
+    const serialized = JSON.stringify(
+      redactState.placements.map(({ page, shape, x, y, width, height }) => ({
+        page, shape, x, y, width, height,
+      })),
+    );
+    if (pipelineReturnPending) {
+      const steps = pipelineReturnPending.steps || [];
+      if (steps[0]) {
+        steps[0].values.mode = "Manual";
+        steps[0].values.placements = serialized;
+      }
+      pipelineReturnPending = null;
+      $("redact-viewer-apply").textContent = "Anonimizar PDF";
+      card.classList.remove("viewer-mode");
+      launchPipelineUseExecution(steps);
+      return;
+    }
     card.classList.remove("viewer-mode");
     runOperation({
       mode: "Manual",
       name: redactState.name,
-      placements: JSON.stringify(
-        redactState.placements.map(({ page, shape, x, y, width, height }) => ({
-          page, shape, x, y, width, height,
-        })),
-      ),
+      placements: serialized,
     });
   });
 
@@ -2903,15 +4264,29 @@ const booted = ready.then(async (bridge) => {
   $("crop-viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
   $("crop-viewer-apply").addEventListener("click", () => {
     if (!cropState) return;
-    card.classList.remove("viewer-mode");
     const payload = cropState.applyAll
       ? { all: cropState.allBox }
       : { all: cropState.allBox, pages: cropState.perPage };
+    const serialized = JSON.stringify(payload);
+    if (pipelineReturnPending) {
+      const steps = pipelineReturnPending.steps || [];
+      if (steps[0]) {
+        steps[0].values.mode = "Manual";
+        steps[0].values.pages = cropState.pages;
+        steps[0].values.crop_boxes = serialized;
+      }
+      pipelineReturnPending = null;
+      $("crop-viewer-apply").textContent = "Recortar PDF";
+      card.classList.remove("viewer-mode");
+      launchPipelineUseExecution(steps);
+      return;
+    }
+    card.classList.remove("viewer-mode");
     runOperation({
       mode: "Manual",
       pages: cropState.pages,
       name: cropState.name,
-      crop_boxes: JSON.stringify(payload),
+      crop_boxes: serialized,
     });
   });
 
@@ -3137,6 +4512,135 @@ const booted = ready.then(async (bridge) => {
       }
     }
   });
+  $("pipeline-search").addEventListener("input", (event) => {
+    pipelineState.search = event.target.value;
+    renderPipelinePalette();
+  });
+  $("pipeline-name-input").addEventListener("input", (event) => {
+    pipelineState.name = event.target.value;
+    $("pipeline-save-msg").classList.add("hidden");
+    $("title").textContent = pipelineState.name.trim() || "Criar pipeline";
+    syncPipelineControls();
+  });
+  $("pipeline-icon-btn").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const pop = $("pipeline-icon-popover");
+    renderPipelineIconPicker();
+    pop.classList.toggle("hidden");
+  });
+  $("pipeline-icon-random").addEventListener("click", () => {
+    pipelineState.icon = pickRandomPipelineIcon(pipelineState.icon);
+    syncPipelineControls();
+    renderPipelineIconPicker();
+  });
+  document.addEventListener("mousedown", (event) => {
+    const pop = $("pipeline-icon-popover");
+    if (!pop || pop.classList.contains("hidden")) return;
+    if (!event.target.closest(".pipeline-icon-wrap")) {
+      pop.classList.add("hidden");
+    }
+  });
+  $("pipeline-save").addEventListener("click", async () => {
+    if (hasDuplicatePipelineIdentity()) {
+      syncPipelineControls();
+      return;
+    }
+    $("pipeline-error").textContent = "";
+    $("pipeline-save-msg").classList.add("hidden");
+    try {
+      const saved = await api.save_pipeline({
+        id: pipelineState.editingId,
+        name: $("pipeline-name-input").value.trim(),
+        icon: pipelineState.icon,
+        steps: pipelineState.steps.map(({ op_id, values }) => ({ op_id, values })),
+        output_name: $("pipeline-output-name").value.trim(),
+      });
+      pipelineState.editingId = saved.id;
+      pipelineState.name = saved.name;
+      pipelineState.icon = saved.icon;
+      exitPipeline();
+    } catch (error) {
+      $("pipeline-error").textContent = error.message || String(error);
+    }
+  });
+  $("pipeline-editor-close").addEventListener("click", () => {
+    pipelineState.selectedIdx = null;
+    renderPipelineFlow();
+    renderPipelineEditor();
+  });
+  const flowEl = $("pipeline-flow");
+  flowEl.addEventListener("dragover", (event) => {
+    if (!pipelineState.dragPayload) return;
+    event.preventDefault();
+    flowEl.classList.add("drag-over");
+  });
+  flowEl.addEventListener("dragleave", (event) => {
+    if (!flowEl.contains(event.relatedTarget)) {
+      flowEl.classList.remove("drag-over");
+    }
+  });
+  flowEl.addEventListener("drop", (event) => {
+    if (!pipelineState.dragPayload) return;
+    event.preventDefault();
+    handlePipelineDropAt(pipelineState.steps.length);
+  });
+  $("pipeline-clear").addEventListener("click", () => {
+    pipelineState.steps = [];
+    pipelineState.selectedIdx = null;
+    pipelineState.name = "";
+    $("pipeline-name-input").value = "";
+    $("pipeline-output-name").value = "";
+    $("pipeline-save-msg").classList.add("hidden");
+    $("pipeline-error").textContent = "";
+    refreshPipelineState({ renderPalette: true, renderFlow: true }).then(renderPipelineEditor);
+  });
+  $("pipeline-use-add").addEventListener("click", async () => {
+    const saved = pipelineUseState.record;
+    if (!saved || !saved.steps.length) return;
+    const firstId = saved.steps[0].op_id;
+    const firstMeta = pipelineState.opById[firstId];
+    const chosen = await api.pick_pipeline_inputs(firstId);
+    if (!chosen || !chosen.length) return;
+    if (firstMeta && firstMeta.multiple) {
+      const seen = new Set(pipelineUseState.inputPaths);
+      for (const path of chosen) {
+        if (!seen.has(path)) {
+          pipelineUseState.inputPaths.push(path);
+          seen.add(path);
+        }
+      }
+    } else {
+      pipelineUseState.inputPaths = [chosen[0]];
+    }
+    renderPipelineUseFiles();
+    await validatePipelineUseUi();
+  });
+  $("pipeline-use-run").addEventListener("click", processPipelineUse);
+  $("pipeline-delete-cancel").addEventListener("click", closePipelineDeleteConfirm);
+  $("pipeline-delete-confirm").addEventListener("click", (event) => {
+    if (event.target === $("pipeline-delete-confirm")) {
+      closePipelineDeleteConfirm();
+    }
+  });
+  $("pipeline-delete-ok").addEventListener("click", async () => {
+    const target = pendingDeletePipeline;
+    if (!target) return;
+    $("pipeline-delete-ok").disabled = true;
+    try {
+      await api.delete_pipeline(target.id);
+      closePipelineDeleteConfirm();
+      await openPipelineList();
+    } catch (error) {
+      closePipelineDeleteConfirm();
+      $("pipeline-list-error").textContent = error.message || String(error);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && pendingDeletePipeline) {
+      closePipelineDeleteConfirm();
+    }
+  });
+
   applySettings(await api.get_settings());
   renderMain();
 });
