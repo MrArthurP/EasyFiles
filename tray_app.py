@@ -59,7 +59,17 @@ def build_menu(api: WebApi) -> pystray.Menu:
 
 def main() -> None:
     api = WebApi()
-    create_window(api)
+    window = create_window(api)
+    if "--show" in sys.argv[1:]:
+        shown = False
+
+        def _show_on_load() -> None:
+            nonlocal shown
+            if not shown:
+                shown = True
+                api.show(None)
+
+        window.events.loaded += _show_on_load
     icon = pystray.Icon("EasyFiles", make_icon(), "EasyFiles", build_menu(api))
     api.set_quit_callback(icon.stop)
     threading.Thread(target=icon.run, daemon=True).start()
