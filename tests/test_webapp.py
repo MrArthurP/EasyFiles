@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 _ROOT = Path(__file__).resolve().parents[1]
-for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
+for _folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
     sys.path.insert(0, str(_ROOT / _folder))
 
 import webapp
@@ -670,6 +670,123 @@ class OpenResultTests(unittest.TestCase):
             self.assertFalse(api.has_external_powerpoint_app())
         with patch.object(webapp.conversions, "_has_desktop_app", return_value=True):
             self.assertTrue(api.has_external_powerpoint_app())
+
+    def test_pipeline_studio_api_and_ui(self):
+        import time
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="view-pipeline-hub"', html)
+        self.assertIn('id="view-pipeline-list"', html)
+        self.assertIn('id="view-pipeline-use"', html)
+        self.assertIn('id="view-pipeline"', html)
+        self.assertIn('id="pipeline-icon-btn"', html)
+        self.assertIn('id="pipeline-icon-popover"', html)
+        self.assertIn('id="pipeline-icon-random"', html)
+        self.assertIn('id="pipeline-name-input"', html)
+        self.assertIn('id="pipeline-save"', html)
+        self.assertIn('id="pipeline-palette"', html)
+        self.assertIn('id="pipeline-flow"', html)
+        self.assertIn('id="pipeline-editor-col"', html)
+        self.assertIn('id="pipeline-editor-close"', html)
+        self.assertIn('id="pipeline-editor-body"', html)
+        self.assertIn('id="pipeline-use-add"', html)
+        self.assertIn('id="pipeline-use-files"', html)
+        self.assertIn('id="pipeline-use-run"', html)
+        self.assertIn('id="pipeline-delete-confirm"', html)
+        self.assertIn('id="pipeline-delete-cancel"', html)
+        self.assertIn('id="pipeline-delete-ok"', html)
+        self.assertNotIn('id="pipeline-run"', html)
+        self.assertNotIn('id="pipeline-pick-inputs"', html)
+        self.assertIn(".pipeline-workspace", css)
+        self.assertIn(".pipeline-editor-col.open", css)
+        self.assertIn(".pipeline-edit-badge", css)
+        self.assertIn(".pipeline-confirm-dialog", css)
+        self.assertIn("--pink: #EC4899;", css)
+        self.assertIn(".pipeline-use-summary", css)
+        self.assertIn(".pipe-node", css)
+        self.assertIn(".pipe-connector", css)
+        self.assertIn(".pipeline-icon-popover", css)
+        self.assertIn('tile("Pipeline", "pipe", "pink", catalog.length + 1, openPipelineHub)', js)
+        self.assertIn('pink: "#EC4899"', js)
+        self.assertIn('"pencil": "f303"', js)
+        self.assertIn("pipeline-edit-badge", js)
+        self.assertIn("askPipelineDeleteConfirm", js)
+        self.assertIn("closePipelineDeleteConfirm", js)
+        self.assertIn("hasDuplicatePipelineIdentity", js)
+        self.assertIn("exitPipeline();", js)
+        self.assertNotIn('editBtn.textContent = "Editar"', js)
+        self.assertIn("openPipelineHub", js)
+        self.assertIn("openPipelineList", js)
+        self.assertIn("openPipelineUse", js)
+        self.assertIn("processPipelineUse", js)
+        self.assertIn("returnFromPipelineViewer", js)
+        self.assertNotIn("returnToPipelineStudio", js)
+        self.assertIn("pickRandomPipelineIcon", js)
+        self.assertIn("openPipeline", js)
+        self.assertIn("renderPipelineCropEditor", js)
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+
+        cat = api.get_pipeline_catalog()
+        self.assertGreaterEqual(len(cat["operations"]), 50)
+        icons = api.get_pipeline_icons()
+        self.assertIn("pipe", icons)
+        self.assertGreaterEqual(len(icons), 10)
+        for icon_name in icons:
+            if icon_name != "pipe":
+                self.assertIn(f'"{icon_name}":', js)
+
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+            import pymupdf
+            import downloads
+
+            src_pdf = Path(src_dir) / "entrada.pdf"
+            doc = pymupdf.open()
+            doc.new_page(width=595, height=842).insert_text((72, 100), "Teste API Pipeline")
+            doc.save(src_pdf)
+            doc.close()
+
+            window.create_file_dialog.return_value = [str(src_pdf)]
+            picked = api.pick_pipeline_inputs("crop")
+            self.assertEqual(picked, [str(src_pdf)])
+
+            with patch.object(downloads.app_settings, "download_dir", return_value=Path(out_dir)):
+                started = api.start_pipeline(
+                    picked,
+                    [
+                        {"op_id": "crop", "values": {"mode": "Automático", "margins": "10, 10, 10, 10"}},
+                        {"op_id": "rotate", "values": {"degrees": "90"}},
+                    ],
+                    "pipeline_api",
+                )
+                self.assertTrue(started)
+                deadline = time.time() + 10
+                status = api.job_status()
+                while status.get("state") == "running" and time.time() < deadline:
+                    time.sleep(0.05)
+                    status = api.job_status()
+
+            self.assertEqual(status.get("state"), "done")
+            self.assertTrue(Path(status["path"]).is_file())
+            history = api.get_history()
+            self.assertEqual(history[0]["op_label"], "Pipeline (2 etapas)")
+            self.assertEqual(history[0]["icon"], "pipe")
+            self.assertEqual(history[0]["color"], "pink")
+
+            import os
+            with patch.dict(os.environ, {"APPDATA": out_dir}):
+                saved = api.save_pipeline({
+                    "name": "Fluxo Recorte",
+                    "icon": "rocket",
+                    "steps": [{"op_id": "crop", "values": {"mode": "Automático", "margins": "10, 10, 10, 10"}}],
+                })
+                self.assertEqual(api.list_pipelines()[0]["name"], "Fluxo Recorte")
+                self.assertEqual(api.delete_pipeline(saved["id"]), [])
 
 
 if __name__ == "__main__":
