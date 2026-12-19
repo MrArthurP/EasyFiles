@@ -1,6 +1,7 @@
 """Helpers for saving results in the user's Downloads folder."""
 
 import argparse
+import contextvars
 import ctypes
 import os
 from contextlib import contextmanager
@@ -24,7 +25,25 @@ def with_extension(name: str, extension: str) -> str:
     return name
 
 
+_TEMP_OUTPUT_DIR: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "easyfiles_temp_output_dir", default=None,
+)
+
+
+@contextmanager
+def temporary_output_dir(directory: Path) -> Iterator[Path]:
+    """Temporarily redirect ``downloads_dir()`` to ``directory`` (used for intermediate pipeline steps)."""
+    token = _TEMP_OUTPUT_DIR.set(Path(directory))
+    try:
+        yield Path(directory)
+    finally:
+        _TEMP_OUTPUT_DIR.reset(token)
+
+
 def downloads_dir() -> Path:
+    override = _TEMP_OUTPUT_DIR.get()
+    if override is not None:
+        return override
     chosen = app_settings.download_dir()
     if chosen is not None:
         return chosen

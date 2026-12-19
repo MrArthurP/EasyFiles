@@ -29,6 +29,10 @@ from catalog import CATEGORIES, OPERATIONS, form_fields
 from downloads import downloads_dir
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+_PIPELINE_DIR = str(BASE / "pipeline")
+if _PIPELINE_DIR not in sys.path:
+    sys.path.insert(0, _PIPELINE_DIR)
+import pipeline_engine  # noqa: E402
 WINDOW_TITLE = "EasyFiles"
 BACKGROUND = "#1E1F24"  # same as --panel in ui/styles.css
 MARGIN = 12  # gap between the window and the screen's work area corner
@@ -529,6 +533,80 @@ class WebApi:
                 "time": datetime.now().strftime("%H:%M"),
             }
         except Exception as exc:  # shown to the user in the interface
+            job = {"state": "error", "message": str(exc) or type(exc).__name__}
+        with self._lock:
+            self._job = job
+            if entry is not None:
+                self._history.insert(0, entry)
+
+    # ----- pipeline -----
+
+    def get_pipeline_catalog(self) -> dict:
+        return pipeline_engine.get_pipeline_catalog()
+
+    def get_pipeline_icons(self) -> list[str]:
+        return list(pipeline_engine.PIPELINE_ICONS)
+
+    def list_pipelines(self) -> list[dict]:
+        return pipeline_engine.list_saved_pipelines()
+
+    def save_pipeline(self, payload: dict) -> dict:
+        return pipeline_engine.save_pipeline_record(payload)
+
+    def delete_pipeline(self, pipeline_id: str) -> list[dict]:
+        return pipeline_engine.delete_pipeline_record(pipeline_id)
+
+    def pick_pipeline_inputs(self, first_op_id: str | None = None) -> list[str]:
+        """Open file dialog matching the first step of the pipeline (or any supported file)."""
+        if first_op_id and first_op_id in OPERATIONS:
+            op = OPERATIONS[first_op_id]
+            multiple = op.pick.multiple
+            file_types = op.pick.file_types
+        else:
+            multiple = True
+            file_types = (
+                "Arquivos suportados (*.pdf;*.docx;*.doc;*.pptx;*.ppt;*.xlsx;*.xls;*.png;*.jpg;*.jpeg;*.webp;*.tif;*.tiff;*.bmp;*.md;*.txt;*.html)",
+                "Todos os arquivos (*.*)",
+            )
+        with self._dialog():
+            selected = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=multiple, file_types=file_types,
+            )
+        return list(selected or [])
+
+    def validate_pipeline(self, steps: list[dict], input_paths: list[str] | None = None) -> dict:
+        return pipeline_engine.validate_pipeline(steps, input_paths)
+
+    def start_pipeline(self, input_paths: list[str], steps: list[dict], output_name: str = "") -> bool:
+        """Run a multi-step pipeline in a background thread; poll job_status() for progress."""
+        with self._lock:
+            if self._job.get("state") == "running":
+                return False
+            self._job = {"state": "running", "message": "Iniciando pipeline…", "percent": 0}
+        threading.Thread(
+            target=self._work_pipeline, args=(input_paths, steps, output_name), daemon=True,
+        ).start()
+        return True
+
+    def _work_pipeline(self, input_paths: list[str], steps: list[dict], output_name: str) -> None:
+        entry = None
+        try:
+            with conversions.office_progress_hook(self._update_job_progress):
+                output = pipeline_engine.execute_pipeline(
+                    input_paths, steps, output_name, progress_callback=self._update_job_progress,
+                )
+            final_op = OPERATIONS[steps[-1]["op_id"]]
+            job = {"state": "done", "path": str(output), "op_id": final_op.id, "color": final_op.color}
+            entry = {
+                "op_id": final_op.id,
+                "op_label": f"Pipeline ({len(steps)} etapas)",
+                "icon": "pipe",
+                "color": "pink",
+                "path": str(output),
+                "name": output.name,
+                "time": datetime.now().strftime("%H:%M"),
+            }
+        except Exception as exc:
             job = {"state": "error", "message": str(exc) or type(exc).__name__}
         with self._lock:
             self._job = job
