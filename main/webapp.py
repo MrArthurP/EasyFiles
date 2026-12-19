@@ -25,6 +25,7 @@ import app_settings
 import app_updater
 import conversions
 import docx_viewer
+import i18n
 import operations
 import pptx_viewer
 from catalog import CATEGORIES, OPERATIONS, form_fields
@@ -38,6 +39,11 @@ import pipeline_engine  # noqa: E402
 WINDOW_TITLE = "EasyFiles"
 BACKGROUND = "#1E1F24"  # same as --panel in ui/styles.css
 MARGIN = 12  # gap between the window and the screen's work area corner
+_OP_TO_CATEGORY: dict[str, str] = {
+    op_id: category.id
+    for category in CATEGORIES
+    for op_id in category.operations
+}
 
 
 def _enable_dpi_awareness() -> None:
@@ -103,19 +109,84 @@ def _step_native(native, opacity: float | None = None, top: int | None = None) -
     _invoke_native(native, _apply)
 
 
-def _apply_rounded_corners(window, width: int, height: int, radius: int = 12) -> None:
-    """Clip the native Win32 HWND to rounded corners matching `.card` border-radius."""
+_DWMWA_WINDOW_CORNER_PREFERENCE = 33
+_DWMWA_BORDER_COLOR = 34
+_DWMWA_CORNER_ROUND = 2
+_DWMWA_COLOR_NONE = 0xFFFFFFFE
+
+
+def _apply_dwm_rounded_corners(hwnd: int) -> bool:
+    """Use Windows 11 native DWM rounded corners (avoids DirectComposition dark corner artifacts)."""
+    dwmapi = getattr(ctypes.windll, "dwmapi", None)
+    if dwmapi is None:
+        return False
+    try:
+        pref = ctypes.c_int(_DWMWA_CORNER_ROUND)
+        rc = dwmapi.DwmSetWindowAttribute(
+            hwnd,
+            _DWMWA_WINDOW_CORNER_PREFERENCE,
+            ctypes.byref(pref),
+            ctypes.sizeof(pref),
+        )
+        if rc != 0:
+            return False
+        no_border = ctypes.c_uint(_DWMWA_COLOR_NONE)
+        dwmapi.DwmSetWindowAttribute(
+            hwnd,
+            _DWMWA_BORDER_COLOR,
+            ctypes.byref(no_border),
+            ctypes.sizeof(no_border),
+        )
+        return True
+    except (AttributeError, OSError):
+        return False
+
+
+def _apply_rounded_corners(
+    window,
+    width: int | None = None,
+    height: int | None = None,
+    radius: int = 12,
+) -> None:
+    """Clip/round the native Win32 HWND corners to match `.card`."""
     native, hwnd = _native_form(window)
     if native is None or not hwnd:
         return
-    scale = float(getattr(native, "_scale", None) or _scale())
-    phys_w = max(1, int(width * scale))
-    phys_h = max(1, int(height * scale))
-    diam = max(2, round(radius * scale) * 2)
+
+    def _apply() -> None:
+        if _apply_dwm_rounded_corners(hwnd):
+            try:
+                user32 = getattr(ctypes.windll, "user32", None)
+                if user32 is not None and callable(getattr(user32, "SetWindowRgn", None)):
+                    user32.SetWindowRgn(hwnd, 0, True)
+            except (AttributeError, OSError):
+                pass
+            return
+
+        scale = float(getattr(native, "_scale", None) or _scale())
+        native_w = getattr(native, "Width", None)
+        native_h = getattr(native, "Height", None)
+        if isinstance(native_w, int) and not isinstance(native_w, bool) and native_w > 0 and isinstance(native_h, int) and not isinstance(native_h, bool) and native_h > 0:
+            phys_w, phys_h = native_w, native_h
+        elif width is not None and height is not None:
+            phys_w = max(1, int(width * scale))
+            phys_h = max(1, int(height * scale))
+        else:
+            rect = wintypes.RECT()
+            if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return
+            phys_w = max(1, rect.right - rect.left)
+            phys_h = max(1, rect.bottom - rect.top)
+        diam = max(2, round(radius * scale) * 2)
+        try:
+            hrgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, diam, diam)
+            if hrgn and not ctypes.windll.user32.SetWindowRgn(hwnd, hrgn, True):
+                ctypes.windll.gdi32.DeleteObject(hrgn)
+        except (AttributeError, OSError):
+            pass
+
     try:
-        hrgn = ctypes.windll.gdi32.CreateRoundRectRgn(0, 0, phys_w + 1, phys_h + 1, diam, diam)
-        if hrgn and not ctypes.windll.user32.SetWindowRgn(hwnd, hrgn, True):
-            ctypes.windll.gdi32.DeleteObject(hrgn)
+        _invoke_native(native, _apply)
     except (AttributeError, OSError):
         pass
 
@@ -141,14 +212,47 @@ class WebApi:
         self._history: list[dict] = []
         self._viewed_paths: set[str] = set()
         self._on_quit = None
+        self._hooked_hwnd = 0
+        self._corner_handler = None
+        self._drag_origin: tuple[int, int, float] | None = None
         self._update_info: dict = app_updater.default_update_status()
         self._update_job: dict = {"state": "idle", "percent": 0, "message": ""}
 
     def set_quit_callback(self, callback) -> None:
         self._on_quit = callback
 
+    def _bind_native_hooks(self, window=None) -> None:
+        target = window or self._window
+        native, hwnd = _native_form(target)
+        if native is None or not hwnd or self._hooked_hwnd == hwnd:
+            return
+        self._hooked_hwnd = hwnd
+
+        def _on_shape_change(_sender=None, _args=None) -> None:
+            _apply_rounded_corners(self._window)
+
+        self._corner_handler = _on_shape_change
+
+        def _bind() -> None:
+            for event_name in ("Shown", "SizeChanged", "VisibleChanged", "DpiChanged"):
+                event = getattr(native, event_name, None)
+                if event is not None and callable(getattr(event, "__iadd__", None)):
+                    try:
+                        event += _on_shape_change
+                        setattr(native, event_name, event)
+                    except Exception:
+                        pass
+            _apply_rounded_corners(self._window)
+
+        try:
+            _invoke_native(native, _bind)
+        except Exception:
+            pass
+
     def attach(self, window: webview.Window) -> None:
         self._window = window
+        self._hooked_hwnd = 0
+        self._bind_native_hooks(window)
 
     # ----- window -----
 
@@ -182,6 +286,55 @@ class WebApi:
             _apply_rounded_corners(self._window, width, height)
         return {"width": width, "height": height}
 
+    def start_window_drag(self) -> list[int]:
+        """Record the window's physical position before dragging its header bar."""
+        if self._window is None:
+            return [0, 0]
+        native, hwnd = _native_form(self._window)
+        if native is not None and hwnd:
+            scale = float(getattr(native, "_scale", None) or _scale())
+            rect = wintypes.RECT()
+            try:
+                if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    self._drag_origin = (int(rect.left), int(rect.top), scale)
+                    return [int(rect.left), int(rect.top)]
+            except (AttributeError, OSError):
+                pass
+        left = int(getattr(self._window, "x", 0) or 0)
+        top = int(getattr(self._window, "y", 0) or 0)
+        self._drag_origin = (left, top, 1.0)
+        return [left, top]
+
+    def drag_window(self, dx: float, dy: float) -> None:
+        """Reposition the window relative to the drag start point (logical DIP delta)."""
+        if self._window is None:
+            return
+        if self._drag_origin is None:
+            self.start_window_drag()
+        origin = self._drag_origin
+        if origin is None:
+            return
+        x0, y0, scale = origin
+        native, hwnd = _native_form(self._window)
+        if native is not None and hwnd:
+            target_x = int(x0 + round(float(dx) * scale))
+            target_y = int(y0 + round(float(dy) * scale))
+
+            def _move() -> None:
+                try:
+                    ctypes.windll.user32.SetWindowPos(
+                        hwnd, 0, target_x, target_y, 0, 0, 0x0001 | 0x0004 | 0x0010,
+                    )
+                except (AttributeError, OSError):
+                    pass
+
+            try:
+                _invoke_native(native, _move)
+            except (AttributeError, OSError):
+                pass
+            return
+        self._window.move(int(x0 + round(float(dx))), int(y0 + round(float(dy))))
+
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""
         if self._window is None:
@@ -190,6 +343,7 @@ class WebApi:
             self._anim_gen += 1
             gen = self._anim_gen
             self._want_visible = True
+        self._bind_native_hooks(self._window)
         native, _hwnd = _native_form(self._window)
         was_visible = bool(_invoke_native(native, lambda: native.Visible)) if native is not None else False
         animate = bool(app_settings.load().get("window_animation", True)) and not was_visible
@@ -209,6 +363,7 @@ class WebApi:
             if native is None:
                 return
             if was_visible:
+                _apply_rounded_corners(self._window)
                 _step_native(native, 1.0, None)
                 if callable(getattr(native, "Activate", None)):
                     _invoke_native(native, native.Activate)
@@ -216,6 +371,7 @@ class WebApi:
             fitted = self._fit_event.wait(3.0)
             if gen != self._anim_gen or not self._want_visible:
                 return
+            _apply_rounded_corners(self._window)
             if fitted:
                 target_top = int(_invoke_native(native, lambda: native.Top) or 0)
                 if animate:
@@ -232,6 +388,7 @@ class WebApi:
                             time.sleep(0.015)
         finally:
             if native is not None and self._want_visible and gen == self._anim_gen:
+                _apply_rounded_corners(self._window)
                 _step_native(native, 1.0, target_top if fitted else None)
                 if callable(getattr(native, "Activate", None)):
                     try:
@@ -381,11 +538,13 @@ class WebApi:
     # ----- catalog and operations -----
 
     def get_catalog(self) -> list[dict]:
+        lang = str(app_settings.load().get("language") or "pt-BR")
+
         def serialize_op(op_id: str, icon_overrides: dict[str, str]) -> dict:
             op = OPERATIONS[op_id]
             return {
                 "id": op.id,
-                "label": op.label,
+                "label": i18n.tr_operation(op.label, lang),
                 "icon": icon_overrides.get(op.id, op.icon),
                 "color": op.color,
                 "badge": op.badge,
@@ -396,7 +555,7 @@ class WebApi:
             overrides = dict(group.op_icons)
             return {
                 "id": group.id,
-                "label": group.label,
+                "label": i18n.tr_category_or_group(group.label, lang),
                 "icon": group.icon,
                 "color": color,
                 "badge": group.badge,
@@ -407,7 +566,7 @@ class WebApi:
         return [
             {
                 "id": category.id,
-                "label": category.label,
+                "label": i18n.tr_category_or_group(category.label, lang),
                 "icon": category.icon,
                 "color": category.color,
                 "groups": [serialize_group(group, category.color) for group in category.groups],
@@ -423,10 +582,24 @@ class WebApi:
             selected = self._window.create_file_dialog(
                 dialog_type, allow_multiple=operation.pick.multiple, file_types=operation.pick.file_types,
             )
-        return list(selected or [])
+        paths = list(selected or [])
+        if paths:
+            with self._lock:
+                self._viewed_paths.update(str(p) for p in paths)
+        return paths
 
     def form(self, operation_id: str, paths: list[str]) -> list[dict]:
-        return form_fields(OPERATIONS[operation_id], [Path(path) for path in paths])
+        if paths:
+            with self._lock:
+                self._viewed_paths.update(str(p) for p in paths)
+        lang = str(app_settings.load().get("language") or "pt-BR")
+        fields = form_fields(OPERATIONS[operation_id], [Path(path) for path in paths])
+        if lang != "pt-BR":
+            for fld in fields:
+                fld["label"] = i18n.tr_field(fld["label"], lang)
+                if fld.get("help"):
+                    fld["help"] = i18n.tr_help(fld["help"], lang)
+        return fields
 
     def get_signature_fonts(self) -> dict[str, dict[str, str]]:
         return {
@@ -441,8 +614,9 @@ class WebApi:
         }
 
     def get_anonymize_entities(self) -> list[dict[str, str]]:
+        lang = str(app_settings.load().get("language") or "pt-BR")
         return [
-            {"key": key, "label": label}
+            {"key": key, "label": i18n.tr_entity(key, label, lang)}
             for key, label in operations.ANONYMIZE_ENTITIES
         ]
 
@@ -460,6 +634,30 @@ class WebApi:
 
     def pick_signature_image(self) -> dict[str, str]:
         return self.pick_png_image()
+
+    def image_preview(self, path: str, max_width: int = 1200) -> dict:
+        """Return EXIF-corrected image metadata and a scaled PNG data URL for the visual image editor."""
+        from PIL import Image, ImageOps
+
+        src_path = Path(path)
+        if not src_path.is_file():
+            raise ValueError("imagem não encontrada")
+        with Image.open(src_path) as raw:
+            img = ImageOps.exif_transpose(raw)
+            orig_w, orig_h = max(1, img.width), max(1, img.height)
+            rgba = img.convert("RGBA")
+            limit = max(320, min(2000, int(max_width or 1200)))
+            if max(rgba.size) > limit:
+                rgba.thumbnail((limit, limit), Image.LANCZOS)
+            buffer = io.BytesIO()
+            rgba.save(buffer, format="PNG")
+            encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+            return {
+                "src": f"data:image/png;base64,{encoded}",
+                "width": orig_w,
+                "height": orig_h,
+                "name": src_path.name,
+            }
 
     def pdf_info(self, path: str) -> dict:
         with operations._open_unlocked(Path(path)) as document:
@@ -507,12 +705,18 @@ class WebApi:
                 if text.strip()
             ]
 
+    def _record_home_usage(self, item_id: str | None) -> None:
+        if item_id in app_settings.HOME_ITEM_IDS:
+            with self._lock:
+                app_settings.record_home_usage(item_id)
+
     def start(self, operation_id: str, paths: list[str], values: dict[str, str]) -> bool:
         """Run the operation in a background thread; poll job_status() for the result."""
         with self._lock:
             if self._job.get("state") == "running":
                 return False
             self._job = {"state": "running"}
+        self._record_home_usage(_OP_TO_CATEGORY.get(operation_id))
         threading.Thread(
             target=self._work, args=(OPERATIONS[operation_id], paths, values), daemon=True,
         ).start()
@@ -542,10 +746,14 @@ class WebApi:
     def pick_viewer_file(self) -> str:
         """Pick a file to open in EasyFiles' built-in viewers."""
         file_types = (
-            "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.md;*.markdown;*.html;*.htm)",
+            "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.xlsx;*.xlsm;*.md;*.markdown;*.html;*.htm;*.txt;*.csv;*.tsv;*.json;*.jsonl;*.log;*.xml;*.yaml;*.yml;*.ini;*.cfg;*.conf;*.toml)",
             "Documentos PDF (*.pdf)",
             "Documentos Word (*.docx)",
             "Apresentações PowerPoint (*.pptx)",
+            "Planilhas Excel (*.xlsx;*.xlsm)",
+            "Planilhas CSV e TSV (*.csv;*.tsv)",
+            "Arquivos JSON (*.json;*.jsonl)",
+            "Arquivos de texto (*.txt;*.log;*.ini;*.cfg;*.conf;*.toml;*.xml;*.yaml;*.yml)",
             "Arquivos Markdown (*.md;*.markdown)",
             "Páginas HTML (*.html;*.htm)",
             "Todos os arquivos (*.*)",
@@ -559,6 +767,7 @@ class WebApi:
         chosen = str(Path(selected[0]))
         with self._lock:
             self._viewed_paths.add(chosen)
+            app_settings.record_home_usage("visualizar")
         return chosen
 
     def open_result(self) -> None:
@@ -589,6 +798,12 @@ class WebApi:
     def has_external_pdf_app(self) -> bool:
         return conversions.has_external_pdf_app()
 
+    def has_external_excel_app(self) -> bool:
+        return conversions.has_external_excel_app()
+
+    def has_external_text_app(self) -> bool:
+        return conversions.has_external_text_app()
+
     def read_word_html(self, target_path: str | None = None) -> dict:
         path = self._resolve_recorded_path(target_path, "Não há documento Word disponível para visualizar.")
         if path.suffix.lower() != ".docx":
@@ -606,6 +821,16 @@ class WebApi:
         if path.suffix.lower() not in (".md", ".markdown"):
             raise ValueError("O visualizador interno suporta apenas arquivos .md.")
         return conversions.render_markdown_preview(path)
+
+    def read_excel_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há planilha disponível para visualizar.")
+        if path.suffix.lower() not in (".xlsx", ".xlsm"):
+            raise ValueError("O visualizador interno suporta apenas arquivos .xlsx/.xlsm.")
+        return conversions.render_excel_preview(path)
+
+    def read_text_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há arquivo de texto disponível para visualizar.")
+        return conversions.render_text_preview(path)
 
     def _update_job_progress(self, message: str, percent: int | None = None) -> None:
         with self._lock:
@@ -679,6 +904,7 @@ class WebApi:
             if self._job.get("state") == "running":
                 return False
             self._job = {"state": "running", "message": "Iniciando pipeline…", "percent": 0}
+        self._record_home_usage("pipeline")
         threading.Thread(
             target=self._work_pipeline, args=(input_paths, steps, output_name), daemon=True,
         ).start()
@@ -729,15 +955,52 @@ class WebApi:
                 "default": app_settings.DEFAULT_TEXT_SIZE,
             },
             "viewer_modes": list(app_settings.VIEWER_MODES),
+            "home_modes": list(app_settings.HOME_MODES),
+            "languages": list(app_settings.LANGUAGES),
+            "default_home_order": list(app_settings.DEFAULT_HOME_ORDER),
             "download_dir": folder,
             "custom_download_dir": app_settings.download_dir() is not None,
         }
 
-    def _validate_setting_value(self, key: str, value) -> bool | int | str:
+    def _validate_setting_value(self, key: str, value) -> bool | int | str | list[str] | dict:
+        if key == "language":
+            if not isinstance(value, str) or value not in app_settings.LANGUAGES:
+                raise ValueError("idioma inválido")
+            return value
         if key == "viewer_mode":
             if not isinstance(value, str) or value not in app_settings.VIEWER_MODES:
                 raise ValueError("modo de visualizador inválido")
             return value
+        if key == "custom_viewers":
+            if not isinstance(value, dict):
+                raise ValueError("preferências personalizadas inválidas")
+            for fmt, choice in value.items():
+                if fmt not in app_settings.CUSTOM_VIEWER_TYPES or choice not in app_settings.CUSTOM_VIEWER_CHOICES:
+                    raise ValueError("preferência personalizada inválida")
+            return app_settings.normalize_custom_viewers(value)
+        if key == "home_mode":
+            if not isinstance(value, str) or value not in app_settings.HOME_MODES:
+                raise ValueError("modo da tela de início inválido")
+            return value
+        if key == "home_order":
+            if not isinstance(value, (list, tuple)) or not value:
+                raise ValueError("ordem da tela de início inválida")
+            if any(not isinstance(item, str) or item not in app_settings.HOME_ITEM_IDS for item in value):
+                raise ValueError("item inválido na tela de início")
+            return app_settings.normalize_home_order(value)
+        if key == "home_hidden":
+            if not isinstance(value, (list, tuple)):
+                raise ValueError("lista de ícones ocultos inválida")
+            if any(not isinstance(item, str) or item not in app_settings.HOME_ITEM_IDS for item in value):
+                raise ValueError("item inválido na tela de início")
+            normalized = app_settings.normalize_home_hidden(value)
+            if len(value) >= len(app_settings.HOME_ITEM_IDS):
+                raise ValueError("mantenha ao menos 1 ícone na tela de início")
+            return normalized
+        if key == "home_usage":
+            if not isinstance(value, dict):
+                raise ValueError("contagem de uso inválida")
+            return app_settings.normalize_home_usage(value)
         if key in ("icon_size", "text_size"):
             label = "tamanho de ícone" if key == "icon_size" else "tamanho de texto"
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -838,6 +1101,7 @@ def create_window(api: WebApi) -> webview.Window:
         height=init_h,
         x=int(right - init_w - MARGIN),
         y=int(bottom - init_h - MARGIN),
+        min_size=(180, 100),
         hidden=True,
         frameless=True,
         resizable=False,
@@ -847,6 +1111,7 @@ def create_window(api: WebApi) -> webview.Window:
         background_color=BACKGROUND,
     )
     api.attach(window)
+    window.events.shown += lambda: api._bind_native_hooks(window)
     window.events.closing += api.on_closing
     api.start_update_check()
     return window

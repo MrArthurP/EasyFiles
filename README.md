@@ -35,7 +35,7 @@ Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows volt
 
 Não é necessário instalar Python nem dependências manualmente:
 
-1. Baixe e execute o instalador **`EasyFiles-Setup-1.6.0.exe`** (disponível em `dist\` após o build ou na página de releases).
+1. Baixe e execute o instalador **`EasyFiles-Setup-1.6.1.exe`** (disponível em `dist\` após o build ou na página de releases).
 2. Siga o assistente em português:
    - Instala por usuário por padrão (sem exigir privilégios de administrador) ou para todos os usuários.
    - Permite escolher **Criar atalho na Área de Trabalho** e **Iniciar o EasyFiles automaticamente na bandeja do Windows** (`--tray`).
@@ -250,7 +250,7 @@ Feche qualquer instância aberta do `easyfiles.exe` antes de gerar novamente:
 
 O executável gerado em `dist\easyfiles.exe` empacota todas as dependências (`main`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `ui`, `assets`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e `pt_core_news_md`) e não exige Python instalado na máquina de destino.
 
-### Gerar o instalador Windows (`dist\EasyFiles-Setup-1.6.0.exe`)
+### Gerar o instalador Windows (`dist\EasyFiles-Setup-1.6.1.exe`)
 O instalador utiliza o **Inno Setup 6** ([`tools/easyfiles.iss`](tools/easyfiles.iss) + [`tools/build_installer.py`](tools/build_installer.py)):
 
 1. Instale o Inno Setup 6 (uma única vez):
