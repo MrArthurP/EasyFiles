@@ -49,12 +49,43 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('id="view-crop-viewer"', html)
         self.assertIn('id="crop-zoom-in"', html)
         self.assertIn('id="crop-all-pages"', html)
+        self.assertIn('id="view-image-editor"', html)
+        self.assertIn('id="img-edit-canvas"', html)
+        self.assertIn('id="img-edit-preview-toggle"', html)
+        self.assertIn('class="img-editor-top-size"', html)
+        self.assertIn('class="img-editor-sidebar"', html)
+        self.assertIn('min="0" max="360"', html)
+        self.assertIn('id="view-word-redact-viewer"', html)
+        self.assertIn('id="word-redact-frame"', html)
+        self.assertIn("openImageEditor(", js)
+        self.assertIn("openWordRedactViewer(", js)
+        self.assertNotIn('"Visualizador"', js)
+        self.assertIn("#img-edit-overlays {\n  --accent: var(--red);\n}", css)
+        self.assertIn('id="img-edit-aspect-icon"', html)
+        self.assertIn('class="img-dim-stepper"', html)
+        self.assertIn('class="img-step-btn"', html)
+        self.assertIn('"link": "f0c1"', js)
+        self.assertIn('"unlink": "f127"', js)
+        self.assertIn('"caret-up": "f0d8"', js)
+        self.assertIn('"caret-down": "f0d7"', js)
+        self.assertIn('.img-step-btn', css)
+        self.assertIn("image_crop", webapp.OPERATIONS)
+        self.assertIn("word_redact", webapp.OPERATIONS)
         self.assertIn('id="viewer-page"', html)
         self.assertIn('id="viewer-close"', html)
         self.assertIn('id="minimize"', html)
         self.assertIn('id="minimize-menu"', html)
-        self.assertIn('id="menu-about-btn"', html)
+        self.assertNotIn('id="menu-about-btn"', html)
         self.assertIn('id="menu-quit-btn"', html)
+        self.assertIn('id="view-settings-hub"', html)
+        self.assertIn('id="settings-design-section"', html)
+        self.assertIn('id="settings-general-section"', html)
+        self.assertIn('id="language-segmented"', html)
+        self.assertIn('id="pipeline-hide-invalid"', html)
+        self.assertIn('id="pipeline-search-clear"', html)
+        self.assertIn("--text-scale", css)
+        self.assertIn("injectViewerTextScale", js)
+        self.assertIn("openSettingsHub", js)
         self.assertIn('id="view-about"', html)
         self.assertIn('id="view-compare-viewer"', html)
         self.assertIn('id="compare-frame"', html)
@@ -471,8 +502,17 @@ class OpenResultTests(unittest.TestCase):
                 updated = api.set_settings({"viewer_mode": "EasyFiles"})
                 self.assertEqual(updated["settings"]["viewer_mode"], "EasyFiles")
                 self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+                custom = api.set_settings({
+                    "viewer_mode": "Personalizado",
+                    "custom_viewers": {"pdf": "EasyFiles", "md": "EasyFiles"},
+                })
+                self.assertEqual(custom["settings"]["viewer_mode"], "Personalizado")
+                self.assertEqual(custom["settings"]["custom_viewers"]["pdf"], "EasyFiles")
+                self.assertEqual(custom["settings"]["custom_viewers"]["docx"], "Apps locais")
                 with self.assertRaisesRegex(ValueError, "visualizador"):
                     api.set_setting("viewer_mode", "Outro")
+                with self.assertRaisesRegex(ValueError, "personalizada"):
+                    api.set_setting("custom_viewers", {"pdf": "Outro"})
 
         with patch.object(conversions, "_has_desktop_app", return_value=False), \
                 patch.object(conversions, "_windows_extension_progid", return_value=""):
@@ -571,6 +611,15 @@ class OpenResultTests(unittest.TestCase):
         gdi32.CreateRoundRectRgn.assert_called_once_with(0, 0, 326, 486, 30, 30)
         user32.SetWindowRgn.assert_called_once_with(12345, 999, True)
 
+        dwmapi = Mock()
+        dwmapi.DwmSetWindowAttribute.return_value = 0
+        user32.SetWindowRgn.reset_mock()
+        fake_win11_windll = types.SimpleNamespace(gdi32=gdi32, user32=user32, dwmapi=dwmapi)
+        with patch.object(webapp.ctypes, "windll", fake_win11_windll):
+            webapp._apply_rounded_corners(win_obj, 260, 388)
+        self.assertGreaterEqual(dwmapi.DwmSetWindowAttribute.call_count, 2)
+        user32.SetWindowRgn.assert_called_once_with(12345, 0, True)
+
         api = webapp.WebApi()
         api.attach(win_obj)
         with patch.object(webapp.time, "sleep"), \
@@ -612,7 +661,8 @@ class OpenResultTests(unittest.TestCase):
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
         self.assertIn('"eye": "f06e"', js)
-        self.assertIn('tile("Visualizar", "eye", "multi"', js)
+        self.assertIn('label: "Visualizar"', js)
+        self.assertIn("action: openQuickViewer", js)
         self.assertIn("openQuickViewer", js)
         self.assertIn("openPowerPointViewer", js)
         self.assertIn("styledPlainHtml", js)
@@ -664,7 +714,8 @@ class OpenResultTests(unittest.TestCase):
             legacy_path.write_bytes(b"ppt")
 
             window.create_file_dialog.return_value = [str(deck_path)]
-            picked = api.pick_viewer_file()
+            with patch.dict(webapp.os.environ, {"APPDATA": temp}):
+                picked = api.pick_viewer_file()
             self.assertEqual(picked, str(deck_path))
 
             preview = api.read_powerpoint_html(picked)
@@ -680,7 +731,8 @@ class OpenResultTests(unittest.TestCase):
             self.assertIn("Slide 1 de 2", preview["html"])
 
             window.create_file_dialog.return_value = [str(legacy_path)]
-            picked_legacy = api.pick_viewer_file()
+            with patch.dict(webapp.os.environ, {"APPDATA": temp}):
+                picked_legacy = api.pick_viewer_file()
             with self.assertRaisesRegex(ValueError, r"\.pptx"):
                 api.read_powerpoint_html(picked_legacy)
 
@@ -706,6 +758,8 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn('id="pipeline-name-input"', html)
         self.assertIn('id="pipeline-save"', html)
         self.assertIn('id="pipeline-palette"', html)
+        self.assertIn('id="pipeline-splitter-left"', html)
+        self.assertIn('id="pipeline-splitter-right"', html)
         self.assertIn('id="pipeline-flow"', html)
         self.assertIn('id="pipeline-editor-col"', html)
         self.assertIn('id="pipeline-editor-close"', html)
@@ -719,6 +773,8 @@ class OpenResultTests(unittest.TestCase):
         self.assertNotIn('id="pipeline-run"', html)
         self.assertNotIn('id="pipeline-pick-inputs"', html)
         self.assertIn(".pipeline-workspace", css)
+        self.assertIn(".pipeline-splitter", css)
+        self.assertNotIn(".pipe-item-add", css)
         self.assertIn(".pipeline-editor-col.open", css)
         self.assertIn(".pipeline-edit-badge", css)
         self.assertIn(".pipeline-confirm-dialog", css)
@@ -727,7 +783,10 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn(".pipe-node", css)
         self.assertIn(".pipe-connector", css)
         self.assertIn(".pipeline-icon-popover", css)
-        self.assertIn('tile("Pipeline", "pipe", "pink", catalog.length + 1, openPipelineHub)', js)
+        self.assertIn('label: "Pipeline"', js)
+        self.assertIn('icon: "pipe"', js)
+        self.assertIn('color: "pink"', js)
+        self.assertIn("action: openPipelineHub", js)
         self.assertIn('pink: "#EC4899"', js)
         self.assertIn('"pencil": "f303"', js)
         self.assertIn("pipeline-edit-badge", js)
@@ -745,6 +804,9 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("pickRandomPipelineIcon", js)
         self.assertIn("openPipeline", js)
         self.assertIn("renderPipelineCropEditor", js)
+        self.assertIn("bindPipelineSplitter", js)
+        self.assertIn("bindViewerWindowDrag", js)
+        self.assertNotIn("pipe-item-add", js)
 
         api = webapp.WebApi()
         window = Mock()
@@ -773,7 +835,8 @@ class OpenResultTests(unittest.TestCase):
             picked = api.pick_pipeline_inputs("crop")
             self.assertEqual(picked, [str(src_pdf)])
 
-            with patch.object(downloads.app_settings, "download_dir", return_value=Path(out_dir)):
+            with patch.dict(webapp.os.environ, {"APPDATA": out_dir}), \
+                    patch.object(downloads.app_settings, "download_dir", return_value=Path(out_dir)):
                 started = api.start_pipeline(
                     picked,
                     [
@@ -846,16 +909,25 @@ class OpenResultTests(unittest.TestCase):
         css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
 
-        self.assertIn('id="minimize-dot"', html)
-        self.assertIn('id="menu-about-dot"', html)
+        self.assertIn('id="gear-dot"', html)
+        self.assertIn('infoDot.id = "settings-about-dot"', js)
+        self.assertNotIn('id="minimize-dot"', html)
+        self.assertNotIn('id="menu-about-dot"', html)
         self.assertIn('id="about-update-card"', html)
         self.assertIn('id="about-update-btn"', html)
         self.assertIn('id="about-update-link"', html)
         self.assertIn(".notif-dot", css)
-        self.assertIn(".menu-notif-dot", css)
+        self.assertIn(".tile-notif-dot", css)
         self.assertIn(".about-update", css)
         self.assertIn("applyUpdateUi", js)
         self.assertIn("refreshUpdateUi", js)
+        # Ensure `let control;` precedes the `entities` branch in buildFieldElement (prevents TDZ crash on excel_redact).
+        fn_start = js.index("function buildFieldElement(field)")
+        fn_body = js[fn_start : fn_start + 3000]
+        self.assertLess(fn_body.index("let control;"), fn_body.index('if (field.key === "entities")'))
+        # Ensure DocumentFragment child is saved before replaceChild (prevents disappearing marks on multi-selection).
+        self.assertNotIn("seg.node = frag.firstChild", js)
+        self.assertIn("const leadNode = localStart > 0", js)
 
         self.assertTrue(app_updater.is_newer_version("v1.7.0", "1.6.0"))
         self.assertTrue(app_updater.is_newer_version("1.6.1", "1.6.0"))
@@ -914,6 +986,294 @@ class OpenResultTests(unittest.TestCase):
         self.assertTrue(status["available"])
         self.assertEqual(api.get_update_status()["latest_version"], "1.7.0")
         window.evaluate_js.assert_called()
+
+    def test_excel_viewer_tabs_and_text_file_viewers(self):
+        import conversions
+        from openpyxl import Workbook
+
+        html_src = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css_src = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js_src = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="xlsx-sheet-bar"', html_src)
+        self.assertIn(".xlsx-sheet-bar", css_src)
+        self.assertIn("openExcelViewer", js_src)
+        self.assertIn("selectExcelSheet", js_src)
+        self.assertIn("openTextViewer", js_src)
+
+        api = webapp.WebApi()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            wb = Workbook()
+            ws1 = wb.active
+            ws1.title = "Resumo"
+            ws1["A1"] = "Produto"
+            ws1["B1"] = "Total"
+            ws1["A2"] = "Item <Seguro>"
+            ws1["B2"] = 42.5
+            ws1.merge_cells("A3:B3")
+            ws1["A3"] = "Rodapé Mesclado"
+            ws2 = wb.create_sheet("Vendas 2026")
+            ws2["A1"] = "Mês"
+            ws2["B1"] = "Valor"
+            ws2["A2"] = "Janeiro"
+            ws2["B2"] = 100
+            _ws3 = wb.create_sheet("Vazia")
+            xlsx_path = root / "relatorio.xlsx"
+            wb.save(xlsx_path)
+
+            api._job = {"state": "done", "path": str(xlsx_path)}
+            xl_preview = api.read_excel_html()
+            self.assertEqual(xl_preview["name"], "relatorio.xlsx")
+            self.assertEqual(xl_preview["sheet_count"], 3)
+            self.assertEqual([s["title"] for s in xl_preview["sheets"]], ["Resumo", "Vendas 2026", "Vazia"])
+            self.assertIn("Item &lt;Seguro&gt;", xl_preview["sheets"][0]["html"])
+            self.assertIn('colspan="2"', xl_preview["sheets"][0]["html"])
+            self.assertIn("Janeiro", xl_preview["sheets"][1]["html"])
+            self.assertIn("Esta aba está vazia.", xl_preview["sheets"][2]["html"])
+
+            json_path = root / "dados.json"
+            json_path.write_text('{"chave":"<ok>","qtd":3,"ativo":true}', encoding="utf-8")
+            api._job = {"state": "done", "path": str(json_path)}
+            json_preview = api.read_text_html()
+            self.assertTrue(json_preview["has_tabs"])
+            self.assertEqual(json_preview["tab_labels"], ["Formatado", "Original"])
+            self.assertIn("tok-json-key", json_preview["html"])
+            self.assertIn("&lt;ok&gt;", json_preview["html"])
+            self.assertIn("tok-json-num", json_preview["html"])
+            self.assertIn("tok-json-bool", json_preview["html"])
+
+            bad_json = root / "quebrado.json"
+            bad_json.write_text("{invalido", encoding="utf-8")
+            api._job = {"state": "done", "path": str(bad_json)}
+            bad_preview = api.read_text_html()
+            self.assertFalse(bad_preview["has_tabs"])
+            self.assertIn("JSON inválido", bad_preview["html"])
+
+            csv_path = root / "tabela.csv"
+            csv_path.write_text("Nome;Nota\nAna;9.5\n<b>Bia</b>;10\n", encoding="utf-8-sig")
+            api._job = {"state": "done", "path": str(csv_path)}
+            csv_preview = api.read_text_html()
+            self.assertTrue(csv_preview["has_tabs"])
+            self.assertEqual(csv_preview["tab_labels"], ["Tabela", "Texto"])
+            self.assertIn("Delimitador: ;", csv_preview["html"])
+            self.assertIn("&lt;b&gt;Bia&lt;/b&gt;", csv_preview["html"])
+
+            generic_path = root / "LEIAME"
+            generic_path.write_text("Linha 1\nLinha <2>", encoding="utf-8")
+            api._job = {"state": "done", "path": str(generic_path)}
+            generic_preview = api.read_text_html()
+            self.assertFalse(generic_preview["has_tabs"])
+            self.assertEqual(generic_preview["line_count"], 2)
+            self.assertIn("Linha &lt;2&gt;", generic_preview["html"])
+
+            ini_utf16 = root / "config.ini"
+            ini_utf16.write_bytes("[app]\nmodo=local\n".encode("utf-16"))
+            api._job = {"state": "done", "path": str(ini_utf16)}
+            ini_preview = api.read_text_html()
+            self.assertEqual(ini_preview["encoding"], "UTF-16")
+            self.assertIn("tok-ini-section", ini_preview["html"])
+            self.assertIn("tok-ini-key", ini_preview["html"])
+
+            bin_path = root / "binario.dat"
+            bin_path.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00IHDR")
+            api._job = {"state": "done", "path": str(bin_path)}
+            with self.assertRaisesRegex(ValueError, "binário"):
+                api.read_text_html()
+
+            api._job = {"state": "done", "path": str(generic_path)}
+            with self.assertRaisesRegex(ValueError, r"\.xlsx"):
+                api.read_excel_html()
+
+        with patch.object(conversions, "_has_desktop_app", return_value=False), \
+                patch.object(conversions, "_windows_extension_progid", return_value=""):
+            self.assertFalse(api.has_external_excel_app())
+            self.assertFalse(api.has_external_text_app())
+
+        with patch.object(conversions, "_windows_extension_progid", return_value="txtfile"):
+            self.assertTrue(api.has_external_text_app())
+
+    def test_viewer_and_catalog_file_filters_are_valid_for_pywebview(self):
+        from webview.util import parse_file_type
+        from catalog import OPERATIONS
+
+        api = webapp.WebApi()
+        window = Mock()
+        captured_filters = []
+
+        def fake_dialog(*_args, **kwargs):
+            captured_filters.append(kwargs.get("file_types", ()))
+            return ()
+
+        window.create_file_dialog.side_effect = fake_dialog
+        api.attach(window)
+        self.assertEqual(api.pick_viewer_file(), "")
+        api.pick_pipeline_inputs(None)
+        self.assertEqual(len(captured_filters), 2)
+        for filters in captured_filters:
+            for item in filters:
+                parse_file_type(item)
+        for op in OPERATIONS.values():
+            for item in op.pick.file_types:
+                parse_file_type(item)
+
+    def test_home_screen_modes_and_usage_tracking(self):
+        import time
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        for marker in (
+            'id="home-mode-segmented"',
+            'id="custom-home-panel"',
+            'id="home-edit-btn"',
+            'id="home-edit-bar"',
+            'id="home-edit-workspace"',
+            'id="home-hidden-section"',
+            'id="home-hidden-list"',
+            'id="home-hidden-tooltip"',
+        ):
+            self.assertIn(marker, html)
+        self.assertIn(".home-edit-bar", css)
+        self.assertIn(".home-drag-ghost", css)
+        self.assertIn(".home-tile-remove", css)
+        self.assertIn(".home-hidden-chip", css)
+        self.assertIn(".card.home-edit-wide", css)
+        self.assertIn(".home-hidden-tooltip", css)
+        self.assertIn("bindHomeTileDrag", js)
+        self.assertIn("showHomeHiddenTooltip", js)
+        self.assertIn('"trash-can"', js)
+        self.assertIn("excel_compare", js)
+        self.assertIn(
+            '["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"]',
+            js,
+        )
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(webapp.os.environ, {"APPDATA": temp}):
+            initial = api.get_settings()
+            self.assertEqual(initial["settings"]["home_mode"], "Fixo")
+            self.assertEqual(initial["settings"]["home_hidden"], [])
+            self.assertEqual(
+                initial["default_home_order"],
+                ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"],
+            )
+
+            updated = api.set_settings({
+                "home_mode": "Personalizado",
+                "home_order": ["extract", "pipeline", "pdf"],
+                "home_hidden": ["images", "excel"],
+            })
+            self.assertEqual(updated["settings"]["home_mode"], "Personalizado")
+            self.assertEqual(
+                updated["settings"]["home_order"],
+                ["extract", "pipeline", "pdf", "word", "powerpoint", "excel", "json", "conversor", "visualizar", "images"],
+            )
+            self.assertEqual(updated["settings"]["home_hidden"], ["images", "excel"])
+
+            with self.assertRaisesRegex(ValueError, "tela de início"):
+                api.set_setting("home_mode", "Outro")
+            with self.assertRaisesRegex(ValueError, "tela de início"):
+                api.set_setting("home_order", ["invalido"])
+            with self.assertRaisesRegex(ValueError, "1 ícone na tela"):
+                api.set_setting("home_hidden", list(initial["default_home_order"]))
+
+            sample_pdf = Path(temp) / "doc.pdf"
+            import pymupdf
+            doc = pymupdf.open()
+            doc.new_page()
+            doc.save(sample_pdf)
+            doc.close()
+
+            with patch.object(webapp.operations, "rotate_pdf", return_value=sample_pdf), \
+                    patch("downloads.app_settings.download_dir", return_value=Path(temp)):
+                self.assertTrue(api.start("rotate", [str(sample_pdf)], {"degrees": "90", "name": "out.pdf"}))
+                deadline = time.time() + 5
+                while api.job_status().get("state") == "running" and time.time() < deadline:
+                    time.sleep(0.05)
+
+            window.create_file_dialog.return_value = [str(sample_pdf)]
+            self.assertEqual(api.pick_viewer_file(), str(sample_pdf))
+
+            usage = api.get_settings()["settings"]["home_usage"]
+            self.assertEqual(usage["pdf"], 1)
+            self.assertEqual(usage["visualizar"], 1)
+
+    def test_language_setting_i18n_and_multilingual_anonymizer(self):
+        import anonymizer
+
+        api = webapp.WebApi()
+        window = Mock()
+        api.attach(window)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(webapp.os.environ, {"APPDATA": temp}):
+            self.assertEqual(api.get_settings()["settings"]["language"], "pt-BR")
+            updated = api.set_settings({"language": "en"})
+            self.assertEqual(updated["settings"]["language"], "en")
+            en_cat = api.get_catalog()
+            en_names = {item["id"]: item["label"] for item in en_cat}
+            self.assertEqual(en_names["images"], "Images")
+            self.assertEqual(en_names["extract"], "Extract")
+            self.assertEqual(en_names["conversor"], "Converter")
+            self.assertTrue(any("SSN" in item["label"] for item in api.get_anonymize_entities()))
+
+            api.set_setting("language", "es")
+            es_cat = {item["id"]: item["label"] for item in api.get_catalog()}
+            self.assertEqual(es_cat["images"], "Imágenes")
+            self.assertEqual(es_cat["conversor"], "Convertidor")
+            self.assertTrue(any("DNI" in item["label"] for item in api.get_anonymize_entities()))
+
+            with self.assertRaisesRegex(ValueError, "idioma inválido"):
+                api.set_setting("language", "fr")
+
+        # Verify native spaCy models load for en and es and detect SSN/DNI + names
+        en_spans = anonymizer.detect_sensitive_spans(
+            "Name: John Smith, SSN 123-45-6789, Address: 742 Evergreen Street",
+            ["person", "cpf", "address"],
+            use_nlp=True,
+            language="en",
+        )
+        self.assertTrue(any("123-45-6789" in "Name: John Smith, SSN 123-45-6789, Address: 742 Evergreen Street"[s:e] for s, e, _ in en_spans))
+        self.assertTrue(any(cat == "person" for _, _, cat in en_spans))
+
+        es_spans = anonymizer.detect_sensitive_spans(
+            "Nombre: Carlos García, DNI 12345678A, Dirección: Calle Mayor 10",
+            ["person", "cpf", "address"],
+            use_nlp=True,
+            language="es",
+        )
+        self.assertTrue(any("12345678A" in "Nombre: Carlos García, DNI 12345678A, Dirección: Calle Mayor 10"[s:e] for s, e, _ in es_spans))
+        self.assertTrue(any(cat == "person" for _, _, cat in es_spans))
+
+    def test_viewer_window_drag_helpers(self):
+        import types
+
+        api = webapp.WebApi()
+        window = Mock()
+        window.native = None
+        window.x = 300
+        window.y = 200
+        api.attach(window)
+        self.assertEqual(api.start_window_drag(), [300, 200])
+        api.drag_window(45, -30)
+        window.move.assert_called_once_with(345, 170)
+
+        fake_handle = types.SimpleNamespace(ToInt32=lambda: 54321)
+        native = types.SimpleNamespace(Handle=fake_handle, InvokeRequired=False, Opacity=1.0, _scale=1.25)
+        win_native = Mock()
+        win_native.native = native
+        user32 = Mock()
+        user32.GetWindowRect.side_effect = lambda _hwnd, rect_ptr: setattr(
+            rect_ptr._obj, "left", 400
+        ) or setattr(rect_ptr._obj, "top", 120) or 1
+        fake_windll = types.SimpleNamespace(user32=user32)
+        api_native = webapp.WebApi()
+        api_native.attach(win_native)
+        with patch.object(webapp.ctypes, "windll", fake_windll):
+            self.assertEqual(api_native.start_window_drag(), [400, 120])
+            api_native.drag_window(40, 20)
+        user32.SetWindowPos.assert_called_once_with(54321, 0, 450, 145, 0, 0, 0x0001 | 0x0004 | 0x0010)
 
 
 if __name__ == "__main__":
