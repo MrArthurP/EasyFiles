@@ -99,6 +99,13 @@ def _tables_txt(tables: list[Table]) -> str:
 
 
 _SHEET_TITLE_RE = re.compile(r"[\[\]:*?/\\]")
+_XLSX_ILLEGAL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _sanitize_xlsx_cell(value: object) -> object:
+    if isinstance(value, str):
+        return _XLSX_ILLEGAL_CHARS_RE.sub("", value)
+    return value
 
 
 def _workbook(tables: list[Table]) -> bytes:
@@ -107,10 +114,10 @@ def _workbook(tables: list[Table]) -> bytes:
     workbook = Workbook()
     workbook.remove(workbook.active)
     for label, rows in tables:
-        title = _SHEET_TITLE_RE.sub(" ", label)[:31]
+        title = _XLSX_ILLEGAL_CHARS_RE.sub("", _SHEET_TITLE_RE.sub(" ", label))[:31] or "Tabela"
         sheet = workbook.create_sheet(title)
         for row in rows:
-            sheet.append(row)
+            sheet.append([_sanitize_xlsx_cell(cell) for cell in row])
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
