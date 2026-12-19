@@ -584,6 +584,24 @@ class OpenResultTests(unittest.TestCase):
         self.assertGreater(max(tops), 500)
         self.assertEqual(tops[-1], 500)
 
+        # Even if Visible=True while Opacity=0.0 or _fit_event times out, show() must restore Opacity=1.0
+        native._opacity = 0.0
+        with patch.object(webapp.app_settings, "load", return_value={"window_animation": False}):
+            api.show(None)
+        self.assertEqual(native._opacity, 1.0)
+
+        win_hidden = Mock()
+        native_hidden = _Native()
+        native_hidden.Visible = False
+        native._opacity = 0.0
+        win_hidden.native = native_hidden
+        api2 = webapp.WebApi()
+        api2.attach(win_hidden)
+        with patch.object(webapp.app_settings, "load", return_value={"window_animation": True}), \
+                patch.object(api2._fit_event, "wait", return_value=False):
+            api2.show(None)
+        self.assertEqual(native._opacity, 1.0)
+
     def test_quick_viewer_eye_tile_and_powerpoint_viewer(self):
         import io
         from PIL import Image
@@ -791,10 +809,11 @@ class OpenResultTests(unittest.TestCase):
     def test_tray_show_flag_and_installer_scripts(self):
         tray_src = (_ROOT / "tray_app.py").read_text(encoding="utf-8")
         iss_src = (_ROOT / "tools" / "easyfiles.iss").read_text(encoding="utf-8")
-        self.assertIn("--show", tray_src)
+        self.assertIn("--tray", tray_src)
         self.assertIn("window.events.loaded", tray_src)
         self.assertIn("EasyFiles-Setup-", iss_src)
         self.assertIn('Parameters: "--show"', iss_src)
+        self.assertIn("--tray", iss_src)
         self.assertIn("BrazilianPortuguese.isl", iss_src)
 
         sys.path.insert(0, str(_ROOT / "tools"))
