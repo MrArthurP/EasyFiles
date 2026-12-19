@@ -47,7 +47,7 @@ Name: "{group}\{cm:UninstallProgram,EasyFiles}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\EasyFiles"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EasyFiles"; ValueData: """{app}\easyfiles.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EasyFiles"; ValueData: """{app}\easyfiles.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; Description: "Abrir o EasyFiles agora"; Flags: nowait postinstall skipifsilent
