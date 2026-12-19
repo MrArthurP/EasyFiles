@@ -132,6 +132,7 @@ class WebApi:
         self._lock = threading.Lock()
         self._anim_lock = threading.Lock()
         self._anim_gen = 0
+        self._want_visible = False
         self._fit_event = threading.Event()
         self._holds = 0  # > 0 while a native dialog is open, so losing focus does not hide the window
         self._job: dict = {"state": "idle"}
@@ -184,34 +185,55 @@ class WebApi:
         with self._anim_lock:
             self._anim_gen += 1
             gen = self._anim_gen
+            self._want_visible = True
         native, _hwnd = _native_form(self._window)
         was_visible = bool(_invoke_native(native, lambda: native.Visible)) if native is not None else False
         animate = bool(app_settings.load().get("window_animation", True)) and not was_visible
         self._fit_event.clear()
         if native is not None and not was_visible:
             _step_native(native, 0.0, None)
-        self._window.show()
-        self._window.evaluate_js(f"openFrom({json.dumps(operation)})")
-        if native is None or was_visible:
-            return
-        self._fit_event.wait(0.25)
-        if gen != self._anim_gen:
-            return
-        target_top = int(_invoke_native(native, lambda: native.Top) or 0)
-        if animate:
-            scale = float(getattr(native, "_scale", None) or _scale())
-            slide_px = max(16, int(24 * scale))
-            steps = 9
-            for idx in range(1, steps + 1):
-                if gen != self._anim_gen:
-                    return
-                progress = idx / steps
-                eased = 1.0 - (1.0 - progress) ** 3
-                _step_native(native, eased, target_top + round(slide_px * (1.0 - eased)))
-                if idx < steps:
-                    time.sleep(0.015)
-        if gen == self._anim_gen:
-            _step_native(native, 1.0, target_top)
+        fitted = False
+        target_top = None
+        try:
+            self._window.show()
+            try:
+                self._window.evaluate_js(
+                    f"if (typeof openFrom === 'function') openFrom({json.dumps(operation)})"
+                )
+            except Exception:
+                pass
+            if native is None:
+                return
+            if was_visible:
+                _step_native(native, 1.0, None)
+                if callable(getattr(native, "Activate", None)):
+                    _invoke_native(native, native.Activate)
+                return
+            fitted = self._fit_event.wait(3.0)
+            if gen != self._anim_gen or not self._want_visible:
+                return
+            if fitted:
+                target_top = int(_invoke_native(native, lambda: native.Top) or 0)
+                if animate:
+                    scale = float(getattr(native, "_scale", None) or _scale())
+                    slide_px = max(16, int(24 * scale))
+                    steps = 9
+                    for idx in range(1, steps + 1):
+                        if gen != self._anim_gen or not self._want_visible:
+                            return
+                        progress = idx / steps
+                        eased = 1.0 - (1.0 - progress) ** 3
+                        _step_native(native, eased, target_top + round(slide_px * (1.0 - eased)))
+                        if idx < steps:
+                            time.sleep(0.015)
+        finally:
+            if native is not None and self._want_visible and gen == self._anim_gen:
+                _step_native(native, 1.0, target_top if fitted else None)
+                if callable(getattr(native, "Activate", None)):
+                    try:
+                        _invoke_native(native, native.Activate)
+                    except Exception:
+                        pass
 
     def hide_window(self, animate: bool = True) -> None:
         if self._window is None:
@@ -219,6 +241,7 @@ class WebApi:
         with self._anim_lock:
             self._anim_gen += 1
             gen = self._anim_gen
+            self._want_visible = False
         native, _hwnd = _native_form(self._window)
         if native is None:
             self._window.hide()
@@ -732,12 +755,16 @@ def _serve_ui() -> str:
 
 def create_window(api: WebApi) -> webview.Window:
     _enable_dpi_awareness()
+    _left, _top, right, bottom = _work_area()
+    init_w, init_h = 260, 388
     window = webview.create_window(
         WINDOW_TITLE,
         url=_serve_ui(),
         js_api=api,
-        width=160,
-        height=160,
+        width=init_w,
+        height=init_h,
+        x=int(right - init_w - MARGIN),
+        y=int(bottom - init_h - MARGIN),
         hidden=True,
         frameless=True,
         resizable=False,
