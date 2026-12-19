@@ -5,18 +5,33 @@ The HTML interface reads this catalog; it has no tkinter or pywebview dependency
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Callable
 
+_EXCEL_DIR = str(Path(__file__).resolve().parent.parent / "excel")
+if _EXCEL_DIR not in sys.path:
+    sys.path.insert(0, _EXCEL_DIR)
+
 import conversions
 import docx_operations
+import excel_operations
 import extraction
 import operations
 import pptx_operations
+import references
 from downloads import output_name
 from extraction import IMAGE_FORMATS, TABLE_FORMATS
+from references import (
+    REFERENCE_FORMAT_HELP,
+    REFERENCE_FORMATS,
+    REFERENCE_LAYOUT_HELP,
+    REFERENCE_LAYOUTS,
+    REFERENCE_STYLE_HELP,
+    REFERENCE_STYLES,
+)
 from operations import (
     DEFAULT_ANONYMIZE_ENTITIES,
     DEFAULT_NUMBER_FONT,
@@ -51,7 +66,11 @@ POWERPOINT_TYPES = ("Apresentações PowerPoint (*.pptx;*.ppt)", "Todos os arqui
 EXCEL_TYPES = ("Planilhas Excel (*.xlsx;*.xls)", "Todos os arquivos (*.*)")
 XLSX_TYPES = ("Planilhas Excel (*.xlsx)", "Todos os arquivos (*.*)")
 HTML_TYPES = ("Páginas HTML (*.html;*.htm)", "Todos os arquivos (*.*)")
+CSV_TYPES = ("Arquivos CSV e TSV (*.csv;*.tsv)", "Todos os arquivos (*.*)")
+JSON_TYPES = ("Arquivos JSON (*.json)", "Todos os arquivos (*.*)")
 TXT_TYPES = ("Arquivos de texto (*.txt)", "Todos os arquivos (*.*)")
+REF_TYPES = ("Documentos com referências (*.pdf;*.docx;*.txt;*.md;*.markdown;*.html;*.htm)", "Todos os arquivos (*.*)")
+REF_TEXT_TYPES = ("Arquivos de texto e marcação (*.txt;*.md;*.markdown;*.html;*.htm)", "Todos os arquivos (*.*)")
 MD_TYPES = ("Arquivos Markdown (*.md;*.markdown)", "Todos os arquivos (*.*)")
 DOCX_TYPES = ("Documentos Word (*.docx)", "Todos os arquivos (*.*)")
 PPTX_TYPES = ("Apresentações PowerPoint (*.pptx)", "Todos os arquivos (*.*)")
@@ -228,6 +247,28 @@ def _word_replace(paths: list[Path], values: dict[str, str]) -> Path:
 
 def _word_extract_text(paths: list[Path], values: dict[str, str]) -> Path:
     return docx_operations.extract_text(paths[0], _name(values["name"]))
+
+
+def _word_strip_metadata(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.strip_metadata(paths[0], _name(values["name"]))
+
+
+def _word_redact(paths: list[Path], values: dict[str, str]) -> Path:
+    mode = values.get("mode") or "Automático"
+    terms_raw = values.get("terms")
+    if isinstance(terms_raw, str) and terms_raw.strip().startswith("["):
+        terms = json.loads(terms_raw)
+    else:
+        terms = terms_raw
+    if mode == "Manual" and not terms:
+        raise ValueError("selecione ao menos um trecho no visualizador")
+    return docx_operations.redact_docx(
+        paths[0],
+        _name(values["name"]),
+        mode=mode,
+        entities=values.get("entities"),
+        terms=terms,
+    )
 
 
 def _word_page_numbers(paths: list[Path], values: dict[str, str]) -> Path:
@@ -417,12 +458,46 @@ def _html_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.html_to_pdf(paths[0], _name(values["name"]))
 
 
+def _html_to_word(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.html_to_word(paths[0], _name(values["name"]))
+
+
+def _html_to_powerpoint(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.html_to_powerpoint(paths[0], _name(values["name"]))
+
+
 def _txt_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.txt_to_pdf(paths[0], _name(values["name"]))
 
 
 def _txt_to_word(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.txt_to_word(paths[0], _name(values["name"]))
+
+
+def _txt_to_markdown(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.txt_to_markdown(paths[0], _name(values["name"]))
+
+
+def _csv_convert(paths: list[Path], values: dict[str, str], target_format: str) -> Path:
+    fn = {
+        "xlsx": conversions.csv_to_excel,
+        "json": conversions.csv_to_json,
+        "md": conversions.csv_to_markdown,
+        "html": conversions.csv_to_html,
+        "txt": conversions.csv_to_txt,
+        "pdf": conversions.csv_to_pdf,
+    }[target_format]
+    return fn(paths[0], _name(values["name"]))
+
+
+def _extract_references(paths: list[Path], values: dict[str, str]) -> Path:
+    return references.extract_references(
+        paths[0],
+        _name(values["name"]),
+        fmt=values.get("format") or REFERENCE_FORMATS[0],
+        style=values.get("style") or REFERENCE_STYLES[0],
+        layout=values.get("layout") or REFERENCE_LAYOUTS[0],
+    )
 
 
 def _markdown_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
@@ -450,6 +525,119 @@ def _excel_convert(paths: list[Path], values: dict[str, str], target_format: str
         "txt": conversions.excel_to_txt,
     }[target_format]
     return fn(paths[0], _name(values["name"]))
+
+
+def _excel_merge(paths: list[Path], values: dict[str, str]) -> Path:
+    return excel_operations.merge_workbooks(paths, _name(values["name"]), values.get("mode", "Abas separadas"))
+
+
+def _excel_split(paths: list[Path], values: dict[str, str]) -> Path:
+    return excel_operations.split_workbook(paths[0], _name(values["folder"]))
+
+
+def _excel_remove_sheets(paths: list[Path], values: dict[str, str]) -> Path:
+    return excel_operations.remove_sheets(paths[0], values.get("sheets", ""), _name(values["name"]))
+
+
+def _excel_extract_sheets(paths: list[Path], values: dict[str, str]) -> Path:
+    return excel_operations.extract_sheets(paths[0], values.get("sheets", ""), _name(values["name"]))
+
+
+def _excel_compare(paths: list[Path], values: dict[str, str]) -> Path:
+    if len(paths) != 2:
+        raise ValueError("selecione exatamente 2 planilhas Excel")
+    return excel_operations.compare_workbooks(paths[0], paths[1], _name(values["name"]))
+
+
+def _excel_redact(paths: list[Path], values: dict[str, str]) -> Path:
+    mode = values.get("mode") or REDACT_MODES[0]
+    raw_terms = (values.get("terms") or "").strip()
+    parsed_terms: list | str = raw_terms
+    if raw_terms.startswith("["):
+        try:
+            data = json.loads(raw_terms)
+            if isinstance(data, list):
+                parsed_terms = data
+        except ValueError:
+            parsed_terms = raw_terms
+    return excel_operations.redact_workbook(
+        paths[0],
+        values.get("entities", ""),
+        _name(values["name"]),
+        mode=mode,
+        terms=parsed_terms,
+    )
+
+
+def _excel_images(paths: list[Path], values: dict[str, str]) -> Path:
+    return excel_operations.extract_images(paths[0], _name(values["folder"]), values["format"])
+
+
+def _csv_to_excel(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.csv_to_excel(paths[0], _name(values["name"]))
+
+
+def _json_to_excel(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.json_to_excel(paths[0], _name(values["name"]))
+
+
+def _json_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_json(paths[0], _name(values["name"]), values.get("mode", "Formatar (indentado)"))
+
+
+def _image_compress(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.image_compress(
+        paths, _name(values["name"]), values.get("quality", "75"), values.get("max_width", ""),
+    )
+
+
+def _image_crop(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.image_crop(
+        paths,
+        _name(values["name"]),
+        margins=values.get("margins", ""),
+        crop_box=values.get("crop_box", ""),
+        rotate_deg=values.get("rotate_deg", "0"),
+        flip_h=values.get("flip_h", "Não"),
+        flip_v=values.get("flip_v", "Não"),
+        width=values.get("width", ""),
+        height=values.get("height", ""),
+        keep_aspect=values.get("keep_aspect", "Sim"),
+    )
+
+
+def _image_resize(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.image_resize(
+        paths,
+        _name(values["name"]),
+        values.get("width", ""),
+        values.get("height", ""),
+        values.get("keep_aspect", "Sim"),
+        crop_box=values.get("crop_box", ""),
+        rotate_deg=values.get("rotate_deg", "0"),
+        flip_h=values.get("flip_h", "Não"),
+        flip_v=values.get("flip_v", "Não"),
+        aspect_ratio=values.get("aspect_ratio", "Livre"),
+    )
+
+
+def _image_rotate(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.image_rotate(
+        paths,
+        _name(values["name"]),
+        values.get("transform", "90° horário"),
+        crop_box=values.get("crop_box", ""),
+        rotate_deg=values.get("rotate_deg", ""),
+        flip_h=values.get("flip_h", ""),
+        flip_v=values.get("flip_v", ""),
+        width=values.get("width", ""),
+        height=values.get("height", ""),
+        keep_aspect=values.get("keep_aspect", "Sim"),
+    )
+
+
+def _image_strip_metadata(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.image_strip_metadata(paths, _name(values["name"]))
 
 
 _IMAGE_SOURCE_SPECS: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = (
@@ -494,6 +682,10 @@ TABLE_FORMAT = Field("format", "Formato das tabelas", "choice", TABLE_FORMATS[0]
 TABLE_NAME = Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_tabelas")
 IMAGE_FORMAT = Field("format", "Formato das imagens", "choice", IMAGE_FORMATS[0], IMAGE_FORMATS)
 IMAGE_FOLDER = Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens")
+REF_FORMAT = Field("format", "Formato das referências", "choice", REFERENCE_FORMATS[0], REFERENCE_FORMATS, help=REFERENCE_FORMAT_HELP)
+REF_STYLE = Field("style", "Estilo das referências", "choice", REFERENCE_STYLES[0], REFERENCE_STYLES, help=REFERENCE_STYLE_HELP)
+REF_LAYOUT = Field("layout", "Estrutura do texto", "choice", REFERENCE_LAYOUTS[0], REFERENCE_LAYOUTS, help=REFERENCE_LAYOUT_HELP)
+REF_NAME = Field("name", "Nome do arquivo em Downloads", "name", "{stem}_referencias")
 
 _OPERATION_LIST = (
     Operation(
@@ -562,7 +754,7 @@ _OPERATION_LIST = (
     Operation(
         "sign", "Assinar PDF", "signature", "pdf", Pick(False, PDF_TYPES),
         (
-            Field("mode", "Modo", "choice", "Automática", ("Automática", "Manual")),
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("text", "Texto da assinatura", "text"),
             Field("font", "Fonte da assinatura", "choice", DEFAULT_SIGNATURE_FONT, tuple(SIGNATURE_FONTS)),
             Field("position", "Posição", "choice", SIGNATURE_POSITIONS[0], SIGNATURE_POSITIONS),
@@ -636,8 +828,157 @@ _OPERATION_LIST = (
         badge="TXT",
     ),
     Operation(
-        "html_to_pdf", "HTML para PDF", "code", "multi", Pick(False, HTML_TYPES),
+        "excel_merge", "Juntar planilhas", "object-group", "excel", Pick(True, XLSX_TYPES),
+        (
+            Field("mode", "Modo", "choice", excel_operations.EXCEL_MERGE_MODES[0], excel_operations.EXCEL_MERGE_MODES),
+            Field("name", "Nome do arquivo em Downloads", "name", "juntado.xlsx"),
+        ),
+        _excel_merge,
+    ),
+    Operation(
+        "excel_split", "Separar abas", "scissors", "excel", Pick(False, XLSX_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_abas"),),
+        _excel_split,
+    ),
+    Operation(
+        "excel_remove_sheets", "Remover abas", "trash-can", "excel", Pick(False, XLSX_TYPES),
+        (
+            Field("sheets", "Abas a remover", "text", "", help=excel_operations.SHEET_SELECTION_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_editado.xlsx"),
+        ),
+        _excel_remove_sheets,
+    ),
+    Operation(
+        "excel_extract_sheets", "Extrair abas", "arrow-up-right-from-square", "excel", Pick(False, XLSX_TYPES),
+        (
+            Field("sheets", "Abas a extrair", "text", "", help=excel_operations.SHEET_SELECTION_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_abas.xlsx"),
+        ),
+        _excel_extract_sheets,
+    ),
+    Operation(
+        "excel_compare", "Comparar planilhas", "code-compare", "multi", Pick(True, XLSX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "comparacao_excel.html"),),
+        _excel_compare,
+    ),
+    Operation(
+        "excel_redact", "Anonimizar Excel", "eye-slash", "excel", Pick(False, XLSX_TYPES),
+        (
+            Field("mode", "Modo", "choice", REDACT_MODES[0], REDACT_MODES),
+            Field("entities", "Dados a anonimizar", "text", ",".join(DEFAULT_ANONYMIZE_ENTITIES)),
+            Field("terms", "Seleções manuais", "text", ""),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_anonimizado.xlsx"),
+        ),
+        _excel_redact,
+    ),
+    Operation(
+        "excel_images", "Extrair imagens do Excel", "file-excel", "excel", Pick(False, XLSX_TYPES),
+        (IMAGE_FORMAT, IMAGE_FOLDER),
+        _excel_images,
+    ),
+    Operation(
+        "csv_to_excel", "CSV para Excel", "file-excel", "excel", Pick(False, CSV_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.xlsx"),),
+        _csv_to_excel,
+        badge="XLSX",
+    ),
+    Operation(
+        "csv_to_json", "CSV para JSON", "code", "multi", Pick(False, CSV_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.json"),),
+        partial(_csv_convert, target_format="json"),
+        badge="JSON",
+    ),
+    Operation(
+        "csv_to_markdown", "CSV para Markdown", "hashtag", "multi", Pick(False, CSV_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),),
+        partial(_csv_convert, target_format="md"),
+        badge="MD",
+    ),
+    Operation(
+        "csv_to_html", "CSV para HTML", "code", "multi", Pick(False, CSV_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),),
+        partial(_csv_convert, target_format="html"),
+        badge="HTML",
+    ),
+    Operation(
+        "csv_to_txt", "CSV para TXT", "file-lines", "multi", Pick(False, CSV_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),),
+        partial(_csv_convert, target_format="txt"),
+        badge="TXT",
+    ),
+    Operation(
+        "csv_to_pdf", "CSV para PDF", "file-pdf", "pdf", Pick(False, CSV_TYPES),
+        (NAME_PDF,),
+        partial(_csv_convert, target_format="pdf"),
+        badge="PDF",
+    ),
+    Operation(
+        "json_to_excel", "JSON para Excel", "file-excel", "excel", Pick(False, JSON_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.xlsx"),),
+        _json_to_excel,
+        badge="XLSX",
+    ),
+    Operation(
+        "json_format", "Formatar JSON", "code", "multi", Pick(False, JSON_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Formatar (indentado)", ("Formatar (indentado)", "Minificar (compacto)")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.json"),
+        ),
+        _json_format,
+        badge="JSON",
+    ),
+    Operation(
+        "image_compress", "Comprimir imagens", "compress", "multi", Pick(True, IMAGE_TYPES),
+        (
+            Field("quality", "Qualidade (10 a 95)", "text", "75"),
+            Field("max_width", "Largura máxima em px (opcional)", "text", ""),
+            Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_comprimido"),
+        ),
+        _image_compress,
+    ),
+    Operation(
+        "image_crop", "Cortar imagens", "crop-simple", "multi", Pick(True, IMAGE_TYPES),
+        (
+            Field("margins", "Margens em % (esq, sup, dir, inf)", "text", "10, 10, 10, 10"),
+            Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_cortado"),
+        ),
+        _image_crop,
+    ),
+    Operation(
+        "image_resize", "Redimensionar imagens", "magnifying-glass-plus", "multi", Pick(True, IMAGE_TYPES),
+        (
+            Field("aspect_ratio", "Proporção", "choice", conversions._IMAGE_ASPECT_RATIOS[0], conversions._IMAGE_ASPECT_RATIOS),
+            Field("width", "Largura em px (opcional)", "text", ""),
+            Field("height", "Altura em px (opcional)", "text", ""),
+            Field("keep_aspect", "Manter proporção", "choice", "Sim", ("Sim", "Não")),
+            Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_redimensionado"),
+        ),
+        _image_resize,
+    ),
+    Operation(
+        "image_rotate", "Girar / Espelhar", "rotate-right", "multi", Pick(True, IMAGE_TYPES),
+        (
+            Field("transform", "Rotação", "choice", conversions._IMAGE_TRANSFORMS[0], conversions._IMAGE_TRANSFORMS),
+            Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_girado"),
+        ),
+        _image_rotate,
+    ),
+    Operation(
+        "image_strip_metadata", "Remover metadados EXIF", "shield-halved", "multi", Pick(True, IMAGE_TYPES),
+        (Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_sem_exif"),),
+        _image_strip_metadata,
+    ),
+    Operation(
+        "html_to_pdf", "HTML para PDF", "file-pdf", "pdf", Pick(False, HTML_TYPES),
         (NAME_PDF,), _html_to_pdf,
+    ),
+    Operation(
+        "html_to_word", "HTML para Word", "file-word", "word", Pick(False, HTML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _html_to_word,
+    ),
+    Operation(
+        "html_to_powerpoint", "HTML para PowerPoint", "file-powerpoint", "powerpoint", Pick(False, HTML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pptx"),), _html_to_powerpoint,
     ),
     Operation(
         "txt_to_pdf", "TXT para PDF", "file-pdf", "multi", Pick(False, TXT_TYPES),
@@ -646,6 +987,10 @@ _OPERATION_LIST = (
     Operation(
         "txt_to_word", "TXT para Word", "file-word", "multi", Pick(False, TXT_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _txt_to_word,
+    ),
+    Operation(
+        "txt_to_markdown", "TXT para Markdown", "hashtag", "multi", Pick(False, TXT_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _txt_to_markdown,
     ),
     Operation(
         "markdown_to_pdf", "Markdown para PDF", "file-pdf", "multi", Pick(False, MD_TYPES),
@@ -731,6 +1076,18 @@ _OPERATION_LIST = (
         (TABLE_FORMAT, TABLE_NAME), _image_tables,
     ),
     Operation(
+        "pdf_references", "Extrair referências do PDF", "file-pdf", "pdf", Pick(False, PDF_TYPES),
+        (REF_FORMAT, REF_STYLE, REF_LAYOUT, REF_NAME), _extract_references,
+    ),
+    Operation(
+        "word_references", "Extrair referências do Word", "file-word", "word", Pick(False, DOCX_TYPES),
+        (REF_FORMAT, REF_STYLE, REF_NAME), _extract_references,
+    ),
+    Operation(
+        "text_references", "Extrair referências de texto", "file-lines", "multi", Pick(False, REF_TEXT_TYPES),
+        (REF_FORMAT, REF_STYLE, REF_NAME), _extract_references,
+    ),
+    Operation(
         "pdf_images", "Extrair imagens do PDF", "file-pdf", "pdf", Pick(False, PDF_TYPES),
         (IMAGE_FORMAT, PAGES, IMAGE_FOLDER), _pdf_images,
     ),
@@ -786,6 +1143,19 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _word_to_markdown,
     ),
     Operation(
+        "word_redact", "Anonimizar Word", "eye-slash", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("entities", "Dados a anonimizar", "text", ",".join(DEFAULT_ANONYMIZE_ENTITIES)),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_anonimizado.docx"),
+        ),
+        _word_redact,
+    ),
+    Operation(
+        "word_strip_metadata", "Remover metadados", "eraser", "word", Pick(False, DOCX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_limpo.docx"),), _word_strip_metadata,
+    ),
+    Operation(
         "powerpoint_replace", "Substituir texto", "pen-to-square", "powerpoint", Pick(False, PPTX_TYPES),
         (
             Field("find", "Texto a procurar", "text"),
@@ -826,8 +1196,11 @@ CATEGORIES: tuple[Category, ...] = (
         Group("security", "Segurança", "shield-halved", ("protect", "unlock", "sign", "redact", "compare")),
     )),
     Category("word", "Word", "file-word", "word", (
-        Group("word", "Word", "file-word", (
+        Group("word_edit", "Edição", "pen-to-square", (
             "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf", "word_to_markdown",
+        )),
+        Group("word_security", "Segurança", "shield-halved", (
+            "word_redact", "word_strip_metadata",
         )),
     )),
     Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", (
@@ -835,9 +1208,22 @@ CATEGORIES: tuple[Category, ...] = (
             "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
         )),
     )),
+    Category("excel", "Excel", "file-excel", "excel", (
+        Group("excel", "Excel", "file-excel", (
+            "excel_merge", "excel_split", "excel_remove_sheets", "excel_extract_sheets", "excel_compare", "excel_redact",
+        )),
+    )),
+    Category("json", "JSON", "code", "multi", (
+        Group("json", "JSON", "code", ("json_format",)),
+    )),
+    Category("images", "Imagens", "images", "multi", (
+        Group("images", "Imagens", "images", (
+            "image_compress", "image_crop", "image_resize", "image_rotate", "image_strip_metadata",
+        )),
+    )),
     Category("extract", "Extrair", "box-open", "multi", (
         Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables", "image_tables")),
-        Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images")),
+        Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images", "excel_images")),
         Group(
             "text", "Texto", "file-lines",
             ("extract_text", "word_extract_text", "powerpoint_extract_text", "image_extract_text"),
@@ -846,6 +1232,15 @@ CATEGORIES: tuple[Category, ...] = (
                 ("word_extract_text", "file-word"),
                 ("powerpoint_extract_text", "file-powerpoint"),
                 ("image_extract_text", "file-image"),
+            ),
+        ),
+        Group(
+            "references", "Referências", "book-open",
+            ("pdf_references", "word_references", "text_references"),
+            op_icons=(
+                ("pdf_references", "file-pdf"),
+                ("word_references", "file-word"),
+                ("text_references", "file-lines"),
             ),
         ),
     )),
@@ -859,11 +1254,15 @@ CATEGORIES: tuple[Category, ...] = (
             "excel_to_pdf", "excel_to_csv", "excel_to_json", "excel_to_markdown", "excel_to_html", "excel_to_txt",
         ), color="excel"),
         Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="multi", groups=_IMAGE_SUBGROUPS),
-        Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word"), color="multi"),
+        Group("conv_csv", "CSV", "table", (
+            "csv_to_excel", "csv_to_json", "csv_to_markdown", "csv_to_html", "csv_to_txt", "csv_to_pdf",
+        ), color="excel"),
+        Group("conv_json", "JSON", "code", ("json_to_excel", "json_format"), color="multi"),
+        Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word", "txt_to_markdown"), color="multi"),
         Group("conv_markdown", "Markdown", "hashtag", (
             "markdown_to_pdf", "markdown_to_word", "markdown_to_html",
         ), color="multi"),
-        Group("conv_html", "HTML", "code", ("html_to_pdf",), color="multi"),
+        Group("conv_html", "HTML", "code", ("html_to_pdf", "html_to_word", "html_to_powerpoint"), color="multi"),
     )),
 )
 

@@ -123,6 +123,7 @@ O projeto utiliza `main` como branch principal de integração e mantém uma bra
 - `pdf`: alterações em `pdf/`.
 - `word`: alterações em `word/`.
 - `powerpoint`: alterações em `powerpoint/`.
+- `excel`: alterações em `excel/`.
 - `convert`: alterações em `convert/`.
 - `pipeline`: alterações em `pipeline/`.
 - `ui`: alterações em `ui/` (`index.html`, `styles.css`, `app.js`).

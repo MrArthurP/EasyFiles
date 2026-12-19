@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 APP_NAME = "EasyFiles"
-APP_VERSION = "1.6.0"
-DEFAULT_LAST_UPDATED = "18/12/2026"
+APP_VERSION = "1.6.1"
+DEFAULT_LAST_UPDATED = "19/12/2026"
 
 
 def _git_commit_info(root: Path) -> tuple[str, str] | None:

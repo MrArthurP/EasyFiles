@@ -12,7 +12,7 @@ import webview
 from PIL import Image
 
 _ROOT = Path(__file__).resolve().parent
-for _folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
+for _folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipeline"):
     sys.path.insert(0, str(_ROOT / _folder))
 
 from catalog import CATEGORIES, OPERATIONS  # noqa: E402
