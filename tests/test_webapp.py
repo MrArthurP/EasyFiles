@@ -788,6 +788,35 @@ class OpenResultTests(unittest.TestCase):
                 self.assertEqual(api.list_pipelines()[0]["name"], "Fluxo Recorte")
                 self.assertEqual(api.delete_pipeline(saved["id"]), [])
 
+    def test_tray_show_flag_and_installer_scripts(self):
+        tray_src = (_ROOT / "tray_app.py").read_text(encoding="utf-8")
+        iss_src = (_ROOT / "tools" / "easyfiles.iss").read_text(encoding="utf-8")
+        self.assertIn("--show", tray_src)
+        self.assertIn("window.events.loaded", tray_src)
+        self.assertIn("EasyFiles-Setup-", iss_src)
+        self.assertIn('Parameters: "--show"', iss_src)
+        self.assertIn("BrazilianPortuguese.isl", iss_src)
+
+        sys.path.insert(0, str(_ROOT / "tools"))
+        import build_installer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_iscc = Path(tmp) / "ISCC.exe"
+            fake_iscc.write_bytes(b"iscc")
+            with (
+                patch.object(build_installer, "ROOT", Path(tmp)),
+                patch.object(build_installer, "find_iscc", return_value=fake_iscc),
+                patch.object(build_installer.subprocess, "run") as run_mock,
+            ):
+                dist_dir = Path(tmp) / "dist"
+                dist_dir.mkdir()
+                (dist_dir / "easyfiles.exe").write_bytes(b"exe")
+                setup_file = dist_dir / f"EasyFiles-Setup-{build_installer.APP_VERSION}.exe"
+                setup_file.write_bytes(b"setup")
+                out = build_installer.build_installer(rebuild_exe=False)
+                self.assertEqual(out, setup_file)
+                self.assertEqual(run_mock.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
