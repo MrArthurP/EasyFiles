@@ -8,7 +8,7 @@ import pymupdf
 from docx import Document
 
 _ROOT = Path(__file__).resolve().parents[1]
-for _folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
+for _folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipeline"):
     sys.path.insert(0, str(_ROOT / _folder))
 
 import catalog
@@ -215,6 +215,30 @@ class PipelineTests(unittest.TestCase):
                 remaining = pipeline.delete_pipeline_record(created["id"])
                 self.assertEqual(remaining, [])
                 self.assertEqual(pipeline.list_saved_pipelines(), [])
+
+    def test_executes_csv_to_excel_redact_pipeline(self):
+        import openpyxl
+
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+            csv_path = Path(src_dir) / "clientes.csv"
+            csv_path.write_text("Nome;CPF;Email\nAna;529.982.247-25;ana@empresa.com\n", encoding="utf-8")
+            dl_dir = Path(out_dir)
+            with patch.object(downloads.app_settings, "download_dir", return_value=dl_dir):
+                final_path = pipeline.execute_pipeline(
+                    [str(csv_path)],
+                    [
+                        {"op_id": "csv_to_excel", "values": {}},
+                        {"op_id": "excel_redact", "values": {"entities": "cpf,email"}},
+                    ],
+                    output_name="clientes_anon",
+                )
+            self.assertEqual(final_path.name, "clientes_anon.xlsx")
+            self.assertEqual([p.name for p in dl_dir.iterdir()], ["clientes_anon.xlsx"])
+            wb = openpyxl.load_workbook(final_path)
+            ws = wb.active
+            self.assertNotIn("529.982.247-25", str(ws["B2"].value))
+            self.assertNotIn("ana@empresa.com", str(ws["C2"].value))
+            wb.close()
 
 
 if __name__ == "__main__":

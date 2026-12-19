@@ -630,7 +630,7 @@ def _insert_ocr_layer(page, boxes, texts, scale_x: float, scale_y: float, font, 
     return inserted
 
 
-REDACT_MODES = ("Automática", "Manual")
+REDACT_MODES = ("Automático", "Manual")
 
 
 def _rect_intersects_ellipse(word_rect, oval_rect) -> bool:
@@ -750,7 +750,7 @@ def redact_pdf(
 
     if mode == "Manual":
         raise ValueError("selecione ao menos uma área no visualizador")
-    if mode not in REDACT_MODES:
+    if mode not in ("Automático", "Automática", "Manual"):
         raise ValueError("modo de anonimização inválido")
 
     selected_entities = parse_entity_selection(entities)
