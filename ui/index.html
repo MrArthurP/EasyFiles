@@ -16,28 +16,39 @@
       </div>
       <h1 id="title" class="title">EasyFiles</h1>
       <div class="bar-side end">
-        <button id="gear" class="icon-btn" type="button" aria-label="Configurações"></button>
+        <button id="gear" class="icon-btn" type="button" aria-label="Configurações">
+          <span id="gear-icon" class="fa" aria-hidden="true"></span>
+          <span id="gear-dot" class="notif-dot hidden" aria-hidden="true"></span>
+        </button>
         <button id="minimize" class="icon-btn" type="button" aria-label="Minimizar (clique direito: opções)">
           <span id="minimize-icon" class="fa" aria-hidden="true"></span>
-          <span id="minimize-dot" class="notif-dot hidden" aria-hidden="true"></span>
         </button>
       </div>
     </header>
     <div id="minimize-menu" class="min-menu hidden" role="menu" aria-label="Opções do EasyFiles">
-      <button id="menu-about-btn" class="min-menu-item" type="button" role="menuitem">
-        <span id="menu-about-icon" class="fa min-menu-icon"></span>
-        <span>Informações</span>
-        <span id="menu-about-dot" class="menu-notif-dot hidden" aria-hidden="true"></span>
-      </button>
       <button id="menu-quit-btn" class="min-menu-item danger" type="button" role="menuitem">
         <span id="menu-quit-icon" class="fa min-menu-icon"></span>
-        <span>Fechar EasyFiles</span>
+        <span id="menu-quit-label">Fechar EasyFiles</span>
       </button>
     </div>
     <div id="navigation-depth" class="navigation-depth" aria-label="Nível de navegação"></div>
 
     <section id="view-main" class="view">
-      <div id="grid" class="grid"></div>
+      <div id="home-edit-workspace" class="home-edit-workspace">
+        <aside id="home-hidden-section" class="home-hidden-section hidden" aria-label="Ícones removidos (passe o mouse para ver o nome)">
+          <div id="home-hidden-list" class="home-hidden-list"></div>
+        </aside>
+        <div id="grid" class="grid"></div>
+      </div>
+      <div id="home-hidden-tooltip" class="home-hidden-tooltip hidden" role="tooltip"></div>
+      <div id="home-edit-bar" class="home-edit-bar hidden">
+        <span class="home-edit-tip">Arraste para reorganizar ou use a lixeira para remover</span>
+        <div class="home-edit-actions">
+          <button id="home-edit-reset" class="btn ghost btn-sm" type="button" title="Voltar para a ordem padrão">Padrão</button>
+          <button id="home-edit-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
+          <button id="home-edit-save" class="btn primary btn-sm" type="button">Salvar</button>
+        </div>
+      </div>
     </section>
 
     <section id="view-category" class="view hidden">
@@ -74,62 +85,133 @@
       </div>
     </section>
 
+    <section id="view-settings-hub" class="view hidden">
+      <div id="settings-hub-grid" class="grid"></div>
+    </section>
+
     <section id="view-settings" class="view hidden">
-      <div id="setting-list" class="list"></div>
-      <div class="setting-group">
-        <div class="row">
-          <span class="label">Tamanho dos ícones</span>
-          <span id="icon-size-value" class="state">88 px</span>
-        </div>
-        <div class="size-controls">
-          <div class="slider-wrap">
-            <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
-            <div class="size-bounds">
-              <span id="icon-size-min">48 px</span>
-              <span id="icon-size-max">96 px</span>
+      <div id="settings-design-section" class="settings-sub-section">
+        <div id="setting-list" class="list"></div>
+        <div class="setting-group">
+          <div class="row">
+            <span id="settings-icon-size-label" class="label">Tamanho dos ícones</span>
+            <span id="icon-size-value" class="state">88 px</span>
+          </div>
+          <div class="size-controls">
+            <div class="slider-wrap">
+              <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
+              <div class="size-bounds">
+                <span id="icon-size-min">48 px</span>
+                <span id="icon-size-max">96 px</span>
+              </div>
+            </div>
+            <div class="preview-slot" title="Pré-visualização real">
+              <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
+                <img src="../assets/EF.ico" alt="Logo EasyFiles">
+              </div>
             </div>
           </div>
-          <div class="preview-slot" title="Pré-visualização real">
-            <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
-              <img src="../assets/EF.ico" alt="Logo EasyFiles">
+        </div>
+        <div class="setting-group">
+          <div class="row">
+            <span id="settings-text-size-label" class="label">Tamanho do texto</span>
+            <span id="text-size-value" class="state">13 px</span>
+          </div>
+          <div class="size-controls">
+            <div class="slider-wrap">
+              <input id="text-size-slider" class="size-slider" type="range" min="11" max="16" step="1" value="13" aria-label="Tamanho do texto">
+              <div class="size-bounds">
+                <span id="text-size-min">11 px</span>
+                <span id="text-size-max">16 px</span>
+              </div>
+            </div>
+            <div class="text-preview-slot" title="Pré-visualização do texto">
+              <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
+            </div>
+          </div>
+        </div>
+        <div class="setting-group viewer-setting-group home-setting-group">
+          <div class="row viewer-header-row">
+            <div class="viewer-label-wrap">
+              <span id="settings-home-mode-label" class="label">Tela de Início</span>
+              <button id="home-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos da tela de início" aria-expanded="false" title="Explicação das opções"></button>
+            </div>
+          </div>
+          <div id="home-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
+            <div class="help-collapse-inner">
+              <div id="home-mode-help-box" class="help-box viewer-help-box">
+                <div><strong>Fixo:</strong> mantém todos os ícones na ordem padrão do EasyFiles.</div>
+                <div><strong>Dinâmico:</strong> organiza automaticamente os ícones pelos recursos mais usados.</div>
+                <div><strong>Personalizado:</strong> libera o botão Alterar para arrastar, remover ou adicionar ícones.</div>
+              </div>
+            </div>
+          </div>
+          <div id="home-mode-segmented" class="segmented home-tri" role="group" aria-label="Modo da tela de início">
+            <button type="button" class="seg-btn" data-home-mode="Fixo" title="Ordem padrão fixa">Fixo</button>
+            <button type="button" class="seg-btn" data-home-mode="Dinâmico" title="Ordenar pela frequência de uso">Dinâmico</button>
+            <button type="button" class="seg-btn" data-home-mode="Personalizado" title="Organizar manualmente">Personalizado</button>
+          </div>
+          <div id="custom-home-panel" class="custom-viewer-panel" aria-hidden="true">
+            <div class="custom-viewer-inner">
+              <div class="custom-home-card">
+                <span id="custom-home-desc" class="custom-home-desc">Arraste, remova ou adicione ícones</span>
+                <button id="home-edit-btn" class="btn primary btn-sm custom-home-btn" type="button">
+                  <span id="home-edit-icon" class="fa" aria-hidden="true"></span>
+                  <span id="home-edit-btn-label">Alterar</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
-      <div class="setting-group">
-        <div class="row">
-          <span class="label">Tamanho do texto</span>
-          <span id="text-size-value" class="state">13 px</span>
+
+      <div id="settings-general-section" class="settings-sub-section">
+        <div class="setting-group viewer-setting-group">
+          <div class="row viewer-header-row">
+            <span id="settings-lang-label" class="label">Idioma</span>
+          </div>
+          <div id="language-segmented" class="segmented tri" role="group" aria-label="Idioma do aplicativo">
+            <button type="button" class="seg-btn" data-lang="pt-BR" title="Português (Brasil)">PT-BR</button>
+            <button type="button" class="seg-btn" data-lang="en" title="English">EN</button>
+            <button type="button" class="seg-btn" data-lang="es" title="Español">ES</button>
+          </div>
         </div>
-        <div class="size-controls">
-          <div class="slider-wrap">
-            <input id="text-size-slider" class="size-slider" type="range" min="11" max="16" step="1" value="13" aria-label="Tamanho do texto">
-            <div class="size-bounds">
-              <span id="text-size-min">11 px</span>
-              <span id="text-size-max">16 px</span>
+        <div class="setting-group viewer-setting-group">
+          <div class="row viewer-header-row">
+            <div class="viewer-label-wrap">
+              <span id="settings-viewer-mode-label" class="label">Abrir arquivos via</span>
+              <button id="viewer-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos de visualização" aria-expanded="false" title="Explicação das opções"></button>
             </div>
           </div>
-          <div class="text-preview-slot" title="Pré-visualização do texto">
-            <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
+          <div id="viewer-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
+            <div class="help-collapse-inner">
+              <div id="viewer-mode-help-box" class="help-box viewer-help-box">
+                <div><strong>Local:</strong> abre pelo aplicativo padrão do computador (ou pelo visualizador do EasyFiles caso não haja leitor instalado).</div>
+                <div><strong>App:</strong> abre diretamente nos visualizadores internos do EasyFiles (PDF, DOCX, PPTX, XLSX, MD, HTML e texto).</div>
+                <div><strong>Configurar:</strong> permite escolher individualmente para cada tipo de arquivo entre Local ou App.</div>
+              </div>
+            </div>
+          </div>
+          <div id="viewer-mode-segmented" class="segmented tri" role="group" aria-label="Modo de visualização">
+            <button type="button" class="seg-btn" data-viewer-mode="Apps locais" title="Abrir pelos aplicativos locais">Local</button>
+            <button type="button" class="seg-btn" data-viewer-mode="EasyFiles" title="Abrir pelo EasyFiles">App</button>
+            <button type="button" class="seg-btn" data-viewer-mode="Personalizado" title="Configurar por tipo de arquivo">Configurar</button>
+          </div>
+          <div id="custom-viewer-panel" class="custom-viewer-panel" aria-hidden="true">
+            <div class="custom-viewer-inner">
+              <div id="custom-viewer-list" class="custom-viewer-list"></div>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="setting-group viewer-setting-group">
-        <div class="row">
-          <span class="label">Abrir arquivos via</span>
-        </div>
-        <div id="viewer-mode-segmented" class="segmented" role="group" aria-label="Modo de visualização">
-          <button type="button" class="seg-btn" data-viewer-mode="Apps locais">Apps locais</button>
-          <button type="button" class="seg-btn" data-viewer-mode="EasyFiles">EasyFiles</button>
+        <div class="row column">
+          <div class="row-top">
+            <span id="settings-folder-label" class="label">Pasta de downloads</span>
+            <button id="pick-folder" class="icon-btn" type="button" aria-label="Escolher pasta"></button>
+          </div>
+          <span id="folder-path" class="path"></span>
         </div>
       </div>
-      <div class="row column">
-        <div class="row-top">
-          <span class="label">Pasta de downloads</span>
-          <button id="pick-folder" class="icon-btn" type="button" aria-label="Escolher pasta"></button>
-        </div>
-        <span id="folder-path" class="path"></span>
-      </div>
+
       <p id="settings-warning" class="settings-warning hidden" role="alert"></p>
       <div class="actions settings-actions">
         <button id="settings-discard" class="btn ghost" type="button" disabled>Descartar</button>
@@ -221,6 +303,63 @@
       </div>
     </section>
 
+    <section id="view-word-redact-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="word-redact-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="word-redact-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="word-redact-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <span id="word-redact-count" class="viewer-count">0 seleções</span>
+          <button id="word-redact-remove" class="btn ghost btn-sm" type="button" disabled>Remover</button>
+          <button id="word-redact-clear" class="btn ghost btn-sm" type="button" disabled>Limpar</button>
+        </div>
+      </div>
+      <div id="word-redact-chips" class="word-redact-chips hidden"></div>
+      <div id="word-redact-stage" class="compare-stage">
+        <iframe id="word-redact-frame" class="compare-frame" sandbox="allow-same-origin" title="Pré-visualização para anonimizar Word"></iframe>
+      </div>
+      <p id="word-redact-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Selecione textos com o mouse para marcar para anonimização</span>
+        <div class="actions">
+          <button id="word-redact-back" class="btn ghost" type="button">Voltar</button>
+          <button id="word-redact-close" class="btn ghost" type="button">Fechar</button>
+          <button id="word-redact-apply" class="btn primary" type="button">Anonimizar Word</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-excel-redact-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="excel-redact-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="excel-redact-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="excel-redact-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <span id="excel-redact-count" class="viewer-count">0 seleções</span>
+          <button id="excel-redact-remove" class="btn ghost btn-sm" type="button" disabled>Remover</button>
+          <button id="excel-redact-clear" class="btn ghost btn-sm" type="button" disabled>Limpar</button>
+        </div>
+      </div>
+      <div id="excel-redact-sheet-bar" class="xlsx-sheet-bar hidden" role="tablist" aria-label="Abas da planilha"></div>
+      <div id="excel-redact-chips" class="word-redact-chips hidden"></div>
+      <div id="excel-redact-stage" class="compare-stage">
+        <iframe id="excel-redact-frame" class="compare-frame" sandbox="allow-same-origin" title="Pré-visualização para anonimizar Excel"></iframe>
+      </div>
+      <p id="excel-redact-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Clique em células para ocultar ou selecione trechos de texto • Clique no trecho escuro para remover</span>
+        <div class="actions">
+          <button id="excel-redact-back" class="btn ghost" type="button">Voltar</button>
+          <button id="excel-redact-close" class="btn ghost" type="button">Fechar</button>
+          <button id="excel-redact-apply" class="btn primary" type="button">Anonimizar Excel</button>
+        </div>
+      </div>
+    </section>
+
     <section id="view-crop-viewer" class="view viewer-view hidden">
       <div class="viewer-toolbar">
         <div class="viewer-nav">
@@ -255,6 +394,95 @@
           <button id="crop-viewer-back" class="btn ghost" type="button">Voltar</button>
           <button id="crop-viewer-close" class="btn ghost" type="button">Fechar</button>
           <button id="crop-viewer-apply" class="btn primary" type="button">Recortar PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-image-editor" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div id="img-edit-nav" class="viewer-nav">
+          <button id="img-edit-prev" class="icon-btn" type="button" aria-label="Imagem anterior"></button>
+          <span id="img-edit-file-label" class="viewer-page-label">1 / 1</span>
+          <button id="img-edit-next" class="icon-btn" type="button" aria-label="Próxima imagem"></button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="img-edit-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="img-edit-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="img-edit-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <button id="img-edit-crop-toggle" class="btn ghost btn-sm" type="button">Cortar</button>
+          <button id="img-edit-preview-toggle" class="btn ghost btn-sm" type="button" title="Alternar entre régua de edição e prévia exata do resultado">Prévia final</button>
+          <button id="img-edit-reset" class="btn ghost btn-sm" type="button">Restaurar</button>
+        </div>
+      </div>
+      <div class="img-editor-top-size">
+        <div class="img-editor-group" aria-label="Redimensionar">
+          <span class="img-editor-label">Tamanho</span>
+          <div class="img-dim-stepper">
+            <input id="img-edit-width" class="img-dim-input" type="number" min="1" placeholder="Largura" aria-label="Largura em pixels">
+            <div class="img-step-btns">
+              <button class="img-step-btn" type="button" data-dim-target="img-edit-width" data-step="1" aria-label="Aumentar largura"></button>
+              <button class="img-step-btn" type="button" data-dim-target="img-edit-width" data-step="-1" aria-label="Diminuir largura"></button>
+            </div>
+          </div>
+          <span class="img-dim-sep">×</span>
+          <div class="img-dim-stepper">
+            <input id="img-edit-height" class="img-dim-input" type="number" min="1" placeholder="Altura" aria-label="Altura em pixels">
+            <div class="img-step-btns">
+              <button class="img-step-btn" type="button" data-dim-target="img-edit-height" data-step="1" aria-label="Aumentar altura"></button>
+              <button class="img-step-btn" type="button" data-dim-target="img-edit-height" data-step="-1" aria-label="Diminuir altura"></button>
+            </div>
+          </div>
+          <button id="img-edit-aspect-lock" class="img-chip-btn img-link-btn active" type="button" title="Manter proporção" aria-label="Manter proporção" aria-pressed="true">
+            <span id="img-edit-aspect-icon" class="fa" aria-hidden="true"></span>
+          </button>
+          <button class="img-chip-btn img-scale-btn" type="button" data-scale="0.5">50%</button>
+          <button class="img-chip-btn img-scale-btn" type="button" data-scale="0.75">75%</button>
+          <button class="img-chip-btn img-scale-btn" type="button" data-scale="1">100%</button>
+        </div>
+      </div>
+      <div class="img-editor-workspace">
+        <aside class="img-editor-sidebar" aria-label="Opções de rotação e proporção de corte">
+          <div class="img-editor-col" aria-label="Girar e espelhar">
+            <span class="img-editor-label">Girar</span>
+            <button id="img-edit-rot-left" class="img-chip-btn" type="button" title="Girar 90° anti-horário">-90°</button>
+            <button id="img-edit-rot-right" class="img-chip-btn" type="button" title="Girar 90° horário">+90°</button>
+            <button id="img-edit-rot-180" class="img-chip-btn" type="button" title="Girar 180°">180°</button>
+            <button id="img-edit-flip-h" class="img-chip-btn" type="button" title="Espelhar horizontal">Esp. H</button>
+            <button id="img-edit-flip-v" class="img-chip-btn" type="button" title="Espelhar vertical">Esp. V</button>
+          </div>
+          <div class="img-editor-col" aria-label="Proporção de corte">
+            <span class="img-editor-label">Corte</span>
+            <button class="img-chip-btn img-ratio-btn active" type="button" data-ratio="free">Livre</button>
+            <button class="img-chip-btn img-ratio-btn" type="button" data-ratio="1:1">1:1</button>
+            <button class="img-chip-btn img-ratio-btn" type="button" data-ratio="4:3">4:3</button>
+            <button class="img-chip-btn img-ratio-btn" type="button" data-ratio="16:9">16:9</button>
+            <button class="img-chip-btn img-ratio-btn" type="button" data-ratio="3:4">3:4</button>
+            <button class="img-chip-btn img-ratio-btn" type="button" data-ratio="9:16">9:16</button>
+          </div>
+        </aside>
+        <div class="img-editor-main">
+          <div id="img-edit-stage" class="viewer-stage img-editor-stage">
+            <div id="img-edit-page" class="viewer-page img-editor-page">
+              <canvas id="img-edit-canvas" class="viewer-img"></canvas>
+              <div id="img-edit-overlays" class="viewer-overlays crop-overlays"></div>
+            </div>
+          </div>
+          <div class="img-editor-angle-bar">
+            <span class="img-editor-label">Girar 360°</span>
+            <input id="img-edit-angle" class="img-angle-slider img-angle-slider-wide" type="range" min="0" max="360" step="1" value="0" title="Girar imagem (0° a 360°)">
+            <span id="img-edit-angle-val" class="img-editor-badge">0°</span>
+          </div>
+        </div>
+      </div>
+      <p id="img-edit-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span id="img-edit-dims" class="viewer-tip">Orig: 0×0 px • Saída: 0×0 px</span>
+        <div class="actions">
+          <button id="img-edit-back" class="btn ghost" type="button">Voltar</button>
+          <button id="img-edit-close" class="btn ghost" type="button">Fechar</button>
+          <button id="img-edit-apply" class="btn primary" type="button">Aplicar</button>
         </div>
       </div>
     </section>
@@ -296,6 +524,7 @@
       <div class="compare-stage">
         <iframe id="word-frame" class="compare-frame" title="Visualização do Word" sandbox=""></iframe>
       </div>
+      <div id="xlsx-sheet-bar" class="xlsx-sheet-bar hidden" role="tablist" aria-label="Abas da planilha"></div>
       <div class="viewer-footer">
         <span class="viewer-tip">Role para ler • Use os botões de zoom para ampliar ou reduzir</span>
         <div class="actions">
@@ -379,16 +608,26 @@
     </section>
 
     <section id="view-pipeline" class="view viewer-view hidden">
-      <div class="pipeline-workspace">
-        <aside class="pipeline-pane pipeline-palette-col">
+      <div id="pipeline-workspace" class="pipeline-workspace">
+        <aside id="pipeline-palette-col" class="pipeline-pane pipeline-palette-col">
           <div class="pipeline-pane-head">
-            <span class="pipeline-pane-title">Funções</span>
-            <span id="pipeline-palette-count" class="pipeline-badge-muted">0</span>
+            <span id="pipeline-pane-title" class="pipeline-pane-title">Funções</span>
+            <div class="pipeline-head-tools">
+              <button id="pipeline-hide-invalid" class="pipeline-hide-btn" type="button" title="Ocultar ou mostrar funções incompatíveis com o fluxo" aria-pressed="false">
+                <span id="pipeline-hide-invalid-icon" class="fa" aria-hidden="true"></span>
+              </button>
+              <span id="pipeline-palette-count" class="pipeline-badge-muted">0</span>
+            </div>
           </div>
-          <input id="pipeline-search" class="pipeline-search" type="search" placeholder="Buscar função…" aria-label="Buscar função">
+          <div class="pipeline-search-wrap">
+            <input id="pipeline-search" class="pipeline-search" type="search" placeholder="Buscar função…" aria-label="Buscar função">
+            <button id="pipeline-search-clear" class="pipeline-search-clear hidden" type="button" aria-label="Limpar busca">×</button>
+          </div>
           <div id="pipeline-filters" class="pipeline-filters" role="group" aria-label="Filtrar por categoria"></div>
           <div id="pipeline-palette" class="pipeline-palette"></div>
         </aside>
+
+        <div id="pipeline-splitter-left" class="pipeline-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar largura de Funções" tabindex="0"></div>
 
         <div class="pipeline-pane pipeline-flow-col">
           <div class="pipeline-identity-bar">
@@ -415,6 +654,8 @@
             </div>
           </div>
         </div>
+
+        <div id="pipeline-splitter-right" class="pipeline-splitter pipeline-splitter-right" role="separator" aria-orientation="vertical" aria-label="Ajustar largura de Detalhes" tabindex="0"></div>
 
         <aside id="pipeline-editor-col" class="pipeline-pane pipeline-editor-col" aria-hidden="true">
           <div class="pipeline-pane-head">

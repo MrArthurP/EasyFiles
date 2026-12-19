@@ -42,8 +42,69 @@ class AppSettingsTests(unittest.TestCase):
             self.assertEqual(app_settings.load()["viewer_mode"], "Apps locais")
             app_settings.save({"viewer_mode": "EasyFiles"})
             self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+            app_settings.save({"viewer_mode": "Personalizado", "custom_viewers": {"pdf": "EasyFiles", "html": "EasyFiles", "xlsx": "EasyFiles", "txt": "EasyFiles", "invalido": "EasyFiles"}})
+            loaded = app_settings.load()
+            self.assertEqual(loaded["viewer_mode"], "Personalizado")
+            self.assertEqual(loaded["custom_viewers"]["pdf"], "EasyFiles")
+            self.assertEqual(loaded["custom_viewers"]["html"], "EasyFiles")
+            self.assertEqual(loaded["custom_viewers"]["xlsx"], "EasyFiles")
+            self.assertEqual(loaded["custom_viewers"]["txt"], "EasyFiles")
+            self.assertEqual(loaded["custom_viewers"]["docx"], "Apps locais")
+            self.assertNotIn("invalido", loaded["custom_viewers"])
             app_settings.save({"viewer_mode": "invalido"})
-            self.assertEqual(app_settings.load()["viewer_mode"], "EasyFiles")
+            self.assertEqual(app_settings.load()["viewer_mode"], "Personalizado")
+
+    def test_home_mode_order_and_usage_tracking(self):
+        self.assertEqual(
+            app_settings.DEFAULT_HOME_ORDER,
+            ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"],
+        )
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            initial = app_settings.load()
+            self.assertEqual(initial["home_mode"], "Fixo")
+            self.assertEqual(initial["home_order"], app_settings.DEFAULT_HOME_ORDER)
+            self.assertEqual(initial["home_hidden"], [])
+
+            app_settings.save({
+                "home_mode": "Personalizado",
+                "home_order": ["visualizar", "pdf", "desconhecido", "visualizar"],
+                "home_hidden": ["images", "excel", "desconhecido", "images"],
+            })
+            loaded = app_settings.load()
+            self.assertEqual(loaded["home_mode"], "Personalizado")
+            self.assertEqual(
+                loaded["home_order"],
+                ["visualizar", "pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "extract", "images"],
+            )
+            self.assertEqual(loaded["home_hidden"], ["images", "excel"])
+
+            # Attempting to hide all home icons falls back to none hidden
+            app_settings.save({"home_hidden": list(app_settings.DEFAULT_HOME_ORDER)})
+            self.assertEqual(app_settings.load()["home_hidden"], [])
+
+            app_settings.save({"home_mode": "invalido"})
+            self.assertEqual(app_settings.load()["home_mode"], "Personalizado")
+
+            app_settings.record_home_usage("pipeline")
+            app_settings.record_home_usage("pipeline")
+            app_settings.record_home_usage("extract")
+            app_settings.record_home_usage("excel")
+            app_settings.record_home_usage("desconhecido")
+            usage = app_settings.load()["home_usage"]
+            self.assertEqual(usage["pipeline"], 2)
+            self.assertEqual(usage["extract"], 1)
+            self.assertEqual(usage["excel"], 1)
+            self.assertEqual(usage["pdf"], 0)
+
+    def test_language_setting_is_validated(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            self.assertEqual(app_settings.load()["language"], "pt-BR")
+            app_settings.save({"language": "en"})
+            self.assertEqual(app_settings.load()["language"], "en")
+            app_settings.save({"language": "es"})
+            self.assertEqual(app_settings.load()["language"], "es")
+            app_settings.save({"language": "de"})
+            self.assertEqual(app_settings.load()["language"], "es")
 
     def test_corrupt_file_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):

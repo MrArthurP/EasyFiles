@@ -16,9 +16,12 @@ const ICONS = {
   "arrow-right-arrow-left": "f0ec",
   "arrow-up-right-from-square": "f08e",
   "bolt": "f0e7",
+  "book-open": "f518",
   "bookmark": "f02e",
   "box-open": "f49e",
   "briefcase": "f0b1",
+  "caret-down": "f0d7",
+  "caret-up": "f0d8",
   "chevron-down": "f078",
   "chevron-left": "f053",
   "chevron-right": "f054",
@@ -57,6 +60,7 @@ const ICONS = {
   "image": "f03e",
   "images": "f302",
   "layer-group": "f5fd",
+  "link": "f0c1",
   "list-ol": "f0cb",
   "lock": "f023",
   "magnet": "f076",
@@ -82,6 +86,7 @@ const ICONS = {
   "table": "f0ce",
   "trash-can": "f2ed",
   "triangle-exclamation": "f071",
+  "unlink": "f127",
   "unlock": "f09c",
   "wand-magic-sparkles": "e2ca",
   "wrench": "f0ad",
@@ -119,18 +124,57 @@ let anonymizeEntities = [];
 let signState = null;
 let redactState = null;
 let cropState = null;
+let imageEditState = null;
+let wordRedactState = null;
+let excelRedactState = null;
 let watermarkState = null;
 let viewerDrag = null;
 let redactDrag = null;
 let cropDrag = null;
+let imageEditDrag = null;
 let stagePan = null;
 let hidingTimer = null;
+const DEFAULT_HOME_ORDER = ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"];
+let homeMode = "Fixo";
+let homeOrder = [...DEFAULT_HOME_ORDER];
+let homeHidden = [];
+let homeUsage = {};
+let homeEditMode = false;
+let homeEditOrder = [...DEFAULT_HOME_ORDER];
+let homeEditHidden = [];
+let homeDragCleanup = null;
+let currentLang = "pt-BR";
+let settingsSection = "design";
 let viewerMode = "Apps locais";
+let customViewers = {
+  pdf: "Apps locais",
+  docx: "Apps locais",
+  pptx: "Apps locais",
+  xlsx: "Apps locais",
+  md: "Apps locais",
+  html: "Apps locais",
+  txt: "Apps locais",
+};
+const CUSTOM_VIEWER_ITEMS = [
+  { key: "pdf", label: "PDF", title: "PDF (.pdf)", icon: "file-pdf", color: "pdf" },
+  { key: "docx", label: "DOCX", title: "Word (.docx)", icon: "file-word", color: "word" },
+  { key: "pptx", label: "PPTX", title: "PowerPoint (.pptx)", icon: "file-powerpoint", color: "powerpoint" },
+  { key: "xlsx", label: "XLSX", title: "Excel (.xlsx)", icon: "file-excel", color: "excel" },
+  { key: "md", label: "MD", title: "Markdown (.md)", icon: "hashtag", color: "multi" },
+  { key: "html", label: "HTML", title: "HTML (.html)", icon: "code", color: "multi" },
+  { key: "txt", label: "Texto", title: "Texto (.txt, .csv, .json, ...)", icon: "file-lines", color: "multi" },
+];
+const TEXT_VIEWER_EXTS = [
+  ".txt", ".csv", ".tsv", ".json", ".jsonl", ".log", ".xml", ".yaml", ".yml",
+  ".ini", ".cfg", ".conf", ".toml", ".env", ".sql", ".py", ".js", ".ts",
+  ".css", ".bat", ".ps1", ".sh", ".rst", ".tex",
+];
 let compareReturnView = "result";
 let compareZoom = 1.0;
 let wordReturnView = "result";
 let wordZoom = 1.0;
 let mdPreviewData = null;
+let xlsxPreviewData = null;
 let pdfViewerState = null;
 let zoomRenderTimer = null;
 let pipelineState = {
@@ -144,6 +188,7 @@ let pipelineState = {
   returnView: "hub",
   filterCategory: "all",
   search: "",
+  hideIncompatible: false,
   steps: [],
   selectedIdx: null,
   validation: { valid: false, issues: [], transitions: [], final_output_type: "" },
@@ -259,10 +304,14 @@ function toggleMinimizeMenu(forceOpen = null) {
 
 function showView(view) {
   closeMinimizeMenu();
-  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer" && view !== "pipeline") {
+  if (view !== "main" || !homeEditMode) {
+    card.classList.remove("home-edit-wide");
+    hideHomeHiddenTooltip();
+  }
+  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "word-redact-viewer" && view !== "excel-redact-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer" && view !== "image-editor" && view !== "pipeline") {
     card.classList.remove("viewer-mode");
   }
-  for (const name of ["main", "category", "history", "about", "settings", "form", "sign-viewer", "redact-viewer", "crop-viewer", "compare-viewer", "word-viewer", "pdf-viewer", "pipeline-hub", "pipeline-list", "pipeline-use", "pipeline", "progress", "result"]) {
+  for (const name of ["main", "category", "history", "about", "settings-hub", "settings", "form", "sign-viewer", "redact-viewer", "word-redact-viewer", "excel-redact-viewer", "crop-viewer", "image-editor", "compare-viewer", "word-viewer", "pdf-viewer", "pipeline-hub", "pipeline-list", "pipeline-use", "pipeline", "progress", "result"]) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
@@ -273,6 +322,12 @@ function showView(view) {
 async function minimizeWindow({ viewer = false } = {}) {
   if (state.view === "settings" && !viewer && warnUnsavedSettings()) {
     return;
+  }
+  if (homeEditMode) {
+    homeEditMode = false;
+    stopHomeDrag();
+    card.classList.remove("home-edit-wide");
+    hideHomeHiddenTooltip();
   }
   if (card.classList.contains("sink")) return;
   clearTimeout(hidingTimer);
@@ -382,18 +437,331 @@ function clearHint() {
 
 // ----- main and category screens -----
 
+function normalizeHomeOrderClient(raw) {
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const id of raw) {
+      if (typeof id === "string" && DEFAULT_HOME_ORDER.includes(id) && !out.includes(id)) {
+        out.push(id);
+      }
+    }
+  }
+  for (const id of DEFAULT_HOME_ORDER) {
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+function homeItemCatalogMap() {
+  const byId = {};
+  for (const category of catalog) {
+    byId[category.id] = {
+      id: category.id,
+      label: category.label,
+      icon: category.icon,
+      color: category.color,
+      action: () => openCategory(category),
+    };
+  }
+  byId.visualizar = {
+    id: "visualizar",
+    label: "Visualizar",
+    icon: "eye",
+    color: "multi",
+    action: openQuickViewer,
+  };
+  byId.pipeline = {
+    id: "pipeline",
+    label: "Pipeline",
+    icon: "pipe",
+    color: "pink",
+    action: openPipelineHub,
+  };
+  return byId;
+}
+
+function categoryIdForOperation(opId) {
+  for (const category of catalog) {
+    const stack = [...(category.groups || [])];
+    while (stack.length) {
+      const grp = stack.pop();
+      if ((grp.operations || []).some((op) => op.id === opId)) {
+        return category.id;
+      }
+      if (grp.groups) stack.push(...grp.groups);
+    }
+  }
+  return null;
+}
+
+function bumpLocalHomeUsage(itemId) {
+  if (!itemId || !DEFAULT_HOME_ORDER.includes(itemId)) return;
+  homeUsage = { ...(homeUsage || {}), [itemId]: (Number(homeUsage?.[itemId]) || 0) + 1 };
+}
+
+function normalizeHomeHiddenClient(raw) {
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const id of raw) {
+      if (typeof id === "string" && DEFAULT_HOME_ORDER.includes(id) && !out.includes(id)) {
+        out.push(id);
+      }
+    }
+  }
+  return out.length >= DEFAULT_HOME_ORDER.length ? [] : out;
+}
+
+function resolvedHomeOrder() {
+  if (homeEditMode) {
+    const order = normalizeHomeOrderClient(homeEditOrder);
+    const hidden = new Set(normalizeHomeHiddenClient(homeEditHidden));
+    const visible = order.filter((id) => !hidden.has(id));
+    return visible.length ? visible : order;
+  }
+  if (homeMode === "Dinâmico") {
+    return [...DEFAULT_HOME_ORDER].sort((a, b) => {
+      const diff = (Number(homeUsage?.[b]) || 0) - (Number(homeUsage?.[a]) || 0);
+      if (diff !== 0) return diff;
+      return DEFAULT_HOME_ORDER.indexOf(a) - DEFAULT_HOME_ORDER.indexOf(b);
+    });
+  }
+  if (homeMode === "Personalizado") {
+    const order = normalizeHomeOrderClient(homeOrder);
+    const hidden = new Set(normalizeHomeHiddenClient(homeHidden));
+    const visible = order.filter((id) => !hidden.has(id));
+    return visible.length ? visible : order;
+  }
+  return [...DEFAULT_HOME_ORDER];
+}
+
+function stopHomeDrag() {
+  if (homeDragCleanup) {
+    homeDragCleanup();
+    homeDragCleanup = null;
+  }
+}
+
+function bindHomeTileDrag(tileEl, grid, label) {
+  tileEl.addEventListener("pointerdown", (event) => {
+    if (!homeEditMode || event.button !== 0) return;
+    event.preventDefault();
+    stopHomeDrag();
+
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const rect = tileEl.getBoundingClientRect();
+    const offsetX = startX - rect.left;
+    const offsetY = startY - rect.top;
+    let dragging = false;
+    let ghost = null;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      if (ghost) ghost.remove();
+      tileEl.classList.remove("home-dragging");
+      if (homeEditMode) clearHint();
+      homeDragCleanup = null;
+    };
+
+    const onMove = (moveEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!dragging) {
+        if (Math.hypot(dx, dy) < 4) return;
+        dragging = true;
+        tileEl.classList.remove("pop");
+        tileEl.classList.add("home-dragging");
+        const sourceCard = tileEl.querySelector(".tile-card");
+        ghost = sourceCard ? sourceCard.cloneNode(true) : document.createElement("div");
+        ghost.className = "tile-card home-drag-ghost";
+        ghost.style.width = `${rect.width}px`;
+        ghost.style.height = `${rect.height}px`;
+        const tileColor = tileEl.style.getPropertyValue("--c");
+        if (tileColor) {
+          ghost.style.setProperty("--c", tileColor);
+        }
+        document.body.append(ghost);
+        typeHint(`Movendo: ${label}`);
+      }
+
+      ghost.style.left = `${moveEvent.clientX - offsetX}px`;
+      ghost.style.top = `${moveEvent.clientY - offsetY}px`;
+
+      const gridRect = grid.getBoundingClientRect();
+      if (moveEvent.clientY < gridRect.top + 28) {
+        grid.scrollTop = Math.max(0, grid.scrollTop - 10);
+      } else if (moveEvent.clientY > gridRect.bottom - 28) {
+        grid.scrollTop = Math.min(grid.scrollHeight, grid.scrollTop + 10);
+      }
+
+      const siblings = Array.from(grid.children);
+      let target = null;
+      for (const candidate of siblings) {
+        if (candidate === tileEl) continue;
+        const r = candidate.getBoundingClientRect();
+        if (
+          moveEvent.clientX >= r.left && moveEvent.clientX <= r.right &&
+          moveEvent.clientY >= r.top && moveEvent.clientY <= r.bottom
+        ) {
+          target = candidate;
+          break;
+        }
+      }
+      if (target) {
+        const fromIdx = siblings.indexOf(tileEl);
+        const toIdx = siblings.indexOf(target);
+        if (fromIdx < toIdx) {
+          grid.insertBefore(tileEl, target.nextSibling);
+        } else {
+          grid.insertBefore(tileEl, target);
+        }
+        homeEditOrder = Array.from(grid.children).map((el) => el.dataset.homeId);
+      }
+    };
+
+    const onEnd = () => cleanup();
+
+    homeDragCleanup = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  });
+}
+
+function hideHomeHiddenTooltip() {
+  const tip = $("home-hidden-tooltip");
+  if (tip) {
+    tip.classList.add("hidden");
+    tip.textContent = "";
+  }
+}
+
+function showHomeHiddenTooltip(chipEl, text) {
+  const tip = $("home-hidden-tooltip");
+  if (!tip || !chipEl) return;
+  const rect = chipEl.getBoundingClientRect();
+  tip.textContent = text;
+  tip.style.left = `${Math.round(rect.right + 8)}px`;
+  tip.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+  tip.classList.remove("hidden");
+}
+
 function renderMain() {
+  stopHomeDrag();
+  hideHomeHiddenTooltip();
   const grid = $("grid");
+  const viewMain = $("view-main");
+  const editBar = $("home-edit-bar");
   grid.innerHTML = "";
   state.op = null;
   state.trail = [];
-  catalog.forEach((category, index) => {
-    grid.append(tile(category.label, category.icon, category.color, index, () => openCategory(category)));
-  });
-  grid.append(tile("Visualizar", "eye", "multi", catalog.length, openQuickViewer));
-  grid.append(tile("Pipeline", "pipe", "pink", catalog.length + 1, openPipelineHub));
-  $("view-main").classList.toggle("scrollable", grid.children.length > 6);
-  setHeader("EasyFiles", "multi", { gear: true, history: true });
+
+  const byId = homeItemCatalogMap();
+  const order = resolvedHomeOrder();
+  let visualIndex = 0;
+  for (const itemId of order) {
+    const item = byId[itemId];
+    if (!item) continue;
+    const btn = tile(
+      item.label,
+      item.icon,
+      item.color,
+      visualIndex,
+      homeEditMode ? () => {} : item.action,
+    );
+    btn.dataset.homeId = item.id;
+    if (homeEditMode) {
+      btn.classList.add("home-editable");
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "home-tile-remove";
+      removeBtn.title = `Remover ${item.label} da tela inicial`;
+      removeBtn.setAttribute("aria-label", `Remover ${item.label} da tela inicial`);
+      const removeIcon = document.createElement("span");
+      removeIcon.className = "fa";
+      setIcon(removeIcon, "trash-can");
+      removeBtn.append(removeIcon);
+      removeBtn.addEventListener("pointerdown", (event) => {
+        event.stopPropagation();
+      });
+      removeBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const visibleCount = resolvedHomeOrder().length;
+        if (visibleCount <= 1) {
+          typeHint("Mantenha pelo menos 1 ícone na tela inicial");
+          return;
+        }
+        homeEditHidden = normalizeHomeHiddenClient([...homeEditHidden, item.id]);
+        renderMain();
+      });
+      btn.append(removeBtn);
+      bindHomeTileDrag(btn, grid, item.label);
+    }
+    grid.append(btn);
+    visualIndex += 1;
+  }
+
+  const hiddenSection = $("home-hidden-section");
+  const hiddenList = $("home-hidden-list");
+  if (hiddenSection && hiddenList) {
+    hiddenList.replaceChildren();
+    hiddenList.onscroll = hideHomeHiddenTooltip;
+    const hiddenIds = homeEditMode ? normalizeHomeHiddenClient(homeEditHidden) : [];
+    hiddenSection.classList.toggle("hidden", !homeEditMode);
+    if (homeEditMode) {
+      if (!hiddenIds.length) {
+        const empty = document.createElement("div");
+        empty.className = "home-hidden-empty";
+        empty.title = "Ícones removidos aparecem aqui";
+        const emptyIcon = document.createElement("span");
+        emptyIcon.className = "fa";
+        setIcon(emptyIcon, "trash-can");
+        empty.append(emptyIcon);
+        hiddenList.append(empty);
+      } else {
+        const orderMap = normalizeHomeOrderClient(homeEditOrder);
+        const sortedHidden = [...hiddenIds].sort((a, b) => orderMap.indexOf(a) - orderMap.indexOf(b));
+        for (const hiddenId of sortedHidden) {
+          const item = byId[hiddenId];
+          if (!item) continue;
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "home-hidden-chip";
+          chip.setAttribute("aria-label", `Restaurar ${item.label}`);
+          const plus = document.createElement("span");
+          plus.className = "fa home-hidden-plus";
+          setIcon(plus, "plus");
+          const icon = document.createElement("span");
+          icon.className = "fa";
+          icon.style.color = COLORS[item.color] || COLORS.multi;
+          setIcon(icon, item.icon);
+          chip.append(icon, plus);
+          chip.addEventListener("pointerenter", () => showHomeHiddenTooltip(chip, item.label));
+          chip.addEventListener("focus", () => showHomeHiddenTooltip(chip, item.label));
+          chip.addEventListener("pointerleave", hideHomeHiddenTooltip);
+          chip.addEventListener("blur", hideHomeHiddenTooltip);
+          chip.addEventListener("click", () => {
+            hideHomeHiddenTooltip();
+            homeEditHidden = homeEditHidden.filter((id) => id !== item.id);
+            renderMain();
+          });
+          hiddenList.append(chip);
+        }
+      }
+    }
+  }
+
+  card.classList.toggle("home-edit-wide", homeEditMode);
+  viewMain.classList.toggle("home-editing", homeEditMode);
+  viewMain.classList.toggle("scrollable", !homeEditMode && grid.children.length > 6);
+  if (editBar) editBar.classList.toggle("hidden", !homeEditMode);
+  if (homeEditMode) {
+    setHeader("Organizar Início", "multi", { back: true, depth: 2 });
+  } else {
+    setHeader("EasyFiles", "multi", { gear: true, history: true });
+  }
   showView("main");
   fit();
 }
@@ -414,13 +782,6 @@ function openTrail(trail) {
   const node = trail[trail.length - 1];
   const subgroups = node.groups || [];
   const ops = node.operations || [];
-
-  // A group with a single operation and no nested groups goes straight to its file picker.
-  if (!subgroups.length && ops.length === 1) {
-    const parentTrail = trail.length > 2 ? trail.slice(0, -1) : (trail[0].groups.length > 1 ? trail.slice(0, 1) : []);
-    beginOperation(ops[0], parentTrail);
-    return;
-  }
 
   const grid = $("cat-grid");
   grid.innerHTML = "";
@@ -459,14 +820,22 @@ function goBack() {
     exitSignViewer();
   } else if (state.view === "redact-viewer") {
     exitRedactViewer();
+  } else if (state.view === "word-redact-viewer") {
+    exitWordRedactViewer();
+  } else if (state.view === "excel-redact-viewer") {
+    exitExcelRedactViewer();
   } else if (state.view === "crop-viewer") {
     exitCropViewer();
+  } else if (state.view === "image-editor") {
+    exitImageEditor();
   } else if (state.view === "compare-viewer") {
     exitCompareViewer();
   } else if (state.view === "word-viewer") {
     exitWordViewer();
   } else if (state.view === "pdf-viewer") {
     exitPdfViewer();
+  } else if (state.view === "main" && homeEditMode) {
+    cancelHomeReorder();
   } else if (state.view === "form" || state.view === "result") {
     returnTo();
   } else if (state.view === "category") {
@@ -475,10 +844,14 @@ function goBack() {
     } else {
       openTrail(state.trail.slice(0, -1));
     }
+  } else if (state.view === "settings-hub") {
+    renderMain();
   } else if (state.view === "settings") {
     if (warnUnsavedSettings()) return;
-    renderMain();
-  } else if (state.view === "history" || state.view === "about") {
+    openSettingsHub();
+  } else if (state.view === "about") {
+    openSettingsHub();
+  } else if (state.view === "history") {
     renderMain();
   } else if (state.view === "pipeline-hub") {
     renderMain();
@@ -543,14 +916,74 @@ function renderForm(op, paths, fields) {
     renderRedactForm(box, fields);
     return;
   }
+  if (op.id === "word_redact") {
+    renderWordRedactForm(box, fields);
+    return;
+  }
+  if (op.id === "excel_redact") {
+    renderExcelRedactForm(box, fields);
+    return;
+  }
   if (op.id === "crop") {
     renderCropForm(box, fields);
+    return;
+  }
+  if (op.id === "image_crop" || op.id === "image_resize" || op.id === "image_rotate") {
+    renderImageToolForm(op, box, fields);
     return;
   }
 
   for (const field of fields) {
     box.append(buildFieldElement(field));
   }
+}
+
+function buildEntityChecklist(catalogItems, selectedSet, onChange) {
+  const quickActions = document.createElement("div");
+  quickActions.className = "entity-actions";
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "link-btn";
+  allBtn.textContent = "Todos";
+  const noneBtn = document.createElement("button");
+  noneBtn.type = "button";
+  noneBtn.className = "link-btn";
+  noneBtn.textContent = "Limpar";
+  quickActions.append(allBtn, noneBtn);
+
+  const entityList = document.createElement("div");
+  entityList.className = "entity-list";
+  const checkboxes = [];
+  for (const item of catalogItems) {
+    const row = document.createElement("label");
+    row.className = "entity-option";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = selectedSet.has(item.key);
+    cb.addEventListener("change", () => {
+      if (cb.checked) selectedSet.add(item.key);
+      else selectedSet.delete(item.key);
+      onChange();
+    });
+    const text = document.createElement("span");
+    text.textContent = item.label;
+    row.append(cb, text);
+    entityList.append(row);
+    checkboxes.push({ key: item.key, cb });
+  }
+  allBtn.addEventListener("click", () => {
+    for (const { key, cb } of checkboxes) {
+      cb.checked = true;
+      selectedSet.add(key);
+    }
+    onChange();
+  });
+  noneBtn.addEventListener("click", () => {
+    selectedSet.clear();
+    for (const { cb } of checkboxes) cb.checked = false;
+    onChange();
+  });
+  return { quickActions, entityList };
 }
 
 function buildFieldElement(field) {
@@ -592,7 +1025,27 @@ function buildFieldElement(field) {
   }
 
   let control;
-  if (field.kind === "choice" && field.key === "format") {
+  if (field.key === "entities") {
+    const defaults = String(field.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const catalogItems = anonymizeEntities.length
+      ? anonymizeEntities
+      : defaults.map((key) => ({ key, label: key.toUpperCase() }));
+    const selectedSet = new Set(defaults.length ? defaults : catalogItems.map((item) => item.key));
+    control = document.createElement("input");
+    control.type = "hidden";
+    control.dataset.key = field.key;
+    control.value = Array.from(selectedSet).join(",");
+    const { quickActions, entityList } = buildEntityChecklist(catalogItems, selectedSet, () => {
+      control.value = Array.from(selectedSet).join(",");
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    labelRow.classList.add("field-label-split");
+    labelRow.append(quickActions);
+    wrapper.append(control, entityList);
+    return wrapper;
+  }
+
+  if (field.kind === "choice" && (field.key === "format" || field.key === "aspect_ratio")) {
     control = document.createElement("input");
     control.type = "hidden";
     control.value = field.value;
@@ -604,11 +1057,12 @@ function buildFieldElement(field) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "format-chip";
-      btn.textContent = option.toUpperCase();
+      btn.textContent = field.key === "format" ? option.toUpperCase() : option;
       btn.classList.toggle("active", option === field.value);
       btn.addEventListener("click", () => {
         control.value = option;
         for (const other of buttons) other.classList.toggle("active", other === btn);
+        control.dispatchEvent(new Event("change", { bubbles: true }));
       });
       buttons.push(btn);
       chips.append(btn);
@@ -1058,7 +1512,7 @@ function renderSignForm(box, fields) {
   };
 
   box.append(
-    makeSegmented("Modo de assinatura", ["Automática", "Manual"], signState.mode, (mode) => {
+    makeSegmented("Modo de assinatura", ["Automático", "Manual"], signState.mode === "Automática" ? "Automático" : signState.mode, (mode) => {
       signState.mode = mode;
       syncSignForm();
     }),
@@ -1418,7 +1872,7 @@ function renderRedactForm(box, fields) {
   };
 
   box.append(
-    makeSegmented("Modo de anonimização", ["Automática", "Manual"], redactState.mode, (mode) => {
+    makeSegmented("Modo de anonimização", ["Automático", "Manual"], redactState.mode === "Automática" ? "Automático" : redactState.mode, (mode) => {
       redactState.mode = mode;
       syncRedactForm();
     }),
@@ -1430,48 +1884,8 @@ function renderRedactForm(box, fields) {
   labelRow.className = "field-label field-label-split";
   const labelText = document.createElement("span");
   labelText.textContent = "O que anonimizar";
-  const quickActions = document.createElement("div");
-  quickActions.className = "entity-actions";
-  const allBtn = document.createElement("button");
-  allBtn.type = "button";
-  allBtn.className = "link-btn";
-  allBtn.textContent = "Todos";
-  const noneBtn = document.createElement("button");
-  noneBtn.type = "button";
-  noneBtn.className = "link-btn";
-  noneBtn.textContent = "Limpar";
-  quickActions.append(allBtn, noneBtn);
+  const { quickActions, entityList } = buildEntityChecklist(catalogItems, redactState.entities, () => {});
   labelRow.append(labelText, quickActions);
-
-  const entityList = document.createElement("div");
-  entityList.className = "entity-list";
-  const checkboxes = [];
-  for (const item of catalogItems) {
-    const row = document.createElement("label");
-    row.className = "entity-option";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.checked = redactState.entities.has(item.key);
-    cb.addEventListener("change", () => {
-      if (cb.checked) redactState.entities.add(item.key);
-      else redactState.entities.delete(item.key);
-    });
-    const text = document.createElement("span");
-    text.textContent = item.label;
-    row.append(cb, text);
-    entityList.append(row);
-    checkboxes.push({ key: item.key, cb });
-  }
-  allBtn.addEventListener("click", () => {
-    for (const { key, cb } of checkboxes) {
-      cb.checked = true;
-      redactState.entities.add(key);
-    }
-  });
-  noneBtn.addEventListener("click", () => {
-    redactState.entities.clear();
-    for (const { cb } of checkboxes) cb.checked = false;
-  });
 
   entityField.append(labelRow, entityList);
   const pagesField = buildFieldElement(map.pages);
@@ -1504,11 +1918,586 @@ function submitRedactForm() {
     return;
   }
   runOperation({
-    mode: "Automática",
+    mode: "Automático",
     entities: [...redactState.entities].join(","),
     pages: redactState.pages,
     name: redactState.name,
   });
+}
+
+// ----- Word anonymization form & interactive text selection viewer -----
+
+function renderWordRedactForm(box, fields) {
+  const map = Object.fromEntries(fields.map((field) => [field.key, field]));
+  const defaults = (map.entities?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const catalogItems = anonymizeEntities.length
+    ? anonymizeEntities
+    : defaults.map((key) => ({ key, label: key.toUpperCase() }));
+
+  wordRedactState = {
+    mode: map.mode?.value === "Manual" ? "Manual" : "Automático",
+    entities: new Set(defaults.length ? defaults : catalogItems.map((item) => item.key)),
+    name: map.name.value,
+    terms: [],
+    zoom: 1.0,
+  };
+
+  const autoGroup = document.createElement("div");
+  const syncWordRedactForm = () => {
+    const isManual = wordRedactState.mode === "Manual";
+    autoGroup.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir visualizador" : "Executar";
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de anonimização", ["Automático", "Manual"], wordRedactState.mode, (mode) => {
+      wordRedactState.mode = mode;
+      syncWordRedactForm();
+    }),
+  );
+
+  const entityField = document.createElement("div");
+  entityField.className = "field";
+  const labelRow = document.createElement("div");
+  labelRow.className = "field-label field-label-split";
+  const labelText = document.createElement("span");
+  labelText.textContent = "O que anonimizar";
+  const { quickActions, entityList } = buildEntityChecklist(catalogItems, wordRedactState.entities, () => {});
+  labelRow.append(labelText, quickActions);
+  entityField.append(labelRow, entityList);
+  autoGroup.append(entityField);
+
+  const nameField = buildFieldElement(map.name);
+  nameField.querySelector("input").addEventListener("input", (event) => {
+    wordRedactState.name = event.target.value;
+  });
+
+  box.append(autoGroup, nameField);
+  syncWordRedactForm();
+}
+
+function submitWordRedactForm() {
+  $("error").textContent = "";
+  if (!wordRedactState) return;
+  if (!wordRedactState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (wordRedactState.mode === "Manual") {
+    openWordRedactViewer();
+    return;
+  }
+  if (!wordRedactState.entities.size) {
+    $("error").textContent = "Selecione ao menos um tipo de dado para anonimizar.";
+    return;
+  }
+  runOperation({
+    mode: "Automático",
+    entities: [...wordRedactState.entities].join(","),
+    name: wordRedactState.name,
+  });
+}
+
+function applyWordRedactZoom(nextZoom) {
+  if (!wordRedactState) return;
+  wordRedactState.zoom = clampZoom(nextZoom);
+  updateZoomUi("word-redact", wordRedactState.zoom);
+  const frame = $("word-redact-frame");
+  frame.style.width = `${(100 / wordRedactState.zoom).toFixed(4)}%`;
+  frame.style.height = `${(100 / wordRedactState.zoom).toFixed(4)}%`;
+  frame.style.transform = `scale(${wordRedactState.zoom})`;
+}
+
+function renderWordRedactChips() {
+  if (!wordRedactState) return;
+  const terms = wordRedactState.terms;
+  const box = $("word-redact-chips");
+  box.replaceChildren();
+  box.classList.toggle("hidden", !terms.length);
+  $("word-redact-count").textContent = terms.length === 1 ? "1 seleção" : `${terms.length} seleções`;
+  $("word-redact-remove").disabled = !terms.length;
+  $("word-redact-clear").disabled = !terms.length;
+
+  terms.forEach((term, idx) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "word-redact-chip";
+    chip.title = `Remover "${term}"`;
+    const lbl = document.createElement("span");
+    lbl.textContent = term;
+    const x = document.createElement("span");
+    x.textContent = "×";
+    chip.append(lbl, x);
+    chip.addEventListener("click", () => {
+      wordRedactState.terms.splice(idx, 1);
+      renderWordRedactChips();
+      highlightWordRedactFrame();
+    });
+    box.append(chip);
+  });
+}
+
+const REDACT_MARK_CSS = `
+  body { cursor: text; }
+  mark.ef-redact-mark {
+    background: #111216;
+    color: transparent;
+    border: 1.5px solid #E5484D;
+    border-radius: 2px;
+    padding: 0 2px;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(229, 72, 77, 0.22);
+    user-select: none;
+    transition: background 0.12s, color 0.12s;
+  }
+  mark.ef-redact-mark:hover {
+    background: rgba(229, 72, 77, 0.92);
+    color: #fff;
+  }
+  td.ef-redact-cell {
+    background: #111216 !important;
+    color: transparent !important;
+    outline: 1.5px solid #E5484D;
+    outline-offset: -1.5px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.12s, color 0.12s;
+  }
+  td.ef-redact-cell:hover {
+    background: rgba(229, 72, 77, 0.92) !important;
+    color: #fff !important;
+  }
+  td[data-cell] { cursor: pointer; }
+  td[data-cell]:not(.ef-redact-cell):hover {
+    outline: 1px dashed rgba(229, 72, 77, 0.65);
+    outline-offset: -1px;
+  }
+`;
+
+function _escapeRegexTerm(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightDocumentRedactMarks(doc, terms, onRemoveTerm) {
+  if (!doc || !doc.body) return;
+  // Unwrap previous marks cleanly
+  for (const mark of Array.from(doc.querySelectorAll("mark.ef-redact-mark"))) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    parent.replaceChild(doc.createTextNode(mark.textContent || ""), mark);
+    parent.normalize();
+  }
+  if (!terms || !terms.length) return;
+
+  const ordered = [...terms].sort((a, b) => b.length - a.length);
+  const BLOCK_SELECTOR = "p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+  const blocks = Array.from(doc.querySelectorAll(BLOCK_SELECTOR));
+  const containers = blocks.length
+    ? blocks.filter((el) => !el.querySelector(BLOCK_SELECTOR))
+    : [doc.body];
+
+  for (const container of containers) {
+    const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const segments = [];
+    let flat = "";
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.parentElement) continue;
+      if (node.parentElement.closest("style, script, mark.ef-redact-mark")) continue;
+      segments.push({ node, start: flat.length, end: flat.length + node.nodeValue.length });
+      flat += node.nodeValue;
+    }
+    if (!flat) continue;
+
+    const matches = [];
+    for (const term of ordered) {
+      if (!term) continue;
+      let idx = 0;
+      let foundExact = false;
+      while ((idx = flat.indexOf(term, idx)) !== -1) {
+        matches.push([idx, idx + term.length, term]);
+        idx += term.length;
+        foundExact = true;
+      }
+      if (!foundExact) {
+        const parts = term.split(/\s+/).filter(Boolean).map(_escapeRegexTerm);
+        if (parts.length > 1) {
+          const rx = new RegExp(parts.join("\\s+"), "g");
+          let m;
+          while ((m = rx.exec(flat)) !== null) {
+            matches.push([m.index, m.index + m[0].length, term]);
+          }
+        }
+      }
+    }
+    if (!matches.length) continue;
+
+    matches.sort((a, b) => a[0] - b[0] || (b[1] - b[0]) - (a[1] - a[0]));
+    const merged = [];
+    for (const m of matches) {
+      if (!merged.length || m[0] >= merged[merged.length - 1][1]) merged.push(m);
+    }
+
+    // Apply from end to start so earlier node offsets remain valid
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const [mStart, mEnd, term] = merged[i];
+      for (let s = segments.length - 1; s >= 0; s--) {
+        const seg = segments[s];
+        if (seg.end <= mStart || seg.start >= mEnd) continue;
+        const localStart = Math.max(0, mStart - seg.start);
+        const localEnd = Math.min(seg.node.nodeValue.length, mEnd - seg.start);
+        if (localEnd <= localStart) continue;
+        const original = seg.node.nodeValue;
+        const frag = doc.createDocumentFragment();
+        const leadNode = localStart > 0 ? doc.createTextNode(original.slice(0, localStart)) : null;
+        if (leadNode) frag.appendChild(leadNode);
+        const mark = doc.createElement("mark");
+        mark.className = "ef-redact-mark";
+        mark.dataset.term = term;
+        mark.title = "Clique para remover esta anonimização";
+        mark.textContent = original.slice(localStart, localEnd);
+        mark.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onRemoveTerm(term);
+        });
+        frag.appendChild(mark);
+        if (localEnd < original.length) frag.appendChild(doc.createTextNode(original.slice(localEnd)));
+        seg.node.parentNode.replaceChild(frag, seg.node);
+        // Update segment length for any earlier match inside the same text node
+        if (leadNode) {
+          seg.node = leadNode;
+          seg.end = seg.start + localStart;
+        } else {
+          segments.splice(s, 1);
+        }
+      }
+    }
+  }
+}
+
+function highlightWordRedactFrame() {
+  if (!wordRedactState) return;
+  const doc = $("word-redact-frame").contentDocument;
+  highlightDocumentRedactMarks(doc, wordRedactState.terms, (term) => {
+    wordRedactState.terms = wordRedactState.terms.filter((t) => t !== term);
+    renderWordRedactChips();
+    highlightWordRedactFrame();
+  });
+}
+
+async function openWordRedactViewer() {
+  if (!wordRedactState) return;
+  $("error").textContent = "";
+  $("word-redact-error").textContent = "";
+  let preview;
+  try {
+    preview = await api.read_word_html(state.paths[0]);
+  } catch (error) {
+    $("error").textContent = error.message || String(error);
+    return;
+  }
+  wordRedactState.terms = [];
+  wordRedactState.zoom = 1.0;
+
+  const markStyle = `<style>${REDACT_MARK_CSS}</style>`;
+  const html = /<\/head>/i.test(preview.html)
+    ? preview.html.replace(/<\/head>/i, `${markStyle}</head>`)
+    : `${markStyle}${preview.html}`;
+
+  const frame = $("word-redact-frame");
+  frame.onload = () => {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    doc.addEventListener("mouseup", () => {
+      const sel = doc.getSelection();
+      const picked = sel ? sel.toString().trim() : "";
+      if (!picked || picked.length < 2) return;
+      if (!wordRedactState.terms.includes(picked)) {
+        wordRedactState.terms.push(picked);
+        $("word-redact-error").textContent = "";
+        renderWordRedactChips();
+        highlightWordRedactFrame();
+      }
+      sel.removeAllRanges();
+    });
+  };
+  frame.srcdoc = injectViewerTextScale(html);
+
+  renderWordRedactChips();
+  applyWordRedactZoom(1.0);
+  card.classList.add("viewer-mode");
+  const viewerWidth = preview.viewer_width || null;
+  await api.fit_viewer(viewerWidth);
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("word-redact-viewer");
+}
+
+function exitWordRedactViewer() {
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
+}
+
+// ----- Excel anonymizer form + interactive spreadsheet redaction viewer -----
+
+function renderExcelRedactForm(box, fields) {
+  const map = Object.fromEntries(fields.map((field) => [field.key, field]));
+  const defaults = (map.entities?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const catalogItems = anonymizeEntities.length
+    ? anonymizeEntities
+    : defaults.map((key) => ({ key, label: key.toUpperCase() }));
+
+  excelRedactState = {
+    mode: map.mode?.value === "Manual" ? "Manual" : "Automático",
+    entities: new Set(defaults.length ? defaults : catalogItems.map((item) => item.key)),
+    name: map.name.value,
+    selections: [],
+    sheets: [],
+    activeSheetIndex: 0,
+    zoom: 1.0,
+  };
+
+  const autoGroup = document.createElement("div");
+  const syncExcelRedactForm = () => {
+    const isManual = excelRedactState.mode === "Manual";
+    autoGroup.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir visualizador" : "Executar";
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de anonimização", ["Automático", "Manual"], excelRedactState.mode, (mode) => {
+      excelRedactState.mode = mode;
+      syncExcelRedactForm();
+    }),
+  );
+
+  const entityField = document.createElement("div");
+  entityField.className = "field";
+  const labelRow = document.createElement("div");
+  labelRow.className = "field-label field-label-split";
+  const labelText = document.createElement("span");
+  labelText.textContent = "Dados a anonimizar";
+  const { quickActions, entityList } = buildEntityChecklist(catalogItems, excelRedactState.entities, () => {});
+  labelRow.append(labelText, quickActions);
+  entityField.append(labelRow, entityList);
+  autoGroup.append(entityField);
+
+  const nameField = buildFieldElement(map.name);
+  nameField.querySelector("input").addEventListener("input", (event) => {
+    excelRedactState.name = event.target.value;
+  });
+
+  box.append(autoGroup, nameField);
+  syncExcelRedactForm();
+}
+
+function submitExcelRedactForm() {
+  $("error").textContent = "";
+  if (!excelRedactState) return;
+  if (!excelRedactState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (excelRedactState.mode === "Manual") {
+    openExcelRedactViewer();
+    return;
+  }
+  if (!excelRedactState.entities.size) {
+    $("error").textContent = "Selecione ao menos um tipo de dado para anonimizar.";
+    return;
+  }
+  runOperation({
+    mode: "Automático",
+    entities: [...excelRedactState.entities].join(","),
+    name: excelRedactState.name,
+  });
+}
+
+function applyExcelRedactZoom(nextZoom) {
+  if (!excelRedactState) return;
+  excelRedactState.zoom = clampZoom(nextZoom);
+  updateZoomUi("excel-redact", excelRedactState.zoom);
+  const frame = $("excel-redact-frame");
+  frame.style.width = `${(100 / excelRedactState.zoom).toFixed(4)}%`;
+  frame.style.height = `${(100 / excelRedactState.zoom).toFixed(4)}%`;
+  frame.style.transform = `scale(${excelRedactState.zoom})`;
+}
+
+function renderExcelRedactChips() {
+  if (!excelRedactState) return;
+  const items = excelRedactState.selections;
+  const box = $("excel-redact-chips");
+  box.replaceChildren();
+  box.classList.toggle("hidden", !items.length);
+  $("excel-redact-count").textContent = items.length === 1 ? "1 seleção" : `${items.length} seleções`;
+  $("excel-redact-remove").disabled = !items.length;
+  $("excel-redact-clear").disabled = !items.length;
+  items.forEach((sel, idx) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "word-redact-chip";
+    chip.title = "Clique para remover";
+    const label = document.createElement("span");
+    label.textContent = sel.kind === "cell"
+      ? `${sel.sheet}!${sel.cell}`
+      : sel.text;
+    const x = document.createElement("span");
+    x.textContent = "×";
+    chip.append(label, x);
+    chip.addEventListener("click", () => {
+      excelRedactState.selections.splice(idx, 1);
+      renderExcelRedactChips();
+      highlightExcelRedactFrame();
+    });
+    box.append(chip);
+  });
+}
+
+function highlightExcelRedactFrame() {
+  if (!excelRedactState) return;
+  const doc = $("excel-redact-frame").contentDocument;
+  if (!doc || !doc.body) return;
+  const sheet = excelRedactState.sheets[excelRedactState.activeSheetIndex];
+  const sheetName = sheet ? (sheet.title || sheet.name || "") : "";
+
+  for (const td of Array.from(doc.querySelectorAll("td.ef-redact-cell"))) {
+    td.classList.remove("ef-redact-cell");
+    td.removeAttribute("title");
+  }
+
+  const textTerms = [];
+  for (const sel of excelRedactState.selections) {
+    if (sel.kind === "cell" && sel.sheet === sheetName) {
+      const td = doc.querySelector(`td[data-cell="${sel.cell}"]`);
+      if (td) {
+        td.classList.add("ef-redact-cell");
+        td.title = "Clique para remover esta anonimização";
+      }
+    } else if (sel.kind === "text" && sel.text) {
+      textTerms.push(sel.text);
+    }
+  }
+
+  highlightDocumentRedactMarks(doc, textTerms, (term) => {
+    excelRedactState.selections = excelRedactState.selections.filter(
+      (s) => !(s.kind === "text" && s.text === term),
+    );
+    renderExcelRedactChips();
+    highlightExcelRedactFrame();
+  });
+}
+
+function selectExcelRedactSheet(index) {
+  if (!excelRedactState || !excelRedactState.sheets.length) return;
+  const clamped = Math.max(0, Math.min(excelRedactState.sheets.length - 1, index));
+  excelRedactState.activeSheetIndex = clamped;
+  const sheet = excelRedactState.sheets[clamped];
+  const markStyle = `<style>${REDACT_MARK_CSS}</style>`;
+  const html = /<\/head>/i.test(sheet.html)
+    ? sheet.html.replace(/<\/head>/i, `${markStyle}</head>`)
+    : `${markStyle}${sheet.html}`;
+
+  const frame = $("excel-redact-frame");
+  frame.onload = () => {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    highlightExcelRedactFrame();
+
+    doc.addEventListener("mouseup", () => {
+      const sel = doc.getSelection();
+      const picked = sel ? sel.toString().trim() : "";
+      if (picked && picked.length >= 2) {
+        const exists = excelRedactState.selections.some((s) => s.kind === "text" && s.text === picked);
+        if (!exists) {
+          excelRedactState.selections.push({ kind: "text", text: picked });
+          $("excel-redact-error").textContent = "";
+          renderExcelRedactChips();
+          highlightExcelRedactFrame();
+        }
+        sel.removeAllRanges();
+      }
+    });
+
+    doc.addEventListener("click", (event) => {
+      const sel = doc.getSelection();
+      if (sel && sel.toString().trim().length >= 2) return;
+      if (event.target.closest("mark.ef-redact-mark")) return;
+      const td = event.target.closest("td[data-cell]");
+      if (!td) return;
+      const coord = td.dataset.cell;
+      const sheetName = sheet.title || sheet.name || "";
+      const existingIdx = excelRedactState.selections.findIndex(
+        (s) => s.kind === "cell" && s.sheet === sheetName && s.cell === coord,
+      );
+      if (existingIdx >= 0) {
+        excelRedactState.selections.splice(existingIdx, 1);
+      } else {
+        if (!td.textContent.trim()) return;
+        excelRedactState.selections.push({ kind: "cell", sheet: sheetName, cell: coord });
+        $("excel-redact-error").textContent = "";
+      }
+      renderExcelRedactChips();
+      highlightExcelRedactFrame();
+    });
+  };
+  frame.srcdoc = injectViewerTextScale(html);
+
+  const bar = $("excel-redact-sheet-bar");
+  for (const btn of bar.querySelectorAll(".xlsx-sheet-tab")) {
+    const active = Number(btn.dataset.sheetIndex) === clamped;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+}
+
+async function openExcelRedactViewer() {
+  if (!excelRedactState) return;
+  $("error").textContent = "";
+  $("excel-redact-error").textContent = "";
+  let preview;
+  try {
+    preview = await api.read_excel_html(state.paths[0]);
+  } catch (error) {
+    $("error").textContent = error.message || String(error);
+    return;
+  }
+  excelRedactState.sheets = preview.sheets || [];
+  excelRedactState.activeSheetIndex = 0;
+  excelRedactState.selections = [];
+  excelRedactState.zoom = 1.0;
+
+  const bar = $("excel-redact-sheet-bar");
+  bar.replaceChildren();
+  excelRedactState.sheets.forEach((sheet, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "xlsx-sheet-tab";
+    btn.dataset.sheetIndex = String(idx);
+    btn.setAttribute("role", "tab");
+    btn.textContent = sheet.title || sheet.name || `Aba ${idx + 1}`;
+    btn.addEventListener("click", () => selectExcelRedactSheet(idx));
+    bar.append(btn);
+  });
+  bar.classList.toggle("hidden", excelRedactState.sheets.length <= 1);
+
+  selectExcelRedactSheet(0);
+  renderExcelRedactChips();
+  applyExcelRedactZoom(1.0);
+  card.classList.add("viewer-mode");
+  const viewerWidth = preview.viewer_width || null;
+  await api.fit_viewer(viewerWidth);
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("excel-redact-viewer");
+}
+
+function exitExcelRedactViewer() {
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
 }
 
 function setRedactTool(tool) {
@@ -2018,6 +3007,490 @@ function updateCropBoxFromDrag(dir, startBox, dx, dy) {
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
+// ----- interactive image editor (crop + rotate/flip + resize preview) -----
+
+const IMAGE_CROP_RATIOS = {
+  free: null,
+  "1:1": 1,
+  "4:3": 4 / 3,
+  "16:9": 16 / 9,
+  "3:4": 3 / 4,
+  "9:16": 9 / 16,
+};
+
+function defaultImageCropBox(enabled = true) {
+  return enabled
+    ? { x: 0.08, y: 0.08, width: 0.84, height: 0.84 }
+    : { x: 0, y: 0, width: 1, height: 1 };
+}
+
+function renderImageToolForm(op, box, fields) {
+  const map = Object.fromEntries(fields.map((field) => [field.key, field]));
+  imageEditState = {
+    opId: op.id,
+    mode: "Manual",
+    index: 0,
+    zoom: 1.0,
+    cropEnabled: op.id === "image_crop",
+    previewResult: false,
+    cropRatio: "free",
+    cropBox: defaultImageCropBox(op.id === "image_crop"),
+    rotateDeg: op.id === "image_rotate" ? 90 : 0,
+    flipH: false,
+    flipV: false,
+    width: map.width?.value || "",
+    height: map.height?.value || "",
+    keepAspect: (map.keep_aspect?.value || "Sim") !== "Não",
+    transform: map.transform?.value || "90° horário",
+    margins: map.margins?.value || "10, 10, 10, 10",
+    aspectRatio: map.aspect_ratio?.value || "Livre",
+    name: map.name.value,
+    loaded: {},
+  };
+
+  const autoGroup = document.createElement("div");
+  const builtAuto = [];
+  for (const field of fields) {
+    if (field.key === "name") continue;
+    const el = buildFieldElement(field);
+    autoGroup.append(el);
+    builtAuto.push([field.key, el]);
+  }
+  const nameField = buildFieldElement(map.name);
+
+  const syncAutoValues = () => {
+    for (const [key, el] of builtAuto) {
+      const ctrl = el.querySelector(`[data-key="${key}"]`);
+      if (!ctrl) continue;
+      if (key === "keep_aspect") imageEditState.keepAspect = ctrl.value !== "Não";
+      else if (key === "aspect_ratio") imageEditState.aspectRatio = ctrl.value || "Livre";
+      else imageEditState[key] = ctrl.value;
+    }
+    const nameInp = nameField.querySelector("input");
+    if (nameInp) imageEditState.name = nameInp.value;
+  };
+  imageEditState.syncInputs = syncAutoValues;
+
+  for (const [key, el] of builtAuto) {
+    const ctrl = el.querySelector(`[data-key="${key}"]`);
+    if (ctrl) ctrl.addEventListener("input", syncAutoValues);
+    if (ctrl) ctrl.addEventListener("change", syncAutoValues);
+  }
+
+  const syncImageMode = () => {
+    const isManual = imageEditState.mode === "Manual";
+    autoGroup.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir visualizador" : "Executar";
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de edição", ["Automático", "Manual"], imageEditState.mode, (mode) => {
+      imageEditState.mode = mode;
+      syncImageMode();
+    }),
+    autoGroup,
+    nameField,
+  );
+  syncImageMode();
+}
+
+function submitImageToolForm() {
+  $("error").textContent = "";
+  if (!imageEditState) return;
+  if (imageEditState.syncInputs) imageEditState.syncInputs();
+  if (!imageEditState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (imageEditState.mode === "Manual") {
+    if (imageEditState.opId === "image_rotate") {
+      const t = imageEditState.transform || "90° horário";
+      imageEditState.rotateDeg = t === "90° horário" ? 90 : t === "90° anti-horário" ? 270 : t === "180°" ? 180 : 0;
+      imageEditState.flipH = t === "Espelhar horizontal";
+      imageEditState.flipV = t === "Espelhar vertical";
+    }
+    if (imageEditState.opId === "image_resize" && imageEditState.aspectRatio && imageEditState.aspectRatio !== "Livre") {
+      if (Object.hasOwn(IMAGE_CROP_RATIOS, imageEditState.aspectRatio)) {
+        imageEditState.cropRatio = imageEditState.aspectRatio;
+        imageEditState.cropEnabled = true;
+      }
+    }
+    openImageEditor();
+    return;
+  }
+  const values = { name: imageEditState.name };
+  if (imageEditState.opId === "image_crop") {
+    if (!String(imageEditState.margins || "").trim()) {
+      $("error").textContent = "Informe as margens de corte em %.";
+      return;
+    }
+    values.margins = imageEditState.margins;
+  } else if (imageEditState.opId === "image_resize") {
+    values.aspect_ratio = imageEditState.aspectRatio || "Livre";
+    values.width = imageEditState.width || "";
+    values.height = imageEditState.height || "";
+    values.keep_aspect = imageEditState.keepAspect ? "Sim" : "Não";
+  } else if (imageEditState.opId === "image_rotate") {
+    values.transform = imageEditState.transform || "90° horário";
+  }
+  runOperation(values);
+}
+
+function currentImageTotalAngle() {
+  if (!imageEditState) return 0;
+  return (((Number(imageEditState.rotateDeg) || 0) % 360) + 360) % 360;
+}
+
+function currentRotatedImageDims(meta) {
+  const natW = Math.max(1, meta?.width || 1);
+  const natH = Math.max(1, meta?.height || 1);
+  const deg = currentImageTotalAngle();
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  return {
+    origW: natW,
+    origH: natH,
+    rotW: Math.max(1, Math.round(natW * c + natH * s)),
+    rotH: Math.max(1, Math.round(natW * s + natH * c)),
+  };
+}
+
+function currentCroppedImageDims(meta) {
+  const { origW, origH, rotW, rotH } = currentRotatedImageDims(meta);
+  const box = imageEditState?.cropEnabled ? imageEditState.cropBox : { x: 0, y: 0, width: 1, height: 1 };
+  const cropW = Math.max(1, Math.round(box.width * rotW));
+  const cropH = Math.max(1, Math.round(box.height * rotH));
+  const reqW = parseInt(String(imageEditState?.width || ""), 10) || 0;
+  const reqH = parseInt(String(imageEditState?.height || ""), 10) || 0;
+  let outW = cropW;
+  let outH = cropH;
+  if (reqW > 0 && reqH > 0) {
+    if (imageEditState?.keepAspect) {
+      const scale = Math.min(reqW / cropW, reqH / cropH);
+      outW = Math.max(1, Math.round(cropW * scale));
+      outH = Math.max(1, Math.round(cropH * scale));
+    } else {
+      outW = reqW;
+      outH = reqH;
+    }
+  } else if (reqW > 0) {
+    outW = reqW;
+    outH = Math.max(1, Math.round(cropH * (reqW / cropW)));
+  } else if (reqH > 0) {
+    outH = reqH;
+    outW = Math.max(1, Math.round(cropW * (reqH / cropH)));
+  }
+  return { origW, origH, rotW, rotH, cropW, cropH, outW, outH };
+}
+
+function applyImageCropAspectBox(ratioKey, rotW, rotH) {
+  if (!imageEditState) return;
+  imageEditState.cropRatio = ratioKey;
+  for (const btn of document.querySelectorAll(".img-ratio-btn")) {
+    btn.classList.toggle("active", btn.dataset.ratio === ratioKey);
+  }
+  const ratio = IMAGE_CROP_RATIOS[ratioKey];
+  if (!ratio || !rotW || !rotH) return;
+  const box = imageEditState.cropBox;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const targetNormRatio = ratio * (rotH / rotW);
+  let w = box.width;
+  let h = w / targetNormRatio;
+  if (h > 0.92) {
+    h = 0.92;
+    w = h * targetNormRatio;
+  }
+  if (w > 0.92) {
+    w = 0.92;
+    h = w / targetNormRatio;
+  }
+  const nx = Math.max(0, Math.min(1 - w, cx - w / 2));
+  const ny = Math.max(0, Math.min(1 - h, cy - h / 2));
+  imageEditState.cropBox = { x: nx, y: ny, width: w, height: h };
+}
+
+function updateImageBoxWithAspect(dir, startBox, dx, dy, rotW, rotH, ratioKey) {
+  const ratio = IMAGE_CROP_RATIOS[ratioKey];
+  if (!ratio || dir === "move") {
+    return updateCropBoxFromDrag(dir, startBox, dx, dy);
+  }
+  const normRatio = ratio * (rotH / Math.max(1, rotW));
+  const MIN = 0.05;
+  let x0 = startBox.x;
+  let y0 = startBox.y;
+  let x1 = startBox.x + startBox.width;
+  let y1 = startBox.y + startBox.height;
+
+  if (dir === "e" || dir === "w") {
+    if (dir === "w") x0 = Math.max(0, Math.min(x1 - MIN, startBox.x + dx));
+    else x1 = Math.min(1, Math.max(x0 + MIN, startBox.x + startBox.width + dx));
+    const w = x1 - x0;
+    const h = Math.min(1, Math.max(MIN, w / normRatio));
+    const cy = (y0 + y1) / 2;
+    y0 = Math.max(0, Math.min(1 - h, cy - h / 2));
+    y1 = y0 + h;
+    const actualW = Math.min(w, (y1 - y0) * normRatio);
+    if (dir === "w") x0 = x1 - actualW;
+    else x1 = x0 + actualW;
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  }
+  if (dir === "n" || dir === "s") {
+    if (dir === "n") y0 = Math.max(0, Math.min(y1 - MIN, startBox.y + dy));
+    else y1 = Math.min(1, Math.max(y0 + MIN, startBox.y + startBox.height + dy));
+    const h = y1 - y0;
+    const w = Math.min(1, Math.max(MIN, h * normRatio));
+    const cx = (x0 + x1) / 2;
+    x0 = Math.max(0, Math.min(1 - w, cx - w / 2));
+    x1 = x0 + w;
+    const actualH = Math.min(h, (x1 - x0) / normRatio);
+    if (dir === "n") y0 = y1 - actualH;
+    else y1 = y0 + actualH;
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  }
+  // Corner drag: anchor opposite corner
+  const anchorX = dir.includes("w") ? startBox.x + startBox.width : startBox.x;
+  const anchorY = dir.includes("n") ? startBox.y + startBox.height : startBox.y;
+  const rawW = dir.includes("w") ? anchorX - (startBox.x + dx) : (startBox.x + startBox.width + dx) - anchorX;
+  const rawH = dir.includes("n") ? anchorY - (startBox.y + dy) : (startBox.y + startBox.height + dy) - anchorY;
+  const maxW = dir.includes("w") ? anchorX : 1 - anchorX;
+  const maxH = dir.includes("n") ? anchorY : 1 - anchorY;
+  let w = Math.max(MIN, Math.min(maxW, Math.max(rawW, rawH * normRatio)));
+  let h = w / normRatio;
+  if (h > maxH) {
+    h = maxH;
+    w = h * normRatio;
+  }
+  return {
+    x: dir.includes("w") ? anchorX - w : anchorX,
+    y: dir.includes("n") ? anchorY - h : anchorY,
+    width: w,
+    height: h,
+  };
+}
+
+function syncImageEditorToolbarUi() {
+  if (!imageEditState) return;
+  $("img-edit-crop-toggle").classList.toggle("active", Boolean(imageEditState.cropEnabled));
+  $("img-edit-preview-toggle").classList.toggle("active", Boolean(imageEditState.previewResult));
+  $("img-edit-flip-h").classList.toggle("active", Boolean(imageEditState.flipH));
+  $("img-edit-flip-v").classList.toggle("active", Boolean(imageEditState.flipV));
+  $("img-edit-aspect-lock").classList.toggle("active", Boolean(imageEditState.keepAspect));
+  $("img-edit-aspect-lock").setAttribute("aria-pressed", String(Boolean(imageEditState.keepAspect)));
+  $("img-edit-aspect-lock").title = imageEditState.keepAspect ? "Manter proporção (ligado)" : "Proporção livre (desligado)";
+  setIcon($("img-edit-aspect-icon"), imageEditState.keepAspect ? "link" : "unlink");
+  const deg = Math.round(Number(imageEditState.rotateDeg) || 0);
+  $("img-edit-angle").value = String(deg);
+  $("img-edit-angle-val").textContent = `${deg}°`;
+  for (const btn of document.querySelectorAll(".img-ratio-btn")) {
+    btn.classList.toggle("active", btn.dataset.ratio === (imageEditState.cropRatio || "free"));
+  }
+}
+
+function renderImageEditorCanvasAndOverlay() {
+  if (!imageEditState) return;
+  const path = state.paths[imageEditState.index];
+  const meta = imageEditState.loaded[path];
+  if (!meta) return;
+
+  const dims = currentCroppedImageDims(meta);
+  const stage = $("img-edit-stage");
+  const page = $("img-edit-page");
+  const canvas = $("img-edit-canvas");
+  const layer = $("img-edit-overlays");
+
+  const zoom = imageEditState.zoom || 1;
+  const isResultPreview = Boolean(imageEditState.previewResult);
+  const displayW = isResultPreview ? dims.outW : dims.rotW;
+  const displayH = isResultPreview ? dims.outH : dims.rotH;
+
+  const availW = Math.max(240, stage.clientWidth - 20);
+  const availH = Math.max(200, stage.clientHeight - 20);
+  const baseScale = Math.min(availW / displayW, availH / displayH);
+  const cssW = Math.max(60, Math.round(displayW * baseScale * zoom));
+  const cssH = Math.max(60, Math.round(displayH * baseScale * zoom));
+
+  page.style.width = `${cssW}px`;
+  page.style.height = `${cssH}px`;
+  page.classList.toggle("crop-inactive", isResultPreview || !imageEditState.cropEnabled);
+
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.max(1, Math.round(cssW * dpr));
+  canvas.height = Math.max(1, Math.round(cssH * dpr));
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Offscreen rotated canvas guarantees WYSIWYG crop & aspect-preview rendering
+  const rotCanvas = document.createElement("canvas");
+  const previewScale = Math.min(1, 1400 / Math.max(dims.rotW, dims.rotH));
+  rotCanvas.width = Math.max(1, Math.round(dims.rotW * previewScale));
+  rotCanvas.height = Math.max(1, Math.round(dims.rotH * previewScale));
+  const rctx = rotCanvas.getContext("2d");
+  rctx.save();
+  rctx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
+  rctx.rotate((currentImageTotalAngle() * Math.PI) / 180);
+  rctx.scale(imageEditState.flipH ? -1 : 1, imageEditState.flipV ? -1 : 1);
+  const drawW = dims.origW * previewScale;
+  const drawH = dims.origH * previewScale;
+  rctx.drawImage(meta.img, -drawW / 2, -drawH / 2, drawW, drawH);
+  rctx.restore();
+
+  if (isResultPreview) {
+    const box = imageEditState.cropEnabled ? imageEditState.cropBox : { x: 0, y: 0, width: 1, height: 1 };
+    const sx = box.x * rotCanvas.width;
+    const sy = box.y * rotCanvas.height;
+    const sw = Math.max(1, box.width * rotCanvas.width);
+    const sh = Math.max(1, box.height * rotCanvas.height);
+    ctx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  } else {
+    ctx.drawImage(rotCanvas, 0, 0, canvas.width, canvas.height);
+  }
+
+  layer.replaceChildren();
+  if (!isResultPreview && imageEditState.cropEnabled) {
+    const box = imageEditState.cropBox;
+    const el = document.createElement("div");
+    el.className = "crop-box";
+    el.style.left = `${box.x * 100}%`;
+    el.style.top = `${box.y * 100}%`;
+    el.style.width = `${box.width * 100}%`;
+    el.style.height = `${box.height * 100}%`;
+    for (const edge of ["n", "s", "w", "e"]) {
+      const bar = document.createElement("span");
+      bar.className = `crop-edge ${edge}`;
+      bar.dataset.dir = edge;
+      el.append(bar);
+    }
+    for (const corner of ["nw", "ne", "sw", "se"]) {
+      const handle = document.createElement("span");
+      handle.className = `crop-handle ${corner}`;
+      handle.dataset.dir = corner;
+      el.append(handle);
+    }
+    layer.append(el);
+  }
+
+  $("img-edit-dims").textContent =
+    `Orig: ${dims.origW}×${dims.origH} • Corte: ${dims.cropW}×${dims.cropH} • Saída: ${dims.outW}×${dims.outH} px`;
+  syncImageEditorToolbarUi();
+}
+
+function setImageEditorZoom(nextZoom) {
+  if (!imageEditState) return;
+  imageEditState.zoom = clampZoom(nextZoom);
+  updateZoomUi("img-edit", imageEditState.zoom);
+  renderImageEditorCanvasAndOverlay();
+}
+
+async function loadImageEditorPreview(index) {
+  if (!imageEditState) return;
+  const count = state.paths.length;
+  const clamped = Math.max(0, Math.min(count - 1, index));
+  imageEditState.index = clamped;
+  const path = state.paths[clamped];
+
+  $("img-edit-nav").classList.toggle("hidden", count <= 1);
+  $("img-edit-prev").disabled = clamped <= 0;
+  $("img-edit-next").disabled = clamped >= count - 1;
+  $("img-edit-file-label").textContent = `${clamped + 1} / ${count}`;
+
+  if (!imageEditState.loaded[path]) {
+    const data = await api.image_preview(path, 1400);
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = data.src;
+    });
+    imageEditState.loaded[path] = { img, width: data.width, height: data.height, name: data.name };
+  }
+  if (imageEditState.cropEnabled && imageEditState.cropRatio && imageEditState.cropRatio !== "free") {
+    const { rotW, rotH } = currentRotatedImageDims(imageEditState.loaded[path]);
+    applyImageCropAspectBox(imageEditState.cropRatio, rotW, rotH);
+  }
+  renderImageEditorCanvasAndOverlay();
+}
+
+async function openImageEditor() {
+  if (!imageEditState) return;
+  $("error").textContent = "";
+  $("img-edit-error").textContent = "";
+  imageEditState.zoom = 1.0;
+  updateZoomUi("img-edit", 1.0);
+  $("img-edit-width").value = imageEditState.width || "";
+  $("img-edit-height").value = imageEditState.height || "";
+
+  const applyLabel =
+    imageEditState.opId === "image_crop" ? "Cortar imagem"
+    : imageEditState.opId === "image_resize" ? "Redimensionar"
+    : "Aplicar rotação";
+  $("img-edit-apply").textContent = applyLabel;
+
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(null);
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("image-editor");
+  try {
+    await loadImageEditorPreview(0);
+  } catch (error) {
+    $("img-edit-error").textContent = error.message || String(error);
+  }
+}
+
+function exitImageEditor() {
+  imageEditDrag = null;
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
+}
+
+function submitImageEditorResult() {
+  if (!imageEditState) return;
+  const deg = currentImageTotalAngle();
+  const values = {
+    name: imageEditState.name,
+    width: String(imageEditState.width || "").trim(),
+    height: String(imageEditState.height || "").trim(),
+    keep_aspect: imageEditState.keepAspect ? "Sim" : "Não",
+    rotate_deg: String(deg),
+    flip_h: imageEditState.flipH ? "Sim" : "Não",
+    flip_v: imageEditState.flipV ? "Sim" : "Não",
+    crop_box: imageEditState.cropEnabled ? JSON.stringify(imageEditState.cropBox) : "",
+  };
+  if (
+    imageEditState.opId === "image_resize"
+    && !values.width && !values.height && !values.crop_box
+    && Math.abs(deg) < 1e-3 && !imageEditState.flipH && !imageEditState.flipV
+  ) {
+    $("img-edit-error").textContent = "Defina largura, altura, corte ou rotação antes de aplicar.";
+    return;
+  }
+  if (
+    imageEditState.opId === "image_crop"
+    && !values.crop_box && !values.width && !values.height
+    && Math.abs(deg) < 1e-3 && !imageEditState.flipH && !imageEditState.flipV
+  ) {
+    $("img-edit-error").textContent = "Ajuste a área de corte, rotação ou tamanho antes de aplicar.";
+    return;
+  }
+  card.classList.remove("viewer-mode");
+  runOperation(values);
+}
+
+function injectViewerTextScale(rawHtml) {
+  const scale = Number(document.documentElement.style.getPropertyValue("--text-scale")) || 1;
+  if (Math.abs(scale - 1) < 0.01) return rawHtml;
+  const styleTag = `<style data-ef-text-scale>body { zoom: ${scale.toFixed(3)}; }</style>`;
+  if (/<\/head>/i.test(rawHtml)) return rawHtml.replace(/<\/head>/i, `${styleTag}</head>`);
+  return `${styleTag}${rawHtml}`;
+}
+
 function styledCompareHtml(rawHtml) {
   const theme = `<style>
     html, body { margin: 0; padding: 10px; background: #15161A; color: #F2F2F4; font: 12px/1.45 "Consolas", "Segoe UI", monospace; }
@@ -2033,7 +3506,8 @@ function styledCompareHtml(rawHtml) {
     table[summary="Legends"] { margin-top: 12px; width: auto; font-family: "Segoe UI", sans-serif; font-size: 11px; color: #9A9CA6; }
     table[summary="Legends"] td, table[summary="Legends"] th { border-color: #2A2C34; padding: 3px 8px; }
   </style>`;
-  return /<\/head>/i.test(rawHtml) ? rawHtml.replace(/<\/head>/i, `${theme}</head>`) : `${theme}${rawHtml}`;
+  const themed = /<\/head>/i.test(rawHtml) ? rawHtml.replace(/<\/head>/i, `${theme}</head>`) : `${theme}${rawHtml}`;
+  return injectViewerTextScale(themed);
 }
 
 function applyCompareZoom(nextZoom) {
@@ -2101,12 +3575,17 @@ async function presentWordFrame({
   viewerWidth = null,
   htmlMode = false,
   showMdTabs = false,
+  tabLabels = ["Visual", "Código"],
+  showXlsxTabs = false,
 }) {
   wordReturnView = returnView;
   $("md-mode-tabs").classList.toggle("hidden", !showMdTabs);
+  $("md-tab-preview").textContent = tabLabels[0] || "Visual";
+  $("md-tab-code").textContent = tabLabels[1] || "Código";
+  $("xlsx-sheet-bar").classList.toggle("hidden", !showXlsxTabs);
   const frame = $("word-frame");
   frame.classList.toggle("html-mode", htmlMode);
-  if (srcdoc !== undefined) frame.srcdoc = srcdoc;
+  if (srcdoc !== undefined) frame.srcdoc = injectViewerTextScale(srcdoc);
   $("word-page-label").textContent = pageLabel;
   applyWordZoom(1.0);
   card.classList.add("viewer-mode");
@@ -2118,6 +3597,7 @@ async function presentWordFrame({
 async function openWordViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const preview = targetPath ? await api.read_word_html(targetPath) : await api.read_word_html();
   mdPreviewData = null;
+  xlsxPreviewData = null;
   const count = preview.page_count || 1;
   await presentWordFrame({
     srcdoc: preview.html,
@@ -2132,6 +3612,7 @@ async function openWordViewer(targetPath = null, returnView = "result", title = 
 async function openPowerPointViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const preview = targetPath ? await api.read_powerpoint_html(targetPath) : await api.read_powerpoint_html();
   mdPreviewData = null;
+  xlsxPreviewData = null;
   const count = preview.page_count || 1;
   await presentWordFrame({
     srcdoc: preview.html,
@@ -2141,6 +3622,58 @@ async function openPowerPointViewer(targetPath = null, returnView = "result", ti
     returnView,
     viewerWidth: preview.viewer_width,
   });
+}
+
+function selectExcelSheet(index) {
+  if (!xlsxPreviewData || !xlsxPreviewData.sheets || !xlsxPreviewData.sheets.length) return;
+  const clamped = Math.max(0, Math.min(xlsxPreviewData.sheets.length - 1, index));
+  xlsxPreviewData.activeIndex = clamped;
+  const sheet = xlsxPreviewData.sheets[clamped];
+  $("word-frame").srcdoc = injectViewerTextScale(sheet.html);
+  const count = xlsxPreviewData.sheets.length;
+  const dims = sheet.rows_count && sheet.cols_count
+    ? `${sheet.rows_count} linhas × ${sheet.cols_count} col.`
+    : "planilha vazia";
+  $("word-page-label").textContent = count > 1
+    ? `Aba ${clamped + 1} / ${count} • ${dims}`
+    : `${dims}`;
+  const bar = $("xlsx-sheet-bar");
+  for (const btn of bar.querySelectorAll(".xlsx-sheet-tab")) {
+    const active = Number(btn.dataset.sheetIndex) === clamped;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+}
+
+async function openExcelViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const preview = targetPath ? await api.read_excel_html(targetPath) : await api.read_excel_html();
+  mdPreviewData = null;
+  xlsxPreviewData = {
+    sheets: preview.sheets || [],
+    activeIndex: 0,
+  };
+  const bar = $("xlsx-sheet-bar");
+  bar.replaceChildren();
+  xlsxPreviewData.sheets.forEach((sheet, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "xlsx-sheet-tab";
+    btn.dataset.sheetIndex = String(idx);
+    btn.setAttribute("role", "tab");
+    btn.textContent = sheet.title || `Planilha ${idx + 1}`;
+    btn.title = sheet.title || `Planilha ${idx + 1}`;
+    btn.addEventListener("click", () => selectExcelSheet(idx));
+    bar.append(btn);
+  });
+  await presentWordFrame({
+    pageLabel: preview.name || "Excel",
+    title: title || preview.name || (state.op ? state.op.label : "Excel"),
+    accent: color || (state.op ? state.op.color : "excel"),
+    returnView,
+    viewerWidth: preview.viewer_width,
+    showXlsxTabs: true,
+  });
+  selectExcelSheet(0);
 }
 
 function styledPlainHtml(rawHtml) {
@@ -2157,6 +3690,7 @@ function styledPlainHtml(rawHtml) {
 async function openHtmlViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const html = targetPath ? await api.read_result_html(targetPath) : await api.read_result_html();
   mdPreviewData = null;
+  xlsxPreviewData = null;
   await presentWordFrame({
     srcdoc: styledPlainHtml(html),
     pageLabel: "Página HTML",
@@ -2172,11 +3706,12 @@ function setMarkdownTab(tab) {
   const isCode = tab === "code";
   $("md-tab-preview").classList.toggle("active", !isCode);
   $("md-tab-code").classList.toggle("active", isCode);
-  $("word-frame").srcdoc = isCode ? mdPreviewData.code_html : mdPreviewData.html;
+  $("word-frame").srcdoc = injectViewerTextScale(isCode ? mdPreviewData.code_html : mdPreviewData.html);
 }
 
 async function openMarkdownViewer(targetPath = null, returnView = "result", title = null, color = null) {
   const preview = targetPath ? await api.read_markdown_html(targetPath) : await api.read_markdown_html();
+  xlsxPreviewData = null;
   mdPreviewData = { html: preview.html, code_html: preview.code_html || preview.html };
   setMarkdownTab("preview");
   await presentWordFrame({
@@ -2186,10 +3721,34 @@ async function openMarkdownViewer(targetPath = null, returnView = "result", titl
     returnView,
     viewerWidth: preview.viewer_width,
     showMdTabs: true,
+    tabLabels: ["Visual", "Código"],
+  });
+}
+
+async function openTextViewer(targetPath = null, returnView = "result", title = null, color = null) {
+  const preview = targetPath ? await api.read_text_html(targetPath) : await api.read_text_html();
+  xlsxPreviewData = null;
+  const hasTabs = Boolean(preview.has_tabs);
+  mdPreviewData = { html: preview.html, code_html: preview.code_html || preview.html };
+  setMarkdownTab("preview");
+  const linesText = preview.line_count === 1 ? "1 linha" : `${preview.line_count} linhas`;
+  const kindMeta = [preview.kind, preview.encoding, linesText].filter(Boolean).join(" • ");
+  await presentWordFrame({
+    pageLabel: kindMeta || preview.name || "Texto",
+    title: title || preview.name || (state.op ? state.op.label : "Texto"),
+    accent: color || (state.op ? state.op.color : "multi"),
+    returnView,
+    viewerWidth: preview.viewer_width,
+    showMdTabs: hasTabs,
+    tabLabels: preview.tab_labels || ["Visual", "Código"],
   });
 }
 
 function exitWordViewer() {
+  mdPreviewData = null;
+  xlsxPreviewData = null;
+  $("xlsx-sheet-bar").classList.add("hidden");
+  $("md-mode-tabs").classList.add("hidden");
   if (wordReturnView === "pipeline" || wordReturnView === "pipeline-use") {
     returnFromPipelineViewer();
     return;
@@ -2294,6 +3853,7 @@ async function openQuickViewer() {
   try {
     const pickedPath = await api.pick_viewer_file();
     if (!pickedPath) return;
+    bumpLocalHomeUsage("visualizar");
     const name = pickedPath.split(/[\\/]/).pop() || "Visualizar";
     await openOutputFile(pickedPath, {
       returnView: "main",
@@ -2346,7 +3906,9 @@ function syncPipelineIdentityUi() {
   }
   const saveBtn = $("pipeline-save");
   if (saveBtn) {
-    saveBtn.textContent = pipelineState.editingId ? "Atualizar" : "Salvar";
+    saveBtn.textContent = pipelineState.editingId
+      ? tr("pipe_update", "Atualizar")
+      : tr("pipe_save", "Salvar");
   }
 }
 
@@ -2374,8 +3936,8 @@ function renderPipelineIconPicker() {
 function openPipelineHub() {
   const grid = $("pipeline-hub-grid");
   grid.innerHTML = "";
-  grid.append(tile("Criar pipeline", "plus", "pink", 0, () => openPipeline(null, "hub")));
-  grid.append(tile("Pipelines", "pipe", "pink", 1, openPipelineList));
+  grid.append(tile(tr("pipe_create", "Criar pipeline"), "plus", "pink", 0, () => openPipeline(null, "hub")));
+  grid.append(tile(tr("pipe_list", "Pipelines"), "pipe", "pink", 1, openPipelineList));
   card.classList.remove("viewer-mode");
   setHeader("Pipeline", "pink", { back: true, depth: 1 });
   showView("pipeline-hub");
@@ -2410,11 +3972,11 @@ async function openPipelineList() {
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "history-empty";
-    empty.textContent = "Nenhum pipeline salvo ainda.";
+    empty.textContent = tr("pipe_empty_list", "Nenhum pipeline salvo ainda.");
     const createBtn = document.createElement("button");
     createBtn.type = "button";
     createBtn.className = "btn primary";
-    createBtn.textContent = "Criar pipeline";
+    createBtn.textContent = tr("pipe_create", "Criar pipeline");
     createBtn.addEventListener("click", () => openPipeline(null, "list"));
     list.append(empty, createBtn);
   } else {
@@ -2512,6 +4074,9 @@ function stepOutputTypeClient(step) {
     const fmt = (step.values.format || "png").toLowerCase();
     return `folder(${fmt})`;
   }
+  if (meta.output_mode === "ref_fmt") {
+    return (step.values.format || "bib").toLowerCase();
+  }
   return meta.output_type;
 }
 
@@ -2520,15 +4085,18 @@ function isNextStepCompatibleClient(prevOut, nextIn) {
   if (prevOut === nextIn) return true;
   if (prevOut === "docx" && nextIn === "word_doc") return true;
   if (prevOut === "pptx" && nextIn === "powerpoint_doc") return true;
-  if (prevOut === "xlsx" && nextIn === "excel_doc") return true;
+  if (prevOut === "xlsx" && ["excel_doc", "xlsx_multi", "xlsx_pair"].includes(nextIn)) return true;
   if (prevOut === "pdf" && nextIn === "pdf_multi") return true;
   if (prevOut === "folder(pdf)" && nextIn === "pdf_multi") return true;
+  if (prevOut === "folder(xlsx)" && ["xlsx", "excel_doc", "xlsx_multi", "xlsx_pair"].includes(nextIn)) return true;
+  if (prevOut === "folder(csv)" && nextIn === "csv") return true;
+  if (["txt", "md", "html"].includes(prevOut) && nextIn === "ref_source") return true;
   if (["png", "jpg", "webp", "tiff", "bmp", "ico"].includes(prevOut) && (nextIn === "image" || nextIn === "image_multi")) {
     return true;
   }
   if (prevOut.startsWith("folder(")) {
     const inner = prevOut.slice(7, -1);
-    if (["png", "jpg", "webp", "tiff", "bmp", "ico"].includes(inner) && nextIn === "image_multi") return true;
+    if (["png", "jpg", "webp", "tiff", "bmp", "ico"].includes(inner) && ["image", "image_multi"].includes(nextIn)) return true;
   }
   return false;
 }
@@ -2620,7 +4188,7 @@ function syncPipelineControls() {
 function renderPipelineFilters() {
   const box = $("pipeline-filters");
   box.replaceChildren();
-  const options = [{ id: "all", label: "Todos" }, ...(pipelineState.catalog?.categories || [])];
+  const options = [{ id: "all", label: tr("all", "Todos") }, ...(pipelineState.catalog?.categories || [])];
   for (const opt of options) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -2630,13 +4198,13 @@ function renderPipelineFilters() {
     btn.addEventListener("click", () => {
       pipelineState.filterCategory = opt.id;
       renderPipelineFilters();
-      renderPipelinePalette();
+      renderPipelinePalette({ resetScroll: true });
     });
     box.append(btn);
   }
 }
 
-function renderPipelinePalette() {
+function renderPipelinePalette({ resetScroll = false } = {}) {
   const list = $("pipeline-palette");
   list.replaceChildren();
   const allOps = pipelineState.catalog?.operations || [];
@@ -2644,27 +4212,44 @@ function renderPipelinePalette() {
   const cat = pipelineState.filterCategory;
   const lastStep = pipelineState.steps[pipelineState.steps.length - 1];
   const tailOut = lastStep ? stepOutputTypeClient(lastStep) : "";
+  const hideInvalid = Boolean(pipelineState.hideIncompatible);
 
   const filtered = allOps.filter((op) => {
     if (cat !== "all" && op.category_id !== cat) return false;
     if (q && !op.label.toLowerCase().includes(q) && !op.category_label.toLowerCase().includes(q)) return false;
+    if (hideInvalid && tailOut && !isNextStepCompatibleClient(tailOut, op.input_type)) return false;
     return true;
   });
   $("pipeline-palette-count").textContent = String(filtered.length);
 
+  const clearBtn = $("pipeline-search-clear");
+  if (clearBtn) clearBtn.classList.toggle("hidden", !pipelineState.search.length);
+  const hideBtn = $("pipeline-hide-invalid");
+  if (hideBtn) {
+    hideBtn.classList.toggle("active", hideInvalid);
+    hideBtn.setAttribute("aria-pressed", String(hideInvalid));
+    hideBtn.title = hideInvalid
+      ? tr("pipe_show_invalid", "Mostrar funções incompatíveis")
+      : tr("pipe_hide_invalid", "Ocultar funções incompatíveis");
+  }
+
   for (const op of filtered) {
+    const ok = !tailOut || isNextStepCompatibleClient(tailOut, op.input_type);
     const item = document.createElement("div");
     item.className = "pipe-palette-item";
-    item.draggable = true;
+    item.draggable = ok;
     item.setAttribute("role", "button");
-    item.tabIndex = 0;
+    item.setAttribute("aria-disabled", String(!ok));
+    item.tabIndex = ok ? 0 : -1;
     item.style.setProperty("--c", COLORS[op.color] || COLORS.multi);
     item.dataset.opId = op.id;
 
     if (tailOut) {
-      const ok = isNextStepCompatibleClient(tailOut, op.input_type);
       item.classList.toggle("compatible", ok);
       item.classList.toggle("dimmed", !ok);
+      if (!ok) {
+        item.title = tr("pipe_incompatible_tip", "Incompatível com a saída da etapa anterior");
+      }
     }
 
     const icon = document.createElement("span");
@@ -2681,19 +4266,13 @@ function renderPipelinePalette() {
     io.textContent = `${op.input_label} → ${op.output_label}`;
     meta.append(name, io);
 
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "pipe-item-add";
-    addBtn.title = `Adicionar "${op.label}" ao pipeline`;
-    addBtn.textContent = "+";
-    addBtn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      insertPipelineStep(op.id);
-    });
-
-    item.append(icon, meta, addBtn);
+    item.append(icon, meta);
 
     item.addEventListener("dragstart", (event) => {
+      if (!ok) {
+        event.preventDefault();
+        return;
+      }
       pipelineState.dragPayload = { kind: "new", opId: op.id };
       if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = "copy";
@@ -2705,8 +4284,12 @@ function renderPipelinePalette() {
       pipelineState.dragPayload = null;
       $("pipeline-flow").classList.remove("dragging", "drag-over");
     });
-    item.addEventListener("click", () => insertPipelineStep(op.id));
+    item.addEventListener("click", () => {
+      if (!ok) return;
+      insertPipelineStep(op.id);
+    });
     item.addEventListener("keydown", (event) => {
+      if (!ok) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         insertPipelineStep(op.id);
@@ -2715,6 +4298,7 @@ function renderPipelinePalette() {
 
     list.append(item);
   }
+  if (resetScroll) list.scrollTop = 0;
 }
 
 function makeDropSlot(insertIndex) {
@@ -2745,6 +4329,11 @@ function handlePipelineDropAt(insertIndex) {
   $("pipeline-flow").classList.remove("dragging", "drag-over");
   if (!payload) return;
   if (payload.kind === "new") {
+    const meta = pipelineState.opById[payload.opId];
+    if (meta && pipelineState.steps.length > 0 && insertIndex === pipelineState.steps.length) {
+      const tailOut = stepOutputTypeClient(pipelineState.steps[pipelineState.steps.length - 1]);
+      if (tailOut && !isNextStepCompatibleClient(tailOut, meta.input_type)) return;
+    }
     insertPipelineStep(payload.opId, insertIndex);
   } else if (payload.kind === "move") {
     movePipelineStepTo(payload.fromIndex, insertIndex);
@@ -3062,7 +4651,7 @@ function renderPipelineRedactEditor(box, step, stepIdx) {
     updateSelectedNodeSummary();
   };
 
-  box.append(makeSegmented("Modo de anonimização", ["Automática", "Manual"], mode, syncMode));
+  box.append(makeSegmented("Modo de anonimização", ["Automático", "Manual"], mode === "Automática" ? "Automático" : mode, syncMode));
 
   const list = document.createElement("div");
   list.className = "entity-list";
@@ -3121,7 +4710,7 @@ function renderPipelineSignEditor(box, step, stepIdx) {
     updateSelectedNodeSummary();
   };
 
-  box.append(makeSegmented("Modo da assinatura", ["Automática", "Manual"], mode, syncMode));
+  box.append(makeSegmented("Modo da assinatura", ["Automático", "Manual"], mode === "Automática" ? "Automático" : mode, syncMode));
 
   const textField = buildFieldElement({ ...fieldsMap.text, value: v.text || "" });
   const fontField = buildFieldElement({ ...fieldsMap.font, value: v.font || fieldsMap.font.value });
@@ -3172,11 +4761,13 @@ function renderPipelineSignEditor(box, step, stepIdx) {
 }
 
 function renderPipelineEditor() {
+  const workspace = $("pipeline-workspace");
   const col = $("pipeline-editor-col");
   const box = $("pipeline-editor-body");
   box.replaceChildren();
   const idx = pipelineState.selectedIdx;
   const isOpen = idx !== null && Boolean(pipelineState.steps[idx]);
+  if (workspace) workspace.classList.toggle("editor-open", isOpen);
   col.classList.toggle("open", isOpen);
   col.setAttribute("aria-hidden", String(!isOpen));
   if (!isOpen) {
@@ -3240,6 +4831,7 @@ function renderPipelineEditor() {
         for (const chipBtn of el.querySelectorAll(".format-chip")) {
           chipBtn.addEventListener("click", onFieldChange);
         }
+        control.addEventListener("change", onFieldChange);
       } else {
         control.addEventListener("input", onFieldChange);
       }
@@ -3281,6 +4873,12 @@ function type_label_client(ioType, meta) {
     txt: "TXT",
     json: "JSON",
     csv: "CSV",
+    bib: "BibTeX (.bib)",
+    ris: "RIS (.ris)",
+    xml: "XML / MODS (.xml)",
+    nbib: "NBIB (.nbib)",
+    rdf: "RDF (.rdf)",
+    enw: "EndNote (.enw)",
   };
   if (labels[ioType]) return labels[ioType];
   if (ioType && ioType.startsWith("folder(")) return `Pasta (${ioType.slice(7, -1).toUpperCase()})`;
@@ -3329,7 +4927,7 @@ async function openPipeline(savedRecord = null, returnView = "hub") {
   await refreshPipelineState({ renderPalette: true, renderFlow: true });
   card.classList.add("viewer-mode");
   await api.fit_viewer(860);
-  setHeader(pipelineState.name || "Criar pipeline", "pink", { back: true, depth: returnView === "list" ? 3 : 2 });
+  setHeader(pipelineState.name || tr("pipe_create", "Criar pipeline"), "pink", { back: true, depth: returnView === "list" ? 3 : 2 });
   showView("pipeline");
 }
 
@@ -3447,6 +5045,7 @@ async function launchPipelineUseExecution(stepsOverride = null) {
     $("pipeline-use-error").textContent = "Já existe um processo em andamento.";
     return;
   }
+  bumpLocalHomeUsage("pipeline");
   setHeader(saved.name, state.op.color, { depth: 3 });
   setProgressState("Iniciando pipeline…", 0);
   showView("progress");
@@ -3550,35 +5149,52 @@ async function returnFromPipelineViewer() {
   openPipelineList();
 }
 
+function shouldUseEasyFilesFor(typeKey) {
+  if (viewerMode === "EasyFiles") return true;
+  if (viewerMode === "Personalizado") {
+    return customViewers[typeKey] === "EasyFiles";
+  }
+  return false;
+}
+
 async function openOutputFile(targetPath, { returnView = "result", opId = null, title = null, color = null, fromHistory = false, forceInternal = false } = {}) {
   const lower = (targetPath || "").toLowerCase();
-  const useEasyFiles = forceInternal || viewerMode === "EasyFiles";
-  if (opId === "compare") {
+  if (opId === "compare" || opId === "excel_compare") {
     await openCompareViewer(fromHistory ? targetPath : null, returnView, title, color);
     return;
   }
-  if (lower.endsWith(".docx") && (useEasyFiles || !(await api.has_external_word_app()))) {
+  if (lower.endsWith(".docx") && (forceInternal || shouldUseEasyFilesFor("docx") || !(await api.has_external_word_app()))) {
     await openWordViewer(targetPath, returnView, title, color);
     return;
   }
-  if (lower.endsWith(".pptx") && (useEasyFiles || !(await api.has_external_powerpoint_app()))) {
+  if (lower.endsWith(".pptx") && (forceInternal || shouldUseEasyFilesFor("pptx") || !(await api.has_external_powerpoint_app()))) {
     await openPowerPointViewer(targetPath, returnView, title, color);
     return;
   }
-  if ((lower.endsWith(".md") || lower.endsWith(".markdown")) && (useEasyFiles || !(await api.has_external_markdown_app()))) {
+  if ((lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) && (forceInternal || shouldUseEasyFilesFor("xlsx") || !(await api.has_external_excel_app()))) {
+    await openExcelViewer(targetPath, returnView, title, color);
+    return;
+  }
+  if ((lower.endsWith(".md") || lower.endsWith(".markdown")) && (forceInternal || shouldUseEasyFilesFor("md") || !(await api.has_external_markdown_app()))) {
     await openMarkdownViewer(targetPath, returnView, title, color);
     return;
   }
-  if (lower.endsWith(".pdf") && (useEasyFiles || !(await api.has_external_pdf_app()))) {
+  if (lower.endsWith(".pdf") && (forceInternal || shouldUseEasyFilesFor("pdf") || !(await api.has_external_pdf_app()))) {
     await openPdfViewer(targetPath, returnView, title, color);
     return;
   }
-  if ((lower.endsWith(".html") || lower.endsWith(".htm")) && useEasyFiles) {
+  if ((lower.endsWith(".html") || lower.endsWith(".htm")) && (forceInternal || shouldUseEasyFilesFor("html"))) {
     await openHtmlViewer(targetPath, returnView, title, color);
     return;
   }
+  const isKnownText = TEXT_VIEWER_EXTS.some((ext) => lower.endsWith(ext));
+  if (isKnownText && (forceInternal || shouldUseEasyFilesFor("txt") || !(await api.has_external_text_app()))) {
+    await openTextViewer(targetPath, returnView, title, color);
+    return;
+  }
   if (forceInternal) {
-    throw new Error("Formato sem visualizador interno (use PDF, DOCX, PPTX, MD ou HTML).");
+    await openTextViewer(targetPath, returnView, title, color);
+    return;
   }
   if (fromHistory) {
     await api.open_history_item(targetPath);
@@ -3590,15 +5206,15 @@ async function openOutputFile(targetPath, { returnView = "result", opId = null, 
 function applyUpdateUi(info) {
   updateStatus = info || { available: false, checked: false, download: { state: "idle" } };
   const hasUpdate = Boolean(updateStatus.available);
-  const minDot = $("minimize-dot");
-  const menuDot = $("menu-about-dot");
-  if (minDot) minDot.classList.toggle("hidden", !hasUpdate);
-  if (menuDot) menuDot.classList.toggle("hidden", !hasUpdate);
-  const minBtn = $("minimize");
-  if (minBtn) {
-    minBtn.title = hasUpdate
-      ? `Nova atualização v${updateStatus.latest_version} disponível (clique direito: Informações)`
-      : "Minimizar (clique direito: opções)";
+  const gearDot = $("gear-dot");
+  const aboutDot = $("settings-about-dot");
+  if (gearDot) gearDot.classList.toggle("hidden", !hasUpdate);
+  if (aboutDot) aboutDot.classList.toggle("hidden", !hasUpdate);
+  const gearBtn = $("gear");
+  if (gearBtn) {
+    gearBtn.title = hasUpdate
+      ? `${tr("update_available", "Nova atualização")} v${updateStatus.latest_version}`
+      : tr("settings", "Configurações");
   }
 
   const cardBox = $("about-update-card");
@@ -3681,7 +5297,7 @@ async function openAbout() {
     api.check_for_updates().then((fresh) => applyUpdateUi(fresh)).catch(() => {});
   }
   card.classList.remove("viewer-mode");
-  setHeader("Informações", "multi", { back: true, depth: 1 });
+  setHeader(tr("about", "Informações"), "multi", { back: true, depth: 2 });
   showView("about");
   fit();
 }
@@ -3770,6 +5386,7 @@ async function runOperation(values) {
     $("error").textContent = "Já existe um processo em andamento.";
     return;
   }
+  bumpLocalHomeUsage(categoryIdForOperation(state.op.id));
   setHeader(state.op.label, state.op.color, { depth: operationDepth() });
   setProgressState("Processando…", null);
   showView("progress");
@@ -3873,10 +5490,226 @@ function updateTextSizePreview(size) {
   return clamped;
 }
 
+const UI_I18N = {
+  "pt-BR": {
+    settings: "Configurações",
+    settings_design: "Design e Animações",
+    settings_general: "Geral",
+    about: "Informações",
+    history: "Histórico",
+    quit: "Fechar EasyFiles",
+    apply: "Aplicar",
+    discard: "Descartar",
+    cancel: "Cancelar",
+    execute: "Executar",
+    icon_size: "Tamanho dos ícones",
+    text_size: "Tamanho do texto",
+    home_mode: "Tela de Início",
+    home_edit: "Alterar",
+    language: "Idioma",
+    viewer_mode: "Abrir arquivos via",
+    download_dir: "Pasta de downloads",
+    on: "Ligado",
+    off: "Desligado",
+    pipe_functions: "Funções",
+    pipe_search: "Buscar função…",
+    pipe_hide_invalid: "Ocultar funções incompatíveis",
+    pipe_show_invalid: "Mostrar funções incompatíveis",
+    pipe_incompatible_tip: "Incompatível com a saída da etapa anterior",
+    pipe_create: "Criar pipeline",
+    pipe_list: "Pipelines",
+    pipe_empty_list: "Nenhum pipeline salvo ainda.",
+    pipe_name_placeholder: "Nome do pipeline (ex.: Contrato pronto)",
+    pipe_output_placeholder: "Nome de saída padrão em Downloads (opcional)",
+    pipe_save: "Salvar",
+    pipe_update: "Atualizar",
+    pipe_clear: "Limpar",
+    all: "Todos",
+    update_available: "Nova atualização disponível",
+    about_subtitle: "Ferramentas locais de PDF, Office, Markdown e Imagens",
+    unsaved_warning: "As alterações não serão aplicadas se você sair sem confirmar. Clique em \"Aplicar\" para salvar ou em \"Descartar\" para desfazer.",
+    text_preview: "Exemplo Aa",
+    home_fixo: "Fixo",
+    home_dinamico: "Dinâmico",
+    home_personalizado: "Personalizado",
+    viewer_local: "Local",
+    viewer_app: "App",
+    viewer_configurar: "Configurar",
+    set_window_animation: "Subir a janela",
+    set_icon_appear_animation: "Ícones pulando ao abrir",
+    set_icon_hover_animation: "Ícones ao passar o mouse",
+    set_tooltip_typing_animation: "Texto digitando",
+  },
+  en: {
+    settings: "Settings",
+    settings_design: "Design & Animations",
+    settings_general: "General",
+    about: "Information",
+    history: "History",
+    quit: "Quit EasyFiles",
+    apply: "Apply",
+    discard: "Discard",
+    cancel: "Cancel",
+    execute: "Run",
+    icon_size: "Icon size",
+    text_size: "Text size",
+    home_mode: "Home Screen",
+    home_edit: "Edit",
+    language: "Language",
+    viewer_mode: "Open files with",
+    download_dir: "Downloads folder",
+    on: "On",
+    off: "Off",
+    pipe_functions: "Functions",
+    pipe_search: "Search function…",
+    pipe_hide_invalid: "Hide incompatible functions",
+    pipe_show_invalid: "Show incompatible functions",
+    pipe_incompatible_tip: "Incompatible with the previous step output",
+    pipe_create: "Create pipeline",
+    pipe_list: "Pipelines",
+    pipe_empty_list: "No saved pipelines yet.",
+    pipe_name_placeholder: "Pipeline name (e.g. Ready contract)",
+    pipe_output_placeholder: "Default output name in Downloads (optional)",
+    pipe_save: "Save",
+    pipe_update: "Update",
+    pipe_clear: "Clear",
+    all: "All",
+    update_available: "New update available",
+    about_subtitle: "Local tools for PDF, Office, Markdown and Images",
+    unsaved_warning: "Changes will not be saved if you leave. Click \"Apply\" to save or \"Discard\" to revert.",
+    text_preview: "Sample Aa",
+    home_fixo: "Fixed",
+    home_dinamico: "Dynamic",
+    home_personalizado: "Custom",
+    viewer_local: "Local",
+    viewer_app: "App",
+    viewer_configurar: "Custom",
+    set_window_animation: "Window slide up",
+    set_icon_appear_animation: "Icons bounce on open",
+    set_icon_hover_animation: "Icons on hover",
+    set_tooltip_typing_animation: "Typing hint text",
+  },
+  es: {
+    settings: "Configuración",
+    settings_design: "Diseño y Animaciones",
+    settings_general: "General",
+    about: "Información",
+    history: "Historial",
+    quit: "Cerrar EasyFiles",
+    apply: "Aplicar",
+    discard: "Descartar",
+    cancel: "Cancelar",
+    execute: "Ejecutar",
+    icon_size: "Tamaño de iconos",
+    text_size: "Tamaño del texto",
+    home_mode: "Pantalla de inicio",
+    home_edit: "Editar",
+    language: "Idioma",
+    viewer_mode: "Abrir archivos con",
+    download_dir: "Carpeta de descargas",
+    on: "Activado",
+    off: "Desactivado",
+    pipe_functions: "Funciones",
+    pipe_search: "Buscar función…",
+    pipe_hide_invalid: "Ocultar funciones incompatibles",
+    pipe_show_invalid: "Mostrar funciones incompatibles",
+    pipe_incompatible_tip: "Incompatible con la salida del paso anterior",
+    pipe_create: "Crear pipeline",
+    pipe_list: "Pipelines",
+    pipe_empty_list: "Aún no hay pipelines guardados.",
+    pipe_name_placeholder: "Nombre del pipeline (ej.: Contrato listo)",
+    pipe_output_placeholder: "Nombre de salida en Descargas (opcional)",
+    pipe_save: "Guardar",
+    pipe_update: "Actualizar",
+    pipe_clear: "Limpiar",
+    all: "Todos",
+    update_available: "Nueva actualización disponible",
+    about_subtitle: "Herramientas locales para PDF, Office, Markdown e Imágenes",
+    unsaved_warning: "Los cambios no se guardarán si sales sin confirmar. Pulsa \"Aplicar\" o \"Descartar\".",
+    text_preview: "Ejemplo Aa",
+    home_fixo: "Fijo",
+    home_dinamico: "Dinámico",
+    home_personalizado: "Personalizado",
+    viewer_local: "Local",
+    viewer_app: "App",
+    viewer_configurar: "Configurar",
+    set_window_animation: "Subir la ventana",
+    set_icon_appear_animation: "Iconos saltando al abrir",
+    set_icon_hover_animation: "Iconos al pasar el ratón",
+    set_tooltip_typing_animation: "Texto escribiéndose",
+  },
+};
+
+function tr(key, fallback = "") {
+  const dict = UI_I18N[currentLang] || UI_I18N["pt-BR"];
+  return dict[key] || UI_I18N["pt-BR"][key] || fallback || key;
+}
+
+function applyLanguageUi() {
+  document.documentElement.lang = currentLang;
+  const setTxt = (id, key) => {
+    const el = $(id);
+    if (el) el.textContent = tr(key);
+  };
+  setTxt("settings-icon-size-label", "icon_size");
+  setTxt("settings-text-size-label", "text_size");
+  setTxt("settings-home-mode-label", "home_mode");
+  setTxt("home-edit-btn-label", "home_edit");
+  setTxt("settings-lang-label", "language");
+  setTxt("settings-viewer-mode-label", "viewer_mode");
+  setTxt("settings-folder-label", "download_dir");
+  setTxt("settings-apply", "apply");
+  setTxt("settings-discard", "discard");
+  setTxt("cancel", "cancel");
+  setTxt("menu-quit-label", "quit");
+  setTxt("about-subtitle", "about_subtitle");
+  setTxt("pipeline-pane-title", "pipe_functions");
+  setTxt("pipeline-clear", "pipe_clear");
+  setTxt("text-size-preview", "text_preview");
+  const searchEl = $("pipeline-search");
+  if (searchEl) searchEl.placeholder = tr("pipe_search", "Buscar função…");
+  const pipeNameEl = $("pipeline-name-input");
+  if (pipeNameEl) pipeNameEl.placeholder = tr("pipe_name_placeholder", "Nome do pipeline (ex.: Contrato pronto)");
+  const pipeOutEl = $("pipeline-output-name");
+  if (pipeOutEl) pipeOutEl.placeholder = tr("pipe_output_placeholder", "Nome de saída padrão em Downloads (opcional)");
+  const pipeSaveEl = $("pipeline-save");
+  if (pipeSaveEl) {
+    pipeSaveEl.textContent = pipelineState.editingId
+      ? tr("pipe_update", "Atualizar")
+      : tr("pipe_save", "Salvar");
+  }
+  const homeBtns = document.querySelectorAll("#home-mode-segmented .seg-btn");
+  if (homeBtns[0]) homeBtns[0].textContent = tr("home_fixo");
+  if (homeBtns[1]) homeBtns[1].textContent = tr("home_dinamico");
+  if (homeBtns[2]) homeBtns[2].textContent = tr("home_personalizado");
+  const viewerBtns = document.querySelectorAll("#viewer-mode-segmented .seg-btn");
+  if (viewerBtns[0]) viewerBtns[0].textContent = tr("viewer_local");
+  if (viewerBtns[1]) viewerBtns[1].textContent = tr("viewer_app");
+  if (viewerBtns[2]) viewerBtns[2].textContent = tr("viewer_configurar");
+}
+
+function paintLanguageButtons(lang) {
+  for (const btn of document.querySelectorAll("#language-segmented .seg-btn")) {
+    const active = btn.dataset.lang === lang;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
 function applyTextSize(size) {
   const clamped = updateTextSizePreview(size);
   document.documentElement.style.setProperty("--font-size", `${clamped}px`);
+  document.documentElement.style.setProperty("--text-scale", (clamped / 13).toFixed(4));
   return clamped;
+}
+
+function normalizeCustomViewersClient(raw) {
+  const out = {};
+  for (const item of CUSTOM_VIEWER_ITEMS) {
+    const val = raw && typeof raw === "object" ? raw[item.key] : "";
+    out[item.key] = val === "EasyFiles" ? "EasyFiles" : "Apps locais";
+  }
+  return out;
 }
 
 function snapshotFromSettings(data) {
@@ -3887,14 +5720,45 @@ function snapshotFromSettings(data) {
     tooltip_typing_animation: Boolean(data.settings.tooltip_typing_animation),
     icon_size: Number(data.settings.icon_size ?? iconSizeBounds.default),
     text_size: Number(data.settings.text_size ?? textSizeBounds.default),
+    language: data.settings.language || "pt-BR",
     viewer_mode: data.settings.viewer_mode || "Apps locais",
+    custom_viewers: normalizeCustomViewersClient(data.settings.custom_viewers),
+    home_mode: data.settings.home_mode || "Fixo",
+    home_order: normalizeHomeOrderClient(data.settings.home_order),
+    home_hidden: normalizeHomeHiddenClient(data.settings.home_hidden),
     download_dir: data.download_dir || "",
+  };
+}
+
+function cloneSettingsSnapshot(snap) {
+  return {
+    ...snap,
+    custom_viewers: { ...(snap.custom_viewers || {}) },
+    home_order: [...(snap.home_order || DEFAULT_HOME_ORDER)],
+    home_hidden: [...(snap.home_hidden || [])],
   };
 }
 
 function hasSettingsChanges() {
   if (!savedSettingsSnapshot || !draftSettings) return false;
-  return Object.keys(savedSettingsSnapshot).some((key) => draftSettings[key] !== savedSettingsSnapshot[key]);
+  return Object.keys(savedSettingsSnapshot).some((key) => {
+    if (key === "custom_viewers") {
+      return CUSTOM_VIEWER_ITEMS.some(
+        (item) => draftSettings.custom_viewers?.[item.key] !== savedSettingsSnapshot.custom_viewers?.[item.key],
+      );
+    }
+    if (key === "home_order") {
+      const a = normalizeHomeOrderClient(draftSettings.home_order);
+      const b = normalizeHomeOrderClient(savedSettingsSnapshot.home_order);
+      return a.some((id, idx) => id !== b[idx]);
+    }
+    if (key === "home_hidden") {
+      const a = normalizeHomeHiddenClient(draftSettings.home_hidden);
+      const b = normalizeHomeHiddenClient(savedSettingsSnapshot.home_hidden);
+      return a.length !== b.length || a.some((id, idx) => id !== b[idx]);
+    }
+    return draftSettings[key] !== savedSettingsSnapshot[key];
+  });
 }
 
 function syncSettingsDirtyUi() {
@@ -3910,7 +5774,7 @@ function syncSettingsDirtyUi() {
 function warnUnsavedSettings() {
   if (!hasSettingsChanges()) return false;
   const box = $("settings-warning");
-  box.textContent = "As alterações não serão aplicadas se você sair sem confirmar. Clique em \"Aplicar\" para salvar ou em \"Descartar\" para desfazer.";
+  box.textContent = tr("unsaved_warning");
   box.classList.remove("hidden");
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
   $("settings-apply").focus();
@@ -3928,16 +5792,170 @@ function paintDraftSettings() {
   }
   updateIconSizePreview(draftSettings.icon_size);
   updateTextSizePreview(draftSettings.text_size);
-  paintViewerModeButtons(draftSettings.viewer_mode);
+  paintLanguageButtons(draftSettings.language || currentLang);
+  paintViewerModeButtons(draftSettings.viewer_mode, draftSettings.custom_viewers);
+  paintHomeModeButtons(draftSettings.home_mode, draftSettings.home_hidden);
   $("folder-path").textContent = draftSettings.download_dir;
   syncSettingsDirtyUi();
 }
 
-function paintViewerModeButtons(mode) {
+function renderCustomViewerRows(values) {
+  const list = $("custom-viewer-list");
+  if (!list) return;
+  list.replaceChildren();
+  const current = normalizeCustomViewersClient(values);
+  for (const item of CUSTOM_VIEWER_ITEMS) {
+    const row = document.createElement("div");
+    row.className = "custom-viewer-row";
+
+    const typeBox = document.createElement("div");
+    typeBox.className = "custom-viewer-type";
+    typeBox.tabIndex = 0;
+    typeBox.setAttribute("aria-label", item.title);
+    const icon = document.createElement("span");
+    icon.className = "fa custom-viewer-icon";
+    icon.style.color = COLORS[item.color] || COLORS.multi;
+    setIcon(icon, item.icon);
+    const tooltip = document.createElement("span");
+    tooltip.className = "custom-viewer-tooltip";
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.textContent = item.title;
+    typeBox.append(icon, tooltip);
+
+    const seg = document.createElement("div");
+    seg.className = "custom-viewer-seg";
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", `Abrir ${item.label} via`);
+    for (const option of [
+      { value: "Apps locais", label: "Local", title: "Abrir pelo aplicativo local" },
+      { value: "EasyFiles", label: "App", title: "Abrir pelo EasyFiles" },
+    ]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "custom-viewer-btn";
+      btn.dataset.viewerType = item.key;
+      btn.dataset.viewerChoice = option.value;
+      btn.textContent = option.label;
+      btn.title = option.title;
+      const active = current[item.key] === option.value;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.addEventListener("click", () => {
+        if (!draftSettings) return;
+        draftSettings.custom_viewers = normalizeCustomViewersClient(draftSettings.custom_viewers);
+        draftSettings.custom_viewers[item.key] = option.value;
+        renderCustomViewerRows(draftSettings.custom_viewers);
+        syncSettingsDirtyUi();
+      });
+      seg.append(btn);
+    }
+    row.append(typeBox, seg);
+    list.append(row);
+  }
+}
+
+function setViewerModeHelpOpen(open) {
+  const btn = $("viewer-mode-help-btn");
+  const panel = $("viewer-mode-help");
+  if (!btn || !panel) return;
+  const isOpen = Boolean(open);
+  panel.classList.toggle("open", isOpen);
+  panel.setAttribute("aria-hidden", String(!isOpen));
+  btn.classList.toggle("active", isOpen);
+  btn.setAttribute("aria-expanded", String(isOpen));
+}
+
+function setHomeModeHelpOpen(open) {
+  const btn = $("home-mode-help-btn");
+  const panel = $("home-mode-help");
+  if (!btn || !panel) return;
+  const isOpen = Boolean(open);
+  panel.classList.toggle("open", isOpen);
+  panel.setAttribute("aria-hidden", String(!isOpen));
+  btn.classList.toggle("active", isOpen);
+  btn.setAttribute("aria-expanded", String(isOpen));
+}
+
+function paintHomeModeButtons(mode, hiddenRaw = homeHidden) {
+  for (const btn of document.querySelectorAll("#home-mode-segmented .seg-btn")) {
+    const active = btn.dataset.homeMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  const panel = $("custom-home-panel");
+  if (panel) {
+    const isCustom = mode === "Personalizado";
+    panel.classList.toggle("open", isCustom);
+    panel.setAttribute("aria-hidden", String(!isCustom));
+  }
+  const desc = $("custom-home-desc");
+  if (desc) {
+    const hiddenCount = normalizeHomeHiddenClient(hiddenRaw).length;
+    const visibleCount = Math.max(1, DEFAULT_HOME_ORDER.length - hiddenCount);
+    desc.textContent = `${visibleCount} de ${DEFAULT_HOME_ORDER.length} ícones visíveis`;
+  }
+}
+
+function startHomeReorder() {
+  if (!draftSettings) return;
+  homeEditMode = true;
+  homeEditOrder = normalizeHomeOrderClient(draftSettings.home_order || homeOrder);
+  homeEditHidden = normalizeHomeHiddenClient(draftSettings.home_hidden || homeHidden);
+  renderMain();
+}
+
+function cancelHomeReorder() {
+  homeEditMode = false;
+  stopHomeDrag();
+  if (draftSettings) {
+    openSettings("design");
+    paintDraftSettings();
+    fit();
+  } else {
+    renderMain();
+  }
+}
+
+async function saveHomeReorder() {
+  const nextOrder = normalizeHomeOrderClient(homeEditOrder);
+  const nextHidden = normalizeHomeHiddenClient(homeEditHidden);
+  const updated = await api.set_settings({
+    home_mode: "Personalizado",
+    home_order: nextOrder,
+    home_hidden: nextHidden,
+  });
+  applySettings(updated);
+  if (savedSettingsSnapshot) {
+    savedSettingsSnapshot.home_mode = "Personalizado";
+    savedSettingsSnapshot.home_order = [...nextOrder];
+    savedSettingsSnapshot.home_hidden = [...nextHidden];
+  }
+  if (draftSettings) {
+    draftSettings.home_mode = "Personalizado";
+    draftSettings.home_order = [...nextOrder];
+    draftSettings.home_hidden = [...nextHidden];
+  }
+  homeEditMode = false;
+  stopHomeDrag();
+  openSettings("design");
+  paintDraftSettings();
+  fit();
+}
+
+function paintViewerModeButtons(mode, customMap = customViewers) {
   for (const btn of document.querySelectorAll("#viewer-mode-segmented .seg-btn")) {
     const active = btn.dataset.viewerMode === mode;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", String(active));
+  }
+  const panel = $("custom-viewer-panel");
+  if (panel) {
+    const isCustom = mode === "Personalizado";
+    panel.classList.toggle("open", isCustom);
+    panel.setAttribute("aria-hidden", String(!isCustom));
+    if (isCustom) {
+      renderCustomViewerRows(customMap);
+    }
   }
 }
 
@@ -3959,17 +5977,48 @@ function applySettings(data) {
   for (const [key, , bodyClass] of SETTINGS) {
     document.body.classList.toggle(bodyClass, !Boolean(data.settings[key]));
   }
+  currentLang = data.settings.language || "pt-BR";
+  paintLanguageButtons(currentLang);
+  applyLanguageUi();
   viewerMode = data.settings.viewer_mode || "Apps locais";
-  paintViewerModeButtons(viewerMode);
+  customViewers = normalizeCustomViewersClient(data.settings.custom_viewers);
+  paintViewerModeButtons(viewerMode, customViewers);
+  homeMode = data.settings.home_mode || "Fixo";
+  homeOrder = normalizeHomeOrderClient(data.settings.home_order);
+  homeHidden = normalizeHomeHiddenClient(data.settings.home_hidden);
+  homeUsage = data.settings.home_usage && typeof data.settings.home_usage === "object"
+    ? { ...data.settings.home_usage }
+    : {};
+  paintHomeModeButtons(homeMode, homeHidden);
   applyIconSize(data.settings.icon_size);
   applyTextSize(data.settings.text_size);
 }
 
-async function openSettings() {
+function openSettingsHub() {
+  const grid = $("settings-hub-grid");
+  grid.innerHTML = "";
+  grid.append(tile(tr("settings_design", "Design e Animações"), "pencil", "multi", 0, () => openSettings("design")));
+  grid.append(tile(tr("settings_general", "Geral"), "gear", "multi", 1, () => openSettings("general")));
+  const infoTile = tile(tr("about", "Informações"), "circle-info", "multi", 2, openAbout);
+  infoTile.style.position = "relative";
+  const infoDot = document.createElement("span");
+  infoDot.id = "settings-about-dot";
+  infoDot.className = "tile-notif-dot" + (updateStatus.available ? "" : " hidden");
+  infoDot.setAttribute("aria-hidden", "true");
+  infoTile.append(infoDot);
+  grid.append(infoTile);
+  card.classList.remove("viewer-mode");
+  setHeader(tr("settings", "Configurações"), "multi", { back: true, depth: 1 });
+  showView("settings-hub");
+  fit();
+}
+
+async function openSettings(section = settingsSection) {
+  settingsSection = section === "general" ? "general" : "design";
   const data = await api.get_settings();
   applySettings(data);
   savedSettingsSnapshot = snapshotFromSettings(data);
-  draftSettings = { ...savedSettingsSnapshot };
+  draftSettings = cloneSettingsSnapshot(savedSettingsSnapshot);
   settingsControls = {};
   const list = $("setting-list");
   list.innerHTML = "";
@@ -3980,7 +6029,7 @@ async function openSettings() {
 
     const name = document.createElement("span");
     name.className = "label";
-    name.textContent = label;
+    name.textContent = tr(`set_${key}`, label);
 
     const right = document.createElement("div");
     right.className = "right";
@@ -3997,7 +6046,7 @@ async function openSettings() {
     switchLabel.append(input, slider);
 
     const paint = (checked) => {
-      state_text.textContent = checked ? "Ligado" : "Desligado";
+      state_text.textContent = checked ? tr("on", "Ligado") : tr("off", "Desligado");
       state_text.classList.toggle("off", !checked);
     };
     paint(on);
@@ -4012,8 +6061,17 @@ async function openSettings() {
     row.append(name, right);
     list.append(row);
   }
+  const designEl = $("settings-design-section");
+  const generalEl = $("settings-general-section");
+  if (designEl) designEl.classList.toggle("hidden", settingsSection !== "design");
+  if (generalEl) generalEl.classList.toggle("hidden", settingsSection !== "general");
   paintDraftSettings();
-  setHeader("Configurações", "multi", { back: true, depth: 1 });
+  setViewerModeHelpOpen(false);
+  setHomeModeHelpOpen(false);
+  const title = settingsSection === "general"
+    ? tr("settings_general", "Geral")
+    : tr("settings_design", "Design e Animações");
+  setHeader(title, "multi", { back: true, depth: 2 });
   showView("settings");
   fit();
 }
@@ -4030,17 +6088,37 @@ async function pickFolder() {
 
 async function applyDraftSettings() {
   if (!draftSettings) return;
+  const prevLang = currentLang;
   const updated = await api.set_settings(draftSettings);
   applySettings(updated);
+  if (currentLang !== prevLang) {
+    catalog = await api.get_catalog();
+    anonymizeEntities = await api.get_anonymize_entities();
+    for (const category of catalog) registerOperations(category);
+    pipelineState.catalog = null;
+    for (const [key, label] of SETTINGS) {
+      const ctrl = settingsControls[key];
+      if (!ctrl) continue;
+      ctrl.paint(ctrl.input.checked);
+    }
+    const designTitle = settingsSection === "general"
+      ? tr("settings_general", "Geral")
+      : tr("settings_design", "Design e Animações");
+    setHeader(designTitle, "multi", { back: true, depth: 2 });
+    const rows = $("setting-list").querySelectorAll(".row .label");
+    SETTINGS.forEach(([key, label], idx) => {
+      if (rows[idx]) rows[idx].textContent = tr(`set_${key}`, label);
+    });
+  }
   savedSettingsSnapshot = snapshotFromSettings(updated);
-  draftSettings = { ...savedSettingsSnapshot };
+  draftSettings = cloneSettingsSnapshot(savedSettingsSnapshot);
   paintDraftSettings();
   fit();
 }
 
 function discardDraftSettings() {
   if (!savedSettingsSnapshot) return;
-  draftSettings = { ...savedSettingsSnapshot };
+  draftSettings = cloneSettingsSnapshot(savedSettingsSnapshot);
   paintDraftSettings();
   fit();
 }
@@ -4050,6 +6128,8 @@ function discardDraftSettings() {
 // Called by the tray menu (through WebApi.show): opens the operation, or the main screen when no operation is given.
 window.openFrom = async (opId) => {
   await booted;
+  homeEditMode = false;
+  stopHomeDrag();
   clearTimeout(hidingTimer);
   card.classList.remove("rise", "sink");
   void card.offsetWidth; // restart the slide-up animation
@@ -4057,6 +6137,11 @@ window.openFrom = async (opId) => {
   if (opId && operations[opId]) {
     beginOperation(operations[opId], []);
   } else {
+    try {
+      applySettings(await api.get_settings());
+    } catch (_) {
+      // keep cached settings if bridge fails
+    }
     renderMain();
   }
 };
@@ -4074,6 +6159,144 @@ const ready = new Promise((resolve) => {
   }
 });
 
+function bindViewerWindowDrag() {
+  const bar = document.querySelector(".topbar");
+  if (!bar) return;
+  let dragState = null;
+  let rafPending = false;
+  let latestDx = 0;
+  let latestDy = 0;
+
+  const stopDrag = () => {
+    if (!dragState) return;
+    if (bar.hasPointerCapture?.(dragState.pointerId)) {
+      try {
+        bar.releasePointerCapture(dragState.pointerId);
+      } catch (_) {
+        // ignore if already released
+      }
+    }
+    dragState = null;
+    rafPending = false;
+    bar.classList.remove("dragging");
+  };
+
+  bar.addEventListener("pointerdown", async (event) => {
+    if (!card.classList.contains("viewer-mode") || event.button !== 0 || !api) return;
+    if (event.target.closest("button, a, input, select, .icon-btn")) return;
+    event.preventDefault();
+    const state = {
+      pointerId: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      ready: false,
+    };
+    dragState = state;
+    bar.classList.add("dragging");
+    if (bar.setPointerCapture) {
+      try {
+        bar.setPointerCapture(event.pointerId);
+      } catch (_) {
+        // ignore on synthetic test events
+      }
+    }
+    await api.start_window_drag();
+    if (dragState === state) {
+      state.ready = true;
+    }
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!dragState || !dragState.ready) return;
+    latestDx = event.screenX - dragState.startX;
+    latestDy = event.screenY - dragState.startY;
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      if (!dragState || !dragState.ready || !api) return;
+      api.drag_window(latestDx, latestDy);
+    });
+  });
+
+  window.addEventListener("pointerup", stopDrag);
+  window.addEventListener("pointercancel", stopDrag);
+}
+
+function bindPipelineSplitter(splitterId, side) {
+  const splitter = $(splitterId);
+  const workspace = $("pipeline-workspace");
+  if (!splitter || !workspace) return;
+  const cssVar = side === "left" ? "--pipeline-palette-width" : "--pipeline-editor-width";
+  const defaultWidth = side === "left" ? 235 : 265;
+  const minSelf = side === "left" ? 150 : 200;
+  const minFlow = 220;
+
+  const currentWidth = () => {
+    const raw = parseFloat(getComputedStyle(workspace).getPropertyValue(cssVar));
+    return Number.isFinite(raw) && raw > 0 ? raw : defaultWidth;
+  };
+
+  const applyWidth = (desired) => {
+    const editorOpen = workspace.classList.contains("editor-open");
+    const otherVar = side === "left" ? "--pipeline-editor-width" : "--pipeline-palette-width";
+    const otherRaw = parseFloat(getComputedStyle(workspace).getPropertyValue(otherVar));
+    const otherWidth = side === "left"
+      ? (editorOpen ? (Number.isFinite(otherRaw) ? otherRaw : 265) : 0)
+      : (Number.isFinite(otherRaw) ? otherRaw : 235);
+    const splittersWidth = editorOpen ? 20 : 10;
+    const maxSelf = Math.max(minSelf, workspace.clientWidth - otherWidth - splittersWidth - minFlow);
+    const clamped = Math.max(minSelf, Math.min(maxSelf, Math.round(desired)));
+    workspace.style.setProperty(cssVar, `${clamped}px`);
+  };
+
+  splitter.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    if (side === "right" && !workspace.classList.contains("editor-open")) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = currentWidth();
+    splitter.classList.add("dragging");
+    workspace.classList.add("resizing");
+    if (splitter.setPointerCapture) {
+      try {
+        splitter.setPointerCapture(event.pointerId);
+      } catch (_) {
+        // ignore synthetic events
+      }
+    }
+
+    const onMove = (moveEvent) => {
+      const dx = moveEvent.clientX - startX;
+      applyWidth(side === "left" ? startWidth + dx : startWidth - dx);
+    };
+
+    const onEnd = () => {
+      splitter.classList.remove("dragging");
+      workspace.classList.remove("resizing");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  });
+
+  splitter.addEventListener("dblclick", () => {
+    workspace.style.setProperty(cssVar, `${defaultWidth}px`);
+  });
+
+  splitter.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const step = event.key === "ArrowRight" ? 16 : -16;
+    const delta = side === "left" ? step : -step;
+    applyWidth(currentWidth() + delta);
+  });
+}
+
 const booted = ready.then(async (bridge) => {
   api = bridge;
   catalog = await api.get_catalog();
@@ -4082,11 +6305,14 @@ const booted = ready.then(async (bridge) => {
   anonymizeEntities = await api.get_anonymize_entities();
   for (const category of catalog) registerOperations(category);
   setIcon($("back"), "arrow-left");
+  setIcon($("viewer-mode-help-btn"), "circle-question");
+  setIcon($("home-mode-help-btn"), "circle-question");
+  setIcon($("home-edit-icon"), "pen-to-square");
   setIcon($("history-btn"), "clock-rotate-left");
-  setIcon($("gear"), "gear");
+  setIcon($("gear-icon"), "gear");
+  setIcon($("pipeline-hide-invalid-icon"), "eye-slash");
   setIcon($("pick-folder"), "folder-open");
   setIcon($("minimize-icon"), "minus");
-  setIcon($("menu-about-icon"), "circle-info");
   setIcon($("about-update-icon"), "download");
   setIcon($("menu-quit-icon"), "power-off");
   setIcon($("viewer-prev"), "chevron-left");
@@ -4095,25 +6321,42 @@ const booted = ready.then(async (bridge) => {
   setIcon($("redact-next"), "chevron-right");
   setIcon($("crop-prev"), "chevron-left");
   setIcon($("crop-next"), "chevron-right");
+  setIcon($("img-edit-prev"), "chevron-left");
+  setIcon($("img-edit-next"), "chevron-right");
   setIcon($("pdf-prev"), "chevron-left");
   setIcon($("pdf-next"), "chevron-right");
   bindZoomControls("viewer", () => (signState ? signState.zoom || 1 : 1), setSignZoom, "viewer-stage");
   bindZoomControls("redact", () => (redactState ? redactState.zoom || 1 : 1), setRedactZoom, "redact-stage");
+  bindZoomControls("word-redact", () => (wordRedactState ? wordRedactState.zoom || 1 : 1), applyWordRedactZoom);
+  bindZoomControls("excel-redact", () => (excelRedactState ? excelRedactState.zoom || 1 : 1), applyExcelRedactZoom);
   bindZoomControls("crop", () => (cropState ? cropState.zoom || 1 : 1), setCropZoom, "crop-stage");
+  bindZoomControls("img-edit", () => (imageEditState ? imageEditState.zoom || 1 : 1), setImageEditorZoom, "img-edit-stage");
   bindZoomControls("compare", () => compareZoom, applyCompareZoom);
   bindZoomControls("word", () => wordZoom, applyWordZoom);
   bindZoomControls("pdf", () => (pdfViewerState ? pdfViewerState.zoom || 1 : 1), setPdfViewerZoom, "pdf-stage");
   bindStagePan("viewer-stage");
   bindStagePan("redact-stage");
   bindStagePan("crop-stage");
+  bindStagePan("img-edit-stage");
   bindStagePan("pdf-stage");
+  bindViewerWindowDrag();
+  bindPipelineSplitter("pipeline-splitter-left", "left");
+  bindPipelineSplitter("pipeline-splitter-right", "right");
   $("back").addEventListener("click", goBack);
   $("history-btn").addEventListener("click", openHistory);
-  $("history-btn").addEventListener("mouseenter", () => typeHint("Histórico"));
+  $("history-btn").addEventListener("mouseenter", () => typeHint(tr("history", "Histórico")));
   $("history-btn").addEventListener("mouseleave", clearHint);
-  $("gear").addEventListener("click", openSettings);
-  $("gear").addEventListener("mouseenter", () => typeHint("Configurações"));
+  $("gear").addEventListener("click", openSettingsHub);
+  $("gear").addEventListener("mouseenter", () => typeHint(tr("settings", "Configurações")));
   $("gear").addEventListener("mouseleave", clearHint);
+  for (const btn of document.querySelectorAll("#language-segmented .seg-btn")) {
+    btn.addEventListener("click", () => {
+      if (!draftSettings) return;
+      draftSettings.language = btn.dataset.lang;
+      paintLanguageButtons(draftSettings.language);
+      syncSettingsDirtyUi();
+    });
+  }
   $("icon-size-slider").addEventListener("input", (event) => {
     const size = updateIconSizePreview(event.target.value);
     if (draftSettings) {
@@ -4132,9 +6375,51 @@ const booted = ready.then(async (bridge) => {
     btn.addEventListener("click", () => {
       if (!draftSettings) return;
       draftSettings.viewer_mode = btn.dataset.viewerMode;
-      paintViewerModeButtons(draftSettings.viewer_mode);
+      paintViewerModeButtons(draftSettings.viewer_mode, draftSettings.custom_viewers);
       syncSettingsDirtyUi();
     });
+  }
+  const viewerHelpBtn = $("viewer-mode-help-btn");
+  if (viewerHelpBtn) {
+    viewerHelpBtn.addEventListener("click", () => {
+      const panel = $("viewer-mode-help");
+      const nextOpen = panel ? !panel.classList.contains("open") : false;
+      setViewerModeHelpOpen(nextOpen);
+      fit();
+    });
+  }
+  for (const btn of document.querySelectorAll("#home-mode-segmented .seg-btn")) {
+    btn.addEventListener("click", () => {
+      if (!draftSettings) return;
+      draftSettings.home_mode = btn.dataset.homeMode;
+      paintHomeModeButtons(draftSettings.home_mode, draftSettings.home_hidden);
+      syncSettingsDirtyUi();
+    });
+  }
+  const homeHelpBtn = $("home-mode-help-btn");
+  if (homeHelpBtn) {
+    homeHelpBtn.addEventListener("click", () => {
+      const panel = $("home-mode-help");
+      const nextOpen = panel ? !panel.classList.contains("open") : false;
+      setHomeModeHelpOpen(nextOpen);
+      fit();
+    });
+  }
+  if ($("home-edit-btn")) {
+    $("home-edit-btn").addEventListener("click", startHomeReorder);
+  }
+  if ($("home-edit-reset")) {
+    $("home-edit-reset").addEventListener("click", () => {
+      homeEditOrder = [...DEFAULT_HOME_ORDER];
+      homeEditHidden = [];
+      renderMain();
+    });
+  }
+  if ($("home-edit-cancel")) {
+    $("home-edit-cancel").addEventListener("click", cancelHomeReorder);
+  }
+  if ($("home-edit-save")) {
+    $("home-edit-save").addEventListener("click", saveHomeReorder);
   }
   $("settings-apply").addEventListener("click", applyDraftSettings);
   $("settings-discard").addEventListener("click", discardDraftSettings);
@@ -4146,7 +6431,6 @@ const booted = ready.then(async (bridge) => {
     event.preventDefault();
     toggleMinimizeMenu();
   });
-  $("menu-about-btn").addEventListener("click", openAbout);
   $("menu-quit-btn").addEventListener("click", quitApplication);
   document.addEventListener("mousedown", (event) => {
     const menu = $("minimize-menu");
@@ -4198,8 +6482,20 @@ const booted = ready.then(async (bridge) => {
       submitRedactForm();
       return;
     }
+    if (state.op && state.op.id === "word_redact") {
+      submitWordRedactForm();
+      return;
+    }
+    if (state.op && state.op.id === "excel_redact") {
+      submitExcelRedactForm();
+      return;
+    }
     if (state.op && state.op.id === "crop") {
       submitCropForm();
+      return;
+    }
+    if (state.op && (state.op.id === "image_crop" || state.op.id === "image_resize" || state.op.id === "image_rotate")) {
+      submitImageToolForm();
       return;
     }
     const values = {};
@@ -4368,6 +6664,223 @@ const booted = ready.then(async (bridge) => {
     cropDrag = { dir, startPt: pt, startBox: { ...activeCropBox() } };
   });
 
+  $("img-edit-prev").addEventListener("click", () => loadImageEditorPreview(imageEditState.index - 1));
+  $("img-edit-next").addEventListener("click", () => loadImageEditorPreview(imageEditState.index + 1));
+  $("img-edit-crop-toggle").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.cropEnabled = !imageEditState.cropEnabled;
+    if (imageEditState.cropEnabled && imageEditState.cropBox.width > 0.99 && imageEditState.cropBox.height > 0.99) {
+      imageEditState.cropBox = defaultImageCropBox(true);
+    }
+    imageEditState.previewResult = false;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-preview-toggle").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.previewResult = !imageEditState.previewResult;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-reset").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.cropEnabled = imageEditState.opId === "image_crop";
+    imageEditState.cropRatio = "free";
+    imageEditState.cropBox = defaultImageCropBox(imageEditState.cropEnabled);
+    imageEditState.rotateDeg = 0;
+    imageEditState.flipH = false;
+    imageEditState.flipV = false;
+    imageEditState.width = "";
+    imageEditState.height = "";
+    imageEditState.keepAspect = true;
+    imageEditState.previewResult = false;
+    $("img-edit-width").value = "";
+    $("img-edit-height").value = "";
+    $("img-edit-error").textContent = "";
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-rot-left").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.rotateDeg = (((Number(imageEditState.rotateDeg) || 0) - 90) % 360 + 360) % 360;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-rot-right").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.rotateDeg = ((Number(imageEditState.rotateDeg) || 0) + 90) % 360;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-rot-180").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.rotateDeg = ((Number(imageEditState.rotateDeg) || 0) + 180) % 360;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-flip-h").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.flipH = !imageEditState.flipH;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-flip-v").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.flipV = !imageEditState.flipV;
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-angle").addEventListener("input", (event) => {
+    if (!imageEditState) return;
+    imageEditState.rotateDeg = Math.max(0, Math.min(360, Number(event.target.value) || 0));
+    renderImageEditorCanvasAndOverlay();
+  });
+  for (const btn of document.querySelectorAll(".img-ratio-btn")) {
+    btn.addEventListener("click", () => {
+      if (!imageEditState) return;
+      imageEditState.cropEnabled = true;
+      imageEditState.previewResult = false;
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      const { rotW, rotH } = currentRotatedImageDims(meta);
+      applyImageCropAspectBox(btn.dataset.ratio, rotW, rotH);
+      renderImageEditorCanvasAndOverlay();
+    });
+  }
+  $("img-edit-width").addEventListener("input", (event) => {
+    if (!imageEditState) return;
+    imageEditState.width = event.target.value.trim();
+    if (imageEditState.keepAspect && imageEditState.width) {
+      const wVal = parseInt(imageEditState.width, 10);
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      if (wVal > 0 && meta) {
+        const { cropW, cropH } = currentCroppedImageDims(meta);
+        const hVal = Math.max(1, Math.round(wVal * (cropH / cropW)));
+        imageEditState.height = String(hVal);
+        $("img-edit-height").value = String(hVal);
+      }
+    }
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-height").addEventListener("input", (event) => {
+    if (!imageEditState) return;
+    imageEditState.height = event.target.value.trim();
+    if (imageEditState.keepAspect && imageEditState.height) {
+      const hVal = parseInt(imageEditState.height, 10);
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      if (hVal > 0 && meta) {
+        const { cropW, cropH } = currentCroppedImageDims(meta);
+        const wVal = Math.max(1, Math.round(hVal * (cropW / cropH)));
+        imageEditState.width = String(wVal);
+        $("img-edit-width").value = String(wVal);
+      }
+    }
+    renderImageEditorCanvasAndOverlay();
+  });
+  $("img-edit-aspect-lock").addEventListener("click", () => {
+    if (!imageEditState) return;
+    imageEditState.keepAspect = !imageEditState.keepAspect;
+    renderImageEditorCanvasAndOverlay();
+  });
+  for (const stepBtn of document.querySelectorAll(".img-step-btn")) {
+    const dir = Number(stepBtn.dataset.step) || 1;
+    setIcon(stepBtn, dir > 0 ? "caret-up" : "caret-down");
+    stepBtn.addEventListener("click", (event) => {
+      if (!imageEditState) return;
+      const inputEl = $(stepBtn.dataset.dimTarget);
+      if (!inputEl) return;
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      const fallback = meta
+        ? (inputEl.id === "img-edit-width" ? currentCroppedImageDims(meta).outW : currentCroppedImageDims(meta).outH)
+        : 100;
+      const current = parseInt(inputEl.value, 10);
+      const base = Number.isFinite(current) && current > 0 ? current : fallback;
+      const delta = dir * (event.shiftKey ? 10 : 1);
+      inputEl.value = String(Math.max(1, base + delta));
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  for (const btn of document.querySelectorAll(".img-scale-btn")) {
+    btn.addEventListener("click", () => {
+      if (!imageEditState) return;
+      const scale = Number(btn.dataset.scale) || 1;
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      if (!meta) return;
+      const { rotW, rotH } = currentRotatedImageDims(meta);
+      const box = imageEditState.cropEnabled ? imageEditState.cropBox : { width: 1, height: 1 };
+      const baseW = Math.max(1, Math.round(box.width * rotW));
+      const baseH = Math.max(1, Math.round(box.height * rotH));
+      if (scale === 1) {
+        imageEditState.width = "";
+        imageEditState.height = "";
+      } else {
+        imageEditState.width = String(Math.max(1, Math.round(baseW * scale)));
+        imageEditState.height = String(Math.max(1, Math.round(baseH * scale)));
+      }
+      $("img-edit-width").value = imageEditState.width;
+      $("img-edit-height").value = imageEditState.height;
+      renderImageEditorCanvasAndOverlay();
+    });
+  }
+  $("img-edit-back").addEventListener("click", exitImageEditor);
+  $("img-edit-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("img-edit-apply").addEventListener("click", submitImageEditorResult);
+
+  $("word-redact-remove").addEventListener("click", () => {
+    if (!wordRedactState || !wordRedactState.terms.length) return;
+    wordRedactState.terms.pop();
+    renderWordRedactChips();
+    highlightWordRedactFrame();
+  });
+  $("word-redact-clear").addEventListener("click", () => {
+    if (!wordRedactState) return;
+    wordRedactState.terms = [];
+    renderWordRedactChips();
+    highlightWordRedactFrame();
+  });
+  $("word-redact-back").addEventListener("click", exitWordRedactViewer);
+  $("word-redact-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("word-redact-apply").addEventListener("click", () => {
+    if (!wordRedactState || !wordRedactState.terms.length) {
+      $("word-redact-error").textContent = "Selecione ao menos um trecho do texto para anonimizar.";
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation({
+      mode: "Manual",
+      terms: JSON.stringify(wordRedactState.terms),
+      name: wordRedactState.name,
+    });
+  });
+
+  $("excel-redact-remove").addEventListener("click", () => {
+    if (!excelRedactState || !excelRedactState.selections.length) return;
+    excelRedactState.selections.pop();
+    renderExcelRedactChips();
+    highlightExcelRedactFrame();
+  });
+  $("excel-redact-clear").addEventListener("click", () => {
+    if (!excelRedactState) return;
+    excelRedactState.selections = [];
+    renderExcelRedactChips();
+    highlightExcelRedactFrame();
+  });
+  $("excel-redact-back").addEventListener("click", exitExcelRedactViewer);
+  $("excel-redact-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("excel-redact-apply").addEventListener("click", () => {
+    if (!excelRedactState || !excelRedactState.selections.length) {
+      $("excel-redact-error").textContent = "Clique em uma célula ou selecione um trecho do texto para anonimizar.";
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation({
+      mode: "Manual",
+      terms: JSON.stringify(excelRedactState.selections),
+      name: excelRedactState.name,
+    });
+  });
+
+  $("img-edit-page").addEventListener("mousedown", (event) => {
+    if (!imageEditState || !imageEditState.cropEnabled || imageEditState.previewResult || event.button !== 0 || event.ctrlKey) return;
+    const pt = normalizedPointIn($("img-edit-page"), event);
+    const handle = event.target.closest(".crop-handle, .crop-edge");
+    const dir = handle ? handle.dataset.dir : (event.target.closest(".crop-box") ? "move" : null);
+    if (!dir) return;
+    event.preventDefault();
+    imageEditDrag = { dir, startPt: pt, startBox: { ...imageEditState.cropBox } };
+  });
+
   $("viewer-page").addEventListener("mousedown", (event) => {
     if (!signState || event.button !== 0) return;
     const removeBtn = event.target.closest(".sig-remove");
@@ -4437,6 +6950,22 @@ const booted = ready.then(async (bridge) => {
       renderCropOverlay();
       return;
     }
+    if (imageEditDrag && imageEditState) {
+      const pt = normalizedPointIn($("img-edit-page"), event);
+      const meta = imageEditState.loaded[state.paths[imageEditState.index]];
+      const { rotW, rotH } = currentRotatedImageDims(meta);
+      imageEditState.cropBox = updateImageBoxWithAspect(
+        imageEditDrag.dir,
+        imageEditDrag.startBox,
+        pt.x - imageEditDrag.startPt.x,
+        pt.y - imageEditDrag.startPt.y,
+        rotW,
+        rotH,
+        imageEditState.cropRatio,
+      );
+      renderImageEditorCanvasAndOverlay();
+      return;
+    }
     if (redactDrag && redactState) {
       const pt = normalizedPointIn($("redact-page"), event);
       if (redactDrag.kind === "move") {
@@ -4489,6 +7018,7 @@ const booted = ready.then(async (bridge) => {
       stagePan = null;
     }
     cropDrag = null;
+    imageEditDrag = null;
     viewerDrag = null;
     if (redactDrag && redactState) {
       const pending = redactDrag;
@@ -4512,6 +7042,8 @@ const booted = ready.then(async (bridge) => {
     } else if (state.view === "crop-viewer") {
       layoutCropPage();
       renderCropOverlay();
+    } else if (state.view === "image-editor") {
+      renderImageEditorCanvasAndOverlay();
     } else if (state.view === "pdf-viewer") {
       layoutPdfViewerPage();
     }
@@ -4523,12 +7055,19 @@ const booted = ready.then(async (bridge) => {
         closeMinimizeMenu();
         return;
       }
+      if (state.view === "main" && homeEditMode) {
+        cancelHomeReorder();
+        return;
+      }
       minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
     } else if (event.ctrlKey && card.classList.contains("viewer-mode")) {
       const applyZoom =
         state.view === "sign-viewer" ? setSignZoom
         : state.view === "redact-viewer" ? setRedactZoom
+        : state.view === "word-redact-viewer" ? applyWordRedactZoom
+        : state.view === "excel-redact-viewer" ? applyExcelRedactZoom
         : state.view === "crop-viewer" ? setCropZoom
+        : state.view === "image-editor" ? setImageEditorZoom
         : state.view === "pdf-viewer" ? setPdfViewerZoom
         : state.view === "compare-viewer" ? applyCompareZoom
         : state.view === "word-viewer" ? applyWordZoom
@@ -4536,7 +7075,10 @@ const booted = ready.then(async (bridge) => {
       const current =
         state.view === "sign-viewer" ? (signState?.zoom || 1)
         : state.view === "redact-viewer" ? (redactState?.zoom || 1)
+        : state.view === "word-redact-viewer" ? (wordRedactState?.zoom || 1)
+        : state.view === "excel-redact-viewer" ? (excelRedactState?.zoom || 1)
         : state.view === "crop-viewer" ? (cropState?.zoom || 1)
+        : state.view === "image-editor" ? (imageEditState?.zoom || 1)
         : state.view === "pdf-viewer" ? (pdfViewerState?.zoom || 1)
         : state.view === "word-viewer" ? wordZoom
         : compareZoom;
@@ -4582,12 +7124,28 @@ const booted = ready.then(async (bridge) => {
   });
   $("pipeline-search").addEventListener("input", (event) => {
     pipelineState.search = event.target.value;
-    renderPipelinePalette();
+    renderPipelinePalette({ resetScroll: true });
   });
+  const pipeSearchClear = $("pipeline-search-clear");
+  if (pipeSearchClear) {
+    pipeSearchClear.addEventListener("click", () => {
+      $("pipeline-search").value = "";
+      pipelineState.search = "";
+      renderPipelinePalette({ resetScroll: true });
+      $("pipeline-search").focus();
+    });
+  }
+  const pipeHideBtn = $("pipeline-hide-invalid");
+  if (pipeHideBtn) {
+    pipeHideBtn.addEventListener("click", () => {
+      pipelineState.hideIncompatible = !pipelineState.hideIncompatible;
+      renderPipelinePalette({ resetScroll: true });
+    });
+  }
   $("pipeline-name-input").addEventListener("input", (event) => {
     pipelineState.name = event.target.value;
     $("pipeline-save-msg").classList.add("hidden");
-    $("title").textContent = pipelineState.name.trim() || "Criar pipeline";
+    $("title").textContent = pipelineState.name.trim() || tr("pipe_create", "Criar pipeline");
     syncPipelineControls();
   });
   $("pipeline-icon-btn").addEventListener("click", (event) => {

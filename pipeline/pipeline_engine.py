@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
+import app_settings
+import i18n
 from catalog import CATEGORIES, OPERATIONS, form_fields
 from downloads import temporary_output_dir
 
@@ -39,6 +41,8 @@ TYPE_LABELS: dict[str, str] = {
     "docx": "Word (.docx)",
     "pptx": "PowerPoint (.pptx)",
     "xlsx": "Excel (.xlsx)",
+    "xlsx_multi": "2+ Excel (.xlsx)",
+    "xlsx_pair": "2 Excel (.xlsx)",
     "png": "PNG",
     "jpg": "JPG",
     "webp": "WEBP",
@@ -52,6 +56,13 @@ TYPE_LABELS: dict[str, str] = {
     "html": "HTML",
     "json": "JSON",
     "csv": "CSV",
+    "ref_source": "TXT / MD / HTML",
+    "bib": "BibTeX (.bib)",
+    "ris": "RIS (.ris)",
+    "xml": "XML / MODS (.xml)",
+    "nbib": "NBIB (.nbib)",
+    "rdf": "RDF (.rdf)",
+    "enw": "EndNote (.enw)",
     "folder(pdf)": "Pasta de PDFs",
     "folder(png)": "Pasta de PNGs",
     "folder(jpg)": "Pasta de JPGs",
@@ -60,6 +71,7 @@ TYPE_LABELS: dict[str, str] = {
     "folder(bmp)": "Pasta de BMPs",
     "folder(ico)": "Pasta de ICOs",
     "folder(csv)": "Pasta de CSVs",
+    "folder(xlsx)": "Pasta de Excel",
 }
 
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
@@ -72,8 +84,12 @@ _EXTENSIONS_FOR_INPUT: dict[str, tuple[str, ...]] = {
     "word_doc": (".docx", ".doc"),
     "pptx": (".pptx",),
     "powerpoint_doc": (".pptx", ".ppt"),
-    "xlsx": (".xlsx",),
+    "xlsx": (".xlsx", ".xlsm"),
+    "xlsx_multi": (".xlsx", ".xlsm"),
+    "xlsx_pair": (".xlsx", ".xlsm"),
     "excel_doc": (".xlsx", ".xls"),
+    "csv": (".csv", ".tsv"),
+    "json": (".json",),
     "png": (".png",),
     "jpg": (".jpg", ".jpeg"),
     "webp": (".webp",),
@@ -84,6 +100,7 @@ _EXTENSIONS_FOR_INPUT: dict[str, tuple[str, ...]] = {
     "txt": (".txt",),
     "md": (".md", ".markdown"),
     "html": (".html", ".htm"),
+    "ref_source": (".txt", ".md", ".markdown", ".html", ".htm"),
 }
 
 # Explicit (input_type, output_mode) per operation id.
@@ -120,6 +137,8 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "word_page_numbers": ("docx", "docx"),
     "word_to_pdf": ("word_doc", "pdf"),
     "word_to_markdown": ("docx", "md"),
+    "word_redact": ("docx", "docx"),
+    "word_strip_metadata": ("docx", "docx"),
     "word_tables": ("docx", "table_fmt"),
     "word_images": ("docx", "image_fmt"),
     "powerpoint_replace": ("pptx", "pptx"),
@@ -128,21 +147,47 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "powerpoint_to_pdf": ("powerpoint_doc", "pdf"),
     "powerpoint_tables": ("pptx", "table_fmt"),
     "powerpoint_images": ("pptx", "image_fmt"),
+    "excel_merge": ("xlsx_multi", "xlsx"),
+    "excel_split": ("xlsx", "folder(xlsx)"),
+    "excel_remove_sheets": ("xlsx", "xlsx"),
+    "excel_extract_sheets": ("xlsx", "xlsx"),
+    "excel_compare": ("xlsx_pair", "html"),
+    "excel_redact": ("xlsx", "xlsx"),
+    "excel_images": ("xlsx", "image_fmt"),
     "excel_to_pdf": ("excel_doc", "pdf"),
     "excel_to_csv": ("xlsx", "csv"),
     "excel_to_json": ("xlsx", "json"),
     "excel_to_markdown": ("xlsx", "md"),
     "excel_to_html": ("xlsx", "html"),
     "excel_to_txt": ("xlsx", "txt"),
+    "csv_to_excel": ("csv", "xlsx"),
+    "csv_to_json": ("csv", "json"),
+    "csv_to_markdown": ("csv", "md"),
+    "csv_to_html": ("csv", "html"),
+    "csv_to_txt": ("csv", "txt"),
+    "csv_to_pdf": ("csv", "pdf"),
+    "json_to_excel": ("json", "xlsx"),
+    "json_format": ("json", "json"),
+    "image_compress": ("image_multi", "image"),
+    "image_crop": ("image_multi", "image"),
+    "image_resize": ("image_multi", "image"),
+    "image_rotate": ("image_multi", "image"),
+    "image_strip_metadata": ("image_multi", "image"),
     "image_tables": ("image", "table_fmt"),
     "image_extract_text": ("image", "txt"),
+    "pdf_references": ("pdf", "ref_fmt"),
+    "word_references": ("docx", "ref_fmt"),
+    "text_references": ("ref_source", "ref_fmt"),
     "images_to_pdf": ("image_multi", "pdf"),
     "txt_to_pdf": ("txt", "pdf"),
     "txt_to_word": ("txt", "docx"),
+    "txt_to_markdown": ("txt", "md"),
     "markdown_to_pdf": ("md", "pdf"),
     "markdown_to_word": ("md", "docx"),
     "markdown_to_html": ("md", "html"),
     "html_to_pdf": ("html", "pdf"),
+    "html_to_word": ("html", "docx"),
+    "html_to_powerpoint": ("html", "pptx"),
 }
 
 for _src_img in ("png", "jpg", "webp", "tiff", "bmp"):
@@ -176,6 +221,8 @@ def step_output_type(op_id: str, values: dict[str, str] | None = None) -> str:
     if mode == "image_fmt":
         fmt = (vals.get("format") or "png").strip().lower()
         return f"folder({fmt})"
+    if mode == "ref_fmt":
+        return (vals.get("format") or "bib").strip().lower()
     return mode
 
 
@@ -187,11 +234,19 @@ def is_io_compatible(output_type: str, next_input_type: str) -> bool:
         return True
     if output_type == "pptx" and next_input_type == "powerpoint_doc":
         return True
-    if output_type == "xlsx" and next_input_type == "excel_doc":
+    if output_type == "xlsx" and next_input_type in ("excel_doc", "xlsx_multi"):
+        return True
+    if output_type == "folder(xlsx)" and next_input_type in ("xlsx_multi", "xlsx"):
+        return True
+    if output_type == "folder(csv)" and next_input_type == "csv":
+        return True
+    if output_type in ("txt", "md", "html") and next_input_type == "ref_source":
         return True
     if output_type == "pdf" and next_input_type == "pdf_multi":
         return True
     if output_type == "folder(pdf)" and next_input_type == "pdf_multi":
+        return True
+    if output_type == "image" and next_input_type == "image_multi":
         return True
     if output_type in ("png", "jpg", "webp", "tiff", "bmp", "ico") and next_input_type in ("image", "image_multi"):
         return True
@@ -218,8 +273,12 @@ def _category_map() -> dict[str, tuple[str, str]]:
 
 def get_pipeline_catalog() -> dict:
     """Serialize all operations and category filters for the interactive Pipeline UI."""
+    lang = str(app_settings.load().get("language") or "pt-BR")
     cat_of = _category_map()
-    categories = [{"id": cat.id, "label": cat.label, "color": cat.color} for cat in CATEGORIES]
+    categories = [
+        {"id": cat.id, "label": i18n.tr_category_or_group(cat.label, lang), "color": cat.color}
+        for cat in CATEGORIES
+    ]
     items: list[dict] = []
     seen: set[str] = set()
 
@@ -230,22 +289,28 @@ def get_pipeline_catalog() -> dict:
         op = OPERATIONS[op_id]
         in_type, out_mode = _OPERATION_SPECS[op_id]
         cat_id, cat_label = cat_of.get(op_id, ("multi", "Geral"))
+        fields = form_fields(op, [])
+        if lang != "pt-BR":
+            for fld in fields:
+                fld["label"] = i18n.tr_field(fld["label"], lang)
+                if fld.get("help"):
+                    fld["help"] = i18n.tr_help(fld["help"], lang)
         items.append({
             "id": op.id,
-            "label": op.label,
+            "label": i18n.tr_operation(op.label, lang),
             "icon": op.icon,
             "color": op.color,
             "badge": op.badge,
             "category_id": cat_id,
-            "category_label": cat_label,
+            "category_label": i18n.tr_category_or_group(cat_label, lang),
             "input_type": in_type,
-            "input_label": type_label(in_type),
+            "input_label": i18n.tr_pipeline_type(type_label(in_type), lang),
             "output_mode": out_mode,
             "output_type": step_output_type(op_id),
-            "output_label": type_label(step_output_type(op_id)),
+            "output_label": i18n.tr_pipeline_type(type_label(step_output_type(op_id)), lang),
             "multiple": op.pick.multiple,
             "file_types": list(op.pick.file_types),
-            "fields": form_fields(op, []),
+            "fields": fields,
         })
 
     def walk_group(group) -> None:

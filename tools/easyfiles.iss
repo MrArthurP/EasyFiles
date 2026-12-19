@@ -2,7 +2,7 @@
 ; Compile via: python tools\build_installer.py
 
 #ifndef AppVersion
-  #define AppVersion "1.6.0"
+  #define AppVersion "1.6.1"
 #endif
 
 [Setup]

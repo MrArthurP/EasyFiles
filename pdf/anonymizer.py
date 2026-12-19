@@ -1,7 +1,18 @@
-"""Automatic sensitive-data detection (regex + open-source Portuguese NLP) for PDF anonymization."""
+"""Automatic sensitive-data detection (regex + open-source multilingual NLP) for document anonymization."""
 
 import re
+import sys
 import threading
+from pathlib import Path
+
+_MAIN_DIR = str(Path(__file__).resolve().parent.parent / "main")
+if _MAIN_DIR not in sys.path:
+    sys.path.insert(0, _MAIN_DIR)
+
+try:
+    import app_settings as _app_settings
+except Exception:  # pragma: no cover - standalone fallback
+    _app_settings = None
 
 ANONYMIZE_ENTITIES: tuple[tuple[str, str], ...] = (
     ("cpf", "CPF"),
@@ -34,7 +45,13 @@ DEFAULT_ANONYMIZE_ENTITIES: tuple[str, ...] = (
 )
 
 _NLP_LOCK = threading.Lock()
-_NLP_MODEL = None
+_NLP_MODELS: dict[str, object] = {}
+
+NLP_MODELS_BY_LANGUAGE: dict[str, tuple[str, ...]] = {
+    "pt-BR": ("pt_core_news_md", "pt_core_news_sm"),
+    "en": ("en_core_web_md", "en_core_web_sm"),
+    "es": ("es_core_news_md", "es_core_news_sm"),
+}
 
 _STOP_ENTITIES = {
     "cpf",
@@ -83,10 +100,41 @@ _STOP_ENTITIES = {
     "vigencia",
     "documento",
     "identidade",
+    "name",
+    "address",
+    "phone",
+    "date",
+    "birth",
+    "signature",
+    "page",
+    "contract",
+    "clause",
+    "section",
+    "summary",
+    "report",
+    "value",
+    "nombre",
+    "dirección",
+    "direccion",
+    "teléfono",
+    "telefono",
+    "fecha",
+    "firma",
+    "cláusula",
+    "informe",
+    "dni",
+    "nie",
+    "ssn",
 }
-_CONNECTORS = {"de", "da", "do", "das", "dos", "e", "em", "na", "no", "para", "por", "a", "o"}
+_CONNECTORS = {
+    "de", "da", "do", "das", "dos", "e", "em", "na", "no", "para", "por", "a", "o",
+    "of", "the", "and", "in", "at", "to", "for", "by",
+    "del", "la", "el", "las", "los", "y", "en", "al",
+}
 
 _CPF_RE = re.compile(r"(?<!\d)(\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?!\d)")
+_SSN_RE = re.compile(r"(?<!\d)((?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})(?!\d)")
+_DNI_NIE_RE = re.compile(r"(?i)\b(\d{8}-?[A-HJ-NP-TV-Z]|[XYZ]-?\d{7}-?[A-HJ-NP-TV-Z])\b")
 _CNPJ_RE = re.compile(r"(?<!\d)(\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2})(?!\d)")
 _RG_FORMATTED_RE = re.compile(r"(?<!\d)(\d{1,2}\.\d{3}\.\d{3}-[\dXx])(?!\d)")
 _RG_CONTEXT_RE = re.compile(
@@ -95,22 +143,29 @@ _RG_CONTEXT_RE = re.compile(
 )
 _EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b")
 _PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+55\s?)?(?:\(0?\d{2}\)|0?\d{2})[\s.\-]?(?:9\d{4}|\d{4})[\s.\-]?\d{4}(?!\d)"
+    r"(?<!\d)(?:(?:\+55\s?)?(?:\(0?\d{2}\)|0?\d{2})[\s.\-]?(?:9\d{4}|\d{4})[\s.\-]?\d{4}"
+    r"|(?:\+1[\s.\-]?)?\(\d{3}\)[\s.\-]?\d{3}[\s.\-]?\d{4}"
+    r"|\+1[\s.\-]\d{3}[\s.\-]\d{3}[\s.\-]\d{4}"
+    r"|\+34[\s.\-]?\d{3}[\s.\-]?\d{3}[\s.\-]?\d{3})(?!\d)"
 )
 _PHONE_CONTEXT_RE = re.compile(
-    r"(?i)\b(?:Telefone|Tel\.?|Celular|Cel\.?|WhatsApp|Fone)\s*[:\-]?\s*(\+?[\d\s().\-]{8,18}\d)"
+    r"(?i)\b(?:Telefone|Tel\.?|Celular|Cel\.?|WhatsApp|Fone|Phone|Mobile|Tel[eé]fono|M[oó]vil)\s*[:\-]?\s*(\+?[\d\s().\-]{7,18}\d)"
 )
 _BIRTH_CONTEXT_RE = re.compile(
-    r"(?i)\b(?:data\s+de\s+nascimento|dt\.?\s*nasc\.?|nasc(?:imento|ido\s+em)?|d\.n\.)"
-    r"\s*[:\-]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{1,2}\s+de\s+[A-Za-zÀ-ÿ]+\s+de\s+\d{4})"
+    r"(?i)\b(?:data\s+de\s+nascimento|dt\.?\s*nasc\.?|nasc(?:imento|ido\s+em)?|d\.n\.|date\s+of\s+birth|d\.?o\.?b\.?|born(?:\s+on)?|fecha\s+de\s+nacimiento|nacido\s+el)"
+    r"\s*[:\-]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{1,2}\s+de\s+[A-Za-zÀ-ÿ]+\s+de\s+\d{4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4})"
 )
 _DATE_NUMERIC_RE = re.compile(
-    r"(?<!\d)(?:(?:0?[1-9]|[12]\d|3[01])[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:19\d{2}|20\d{2})|(?:19\d{2}|20\d{2})[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:0?[1-9]|[12]\d|3[01]))(?!\d)"
+    r"(?<!\d)(?:(?:0?[1-9]|[12]\d|3[01])[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:19\d{2}|20\d{2})"
+    r"|(?:0?[1-9]|1[0-2])[\/\-](?:0?[1-9]|[12]\d|3[01])[\/\-](?:19\d{2}|20\d{2})"
+    r"|(?:19\d{2}|20\d{2})[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:0?[1-9]|[12]\d|3[01]))(?!\d)"
 )
 _DATE_TEXT_RE = re.compile(
-    r"(?i)\b(?:0?[1-9]|[12]\d|3[01])\s+de\s+"
-    r"(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
-    r"\s+de\s+(?:19\d{2}|20\d{2})\b"
+    r"(?i)\b(?:(?:0?[1-9]|[12]\d|3[01])\s+de\s+"
+    r"(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+    r"|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)"
+    r"\s+de\s+(?:19\d{2}|20\d{2})"
+    r"|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+(?:0?[1-9]|[12]\d|3[01]),?\s+(?:19\d{2}|20\d{2}))\b"
 )
 _TIME_RE = re.compile(
     r"(?i)(?<!\d)(?:(?:[01]?\d|2[0-3])h[0-5]\d\b|(?:[01]?\d|2[0-3])h\b|(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b)"
@@ -128,15 +183,18 @@ _IDENTIFIER_AFTER_RE = re.compile(
 )
 _NUMBER_MEASURE_RE = re.compile(r"(?<!\d)(\d+(?:[.,/]\d+)*)(?!\d)")
 _STREET_RE = re.compile(
-    r"(?i)\b(?:Rua|R\.|Avenida|Av\.|Alameda|Al\.|Travessa|Tv\.|Praça|Pç\.|Estrada|Rodovia|Rod\.|Largo|Servidão|Condomínio|Qd\.|Quadra)"
+    r"(?i)(?:\b(?:Rua|R\.|Avenida|Av\.|Avda\.|Alameda|Al\.|Travessa|Tv\.|Praça|Pç\.|Estrada|Rodovia|Rod\.|Largo|Servidão|Condomínio|Qd\.|Quadra|Calle|C\/|Paseo|Plaza)"
     r"\s+[A-ZÀ-ÿ0-9][^\n,;]{2,70}(?:,\s*(?:n[º°.]?\s*)?\d{1,6}[A-Za-z]?(?:\s*[-–]\s*[^\n,;]{2,40})?)?"
+    r"|\b\d{1,6}\s+[A-Z][A-Za-z0-9.\s]{2,45}\s+(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?|Court|Ct\.?)\b)"
 )
 _ADDRESS_CONTEXT_RE = re.compile(
-    r"(?i)\b(?:Endere[çc]o|Logradouro|Domic[íi]lio|Resid[êe]ncia)\s*[:\-]\s*([^\n]{5,110})"
+    r"(?i)\b(?:Endere[çc]o|Logradouro|Domic[íi]lio|Resid[êe]ncia|Address|Direcci[oó]n)\s*[:\-]\s*([^\n]{5,110})"
 )
 _PERSON_CONTEXT_RE = re.compile(
-    r"(?im)\b(?:Nome(?:\s+completo)?|Titular|Paciente|Cliente|Autor|Réu|Requerente|Funcionário|Colaborador|Responsável|Assinado\s+por)"
-    r"\s*[:\-]\s*([A-ZÀ-Ÿ][A-Za-zÀ-ÿ]+(?:\s+(?:da|de|do|das|dos|e|[A-ZÀ-Ÿ][A-Za-zÀ-ÿ]+)){1,6})"
+    r"(?im)\b(?:Nome(?:\s+completo)?|Titular|Paciente|Cliente|Autor|Réu|Requerente|Funcionário|Colaborador|Responsável|Assinado\s+por"
+    r"|Full\s+Name|Name|Patient|Client|Customer|Employee|Signed\s+by"
+    r"|Nombre(?:\s+completo)?|Empleado|Firmado\s+por)"
+    r"\s*[:\-]\s*([A-ZÀ-Ÿ][A-Za-zÀ-ÿ]+(?:\s+(?:da|de|do|das|dos|del|la|y|e|[A-ZÀ-Ÿ][A-Za-zÀ-ÿ]+)){1,6})"
 )
 _CARD_RE = re.compile(r"(?<!\d)(\d{4}(?:[\s\-]?\d{4}){2,3}\d{0,3})(?!\d)")
 _BANK_CONTEXT_RE = re.compile(
@@ -160,25 +218,45 @@ def parse_entity_selection(raw: str | list[str] | tuple[str, ...] | None) -> lis
     return selected
 
 
-def load_nlp():
-    """Load and cache the lightweight Portuguese spaCy NER pipeline."""
-    global _NLP_MODEL
+def current_nlp_language(language: str | None = None) -> str:
+    if isinstance(language, str) and language in NLP_MODELS_BY_LANGUAGE:
+        return language
+    if _app_settings is not None:
+        try:
+            configured = _app_settings.load().get("language", "pt-BR")
+            if isinstance(configured, str) and configured in NLP_MODELS_BY_LANGUAGE:
+                return configured
+        except Exception:
+            pass
+    return "pt-BR"
+
+
+def load_nlp(language: str | None = None):
+    """Load and cache the spaCy NER pipeline matching the active app language."""
+    lang = current_nlp_language(language)
     with _NLP_LOCK:
-        if _NLP_MODEL is None:
+        if lang not in _NLP_MODELS:
             import spacy
 
             disabled = ["morphologizer", "parser", "lemmatizer", "attribute_ruler"]
-            for model_name in ("pt_core_news_md", "pt_core_news_sm"):
+            preferred = list(NLP_MODELS_BY_LANGUAGE.get(lang, NLP_MODELS_BY_LANGUAGE["pt-BR"]))
+            for fallback_group in NLP_MODELS_BY_LANGUAGE.values():
+                for candidate in fallback_group:
+                    if candidate not in preferred:
+                        preferred.append(candidate)
+            loaded = None
+            for model_name in preferred:
                 try:
-                    _NLP_MODEL = spacy.load(model_name, disable=disabled)
+                    loaded = spacy.load(model_name, disable=disabled)
                     break
                 except OSError:
                     continue
-            if _NLP_MODEL is None:
+            if loaded is None:
                 raise RuntimeError(
-                    "Modelo NLP português (pt_core_news_md) não encontrado no ambiente."
+                    f"Modelo NLP ({preferred[0]}) não encontrado no ambiente."
                 )
-        return _NLP_MODEL
+            _NLP_MODELS[lang] = loaded
+        return _NLP_MODELS[lang]
 
 
 def _valid_cpf(digits: str) -> bool:
@@ -254,7 +332,12 @@ def _merge_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int, str]
 _NON_DIGIT_RE = re.compile(r"\D")
 
 
-def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: bool = True) -> list[tuple[int, int, str]]:
+def detect_sensitive_spans(
+    text: str,
+    entities: list[str] | set[str],
+    use_nlp: bool = True,
+    language: str | None = None,
+) -> list[tuple[int, int, str]]:
     """Return merged `(start_char, end_char, category)` spans detected via regex + spaCy NLP."""
     selected = set(entities)
     if not text.strip() or not selected:
@@ -271,6 +354,10 @@ def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: b
             has_mask = "." in raw and "-" in raw
             if (has_label and has_mask) or (_valid_cpf(digits) and ("." in raw or "-" in raw or has_label)):
                 spans.append((match.start(1), match.end(1), "cpf"))
+        for match in _SSN_RE.finditer(text):
+            spans.append((match.start(1), match.end(1), "cpf"))
+        for match in _DNI_NIE_RE.finditer(text):
+            spans.append((match.start(1), match.end(1), "cpf"))
 
     if "cnpj" in selected:
         for match in _CNPJ_RE.finditer(text):
@@ -353,13 +440,15 @@ def detect_sensitive_spans(text: str, entities: list[str] | set[str], use_nlp: b
 
     nlp_targets = {
         "PER": "person",
+        "PERSON": "person",
         "LOC": "address",
         "GPE": "address",
+        "FAC": "address",
         "ORG": "organization",
     }
     needed_labels = {label for label, category in nlp_targets.items() if category in selected}
     if use_nlp and needed_labels:
-        nlp = load_nlp()
+        nlp = load_nlp(language)
         doc = nlp(text)
         for ent in doc.ents:
             if ent.label_ not in needed_labels:

@@ -1,9 +1,11 @@
 """Conversions between file types (images, PDF, Word, PowerPoint, Excel, HTML, Markdown)."""
 
 import base64
+import codecs
 import csv
 import html as html_lib
 import io
+import json
 import os
 import re
 import shutil
@@ -17,7 +19,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
@@ -46,6 +48,424 @@ def convert_image(source: Path, name: str, target_format: str) -> Path:
     with output_file(out_name) as (output, file):
         file.write(data)
     return output
+
+
+_IMAGE_TRANSFORMS = (
+    "90° horário",
+    "90° anti-horário",
+    "180°",
+    "Espelhar horizontal",
+    "Espelhar vertical",
+)
+
+_IMAGE_TRANSFORM_MAP: dict[str, tuple[float, bool, bool]] = {
+    "90° horário": (90.0, False, False),
+    "90° anti-horário": (270.0, False, False),
+    "180°": (180.0, False, False),
+    "Espelhar horizontal": (0.0, True, False),
+    "Espelhar vertical": (0.0, False, True),
+}
+
+
+def _parse_bool_flag(raw) -> bool:
+    return str(raw or "").strip().lower() in ("sim", "true", "1", "yes", "on")
+
+
+def _parse_optional_dim(raw, label: str) -> int:
+    s = str(raw or "").strip()
+    if not s:
+        return 0
+    try:
+        val = int(round(float(s)))
+    except ValueError as exc:
+        raise ValueError(f"{label} inválida") from exc
+    if val < 1:
+        raise ValueError(f"{label} deve ser maior que zero")
+    return val
+
+
+def _parse_crop_box_spec(raw) -> dict[str, float] | None:
+    if not raw:
+        return None
+    data = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(data, dict):
+        return None
+    x = max(0.0, min(0.99, float(data.get("x", 0.0))))
+    y = max(0.0, min(0.99, float(data.get("y", 0.0))))
+    w = max(0.01, min(1.0 - x, float(data.get("width", 1.0 - x))))
+    h = max(0.01, min(1.0 - y, float(data.get("height", 1.0 - y))))
+    if x <= 1e-4 and y <= 1e-4 and w >= 0.999 and h >= 0.999:
+        return None
+    return {"x": x, "y": y, "width": w, "height": h}
+
+
+def _parse_margins_pct(raw: str) -> tuple[float, float, float, float] | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    parts = [p.strip() for p in re.split(r"[,;\s]+", text) if p.strip()]
+    if len(parts) == 1:
+        nums = [float(parts[0])] * 4
+    elif len(parts) == 4:
+        nums = [float(p) for p in parts]
+    else:
+        raise ValueError("informe 1 ou 4 margens de corte em % (ex.: 10 ou 5, 10, 5, 10)")
+    for n in nums:
+        if not 0.0 <= n < 95.0:
+            raise ValueError("cada margem em % deve ficar entre 0 e 94")
+    return (nums[0], nums[1], nums[2], nums[3])
+
+
+def _apply_image_geometry(
+    image: Image.Image,
+    *,
+    rotate_deg: float = 0.0,
+    flip_h: bool = False,
+    flip_v: bool = False,
+    crop_box: dict[str, float] | None = None,
+    margins_pct: tuple[float, float, float, float] | None = None,
+    target_w: int = 0,
+    target_h: int = 0,
+    preserve_aspect: bool = True,
+) -> Image.Image:
+    out = ImageOps.exif_transpose(image)
+    if flip_h:
+        out = ImageOps.mirror(out)
+    if flip_v:
+        out = ImageOps.flip(out)
+
+    deg = float(rotate_deg or 0.0) % 360.0
+    if abs(deg) > 1e-3:
+        rounded = round(deg)
+        if abs(deg - rounded) < 1e-3 and rounded % 90 == 0:
+            turns = rounded % 360
+            if turns == 90:
+                out = out.transpose(Image.Transpose.ROTATE_270)
+            elif turns == 180:
+                out = out.transpose(Image.Transpose.ROTATE_180)
+            elif turns == 270:
+                out = out.transpose(Image.Transpose.ROTATE_90)
+        else:
+            src_alpha = out if "A" in out.mode else out.convert("RGBA")
+            out = src_alpha.rotate(-deg, resample=Image.BICUBIC, expand=True)
+
+    cur_w, cur_h = max(1, out.width), max(1, out.height)
+    if crop_box is not None:
+        left = max(0, min(cur_w - 1, round(crop_box["x"] * cur_w)))
+        top = max(0, min(cur_h - 1, round(crop_box["y"] * cur_h)))
+        right = max(left + 1, min(cur_w, round((crop_box["x"] + crop_box["width"]) * cur_w)))
+        bottom = max(top + 1, min(cur_h, round((crop_box["y"] + crop_box["height"]) * cur_h)))
+        out = out.crop((left, top, right, bottom))
+    elif margins_pct is not None and any(m > 0 for m in margins_pct):
+        m_left, m_top, m_right, m_bottom = margins_pct
+        left = round(cur_w * (m_left / 100.0))
+        top = round(cur_h * (m_top / 100.0))
+        right = cur_w - round(cur_w * (m_right / 100.0))
+        bottom = cur_h - round(cur_h * (m_bottom / 100.0))
+        if right <= left or bottom <= top:
+            raise ValueError("as margens de corte são maiores que a imagem")
+        out = out.crop((left, top, right, bottom))
+
+    cur_w, cur_h = max(1, out.width), max(1, out.height)
+    if target_w and target_h:
+        if preserve_aspect:
+            scale = min(target_w / cur_w, target_h / cur_h)
+            new_w = max(1, round(cur_w * scale))
+            new_h = max(1, round(cur_h * scale))
+        else:
+            new_w, new_h = target_w, target_h
+        out = out.resize((new_w, new_h), Image.LANCZOS)
+    elif target_w:
+        new_h = max(1, round(cur_h * (target_w / cur_w)))
+        out = out.resize((target_w, new_h), Image.LANCZOS)
+    elif target_h:
+        new_w = max(1, round(cur_w * (target_h / cur_h)))
+        out = out.resize((new_w, new_h), Image.LANCZOS)
+    return out
+
+
+def _image_output_ext(source: Path) -> str:
+    ext = source.suffix.lower().lstrip(".")
+    if ext == "jpeg":
+        return "jpg"
+    if ext == "tif":
+        return "tiff"
+    return ext if ext in ("png", "jpg", "webp", "tiff", "bmp") else "png"
+
+
+def _encode_image_quality(image: Image.Image, fmt: str, quality: int = 90) -> bytes:
+    fmt = {"jpeg": "jpg", "tif": "tiff"}.get(fmt.lower(), fmt.lower())
+    if fmt in ("jpg", "bmp") and image.mode in ("RGBA", "LA", "P"):
+        rgba = image.convert("RGBA")
+        flat = Image.new("RGB", rgba.size, "white")
+        flat.paste(rgba, mask=rgba.getchannel("A"))
+        image = flat
+    elif fmt == "jpg" and image.mode not in ("RGB", "L"):
+        image = image.convert("RGB")
+    elif image.mode not in ("RGB", "RGBA", "L", "LA"):
+        image = image.convert("RGB")
+    buf = io.BytesIO()
+    pil_fmt = {"jpg": "JPEG", "tiff": "TIFF"}.get(fmt, fmt.upper())
+    kwargs = {"optimize": True}
+    if fmt in ("jpg", "webp"):
+        kwargs["quality"] = max(10, min(95, int(quality)))
+    image.save(buf, format=pil_fmt, **kwargs)
+    return buf.getvalue()
+
+
+def _save_image_batch(sources: list[Path], name: str, transform_fn) -> Path:
+    if not sources:
+        raise ValueError("selecione pelo menos uma imagem")
+    if len(sources) == 1:
+        src = sources[0]
+        fmt, data = transform_fn(src)
+        with output_file(with_extension(name, f".{fmt}")) as (output, file):
+            file.write(data)
+        return output
+    folder = output_directory(output_name(name))
+    used: set[str] = set()
+    for src in sources:
+        fmt, data = transform_fn(src)
+        candidate = f"{src.stem}.{fmt}"
+        n = 2
+        while candidate.lower() in used:
+            candidate = f"{src.stem}_{n}.{fmt}"
+            n += 1
+        used.add(candidate.lower())
+        (folder / candidate).write_bytes(data)
+    return folder
+
+
+def image_compress(sources: list[Path], name: str, quality: str = "75", max_width: str = "") -> Path:
+    """Compress 1+ images by adjusting quality (10-95) and optional maximum width."""
+    try:
+        q_val = max(10, min(95, int(str(quality).strip() or "75")))
+    except ValueError as exc:
+        raise ValueError("qualidade inválida (informe um número de 10 a 95)") from exc
+    max_w = 0
+    if str(max_width).strip():
+        try:
+            max_w = int(str(max_width).strip())
+        except ValueError as exc:
+            raise ValueError("largura máxima inválida") from exc
+        if max_w < 16:
+            raise ValueError("a largura máxima deve ser pelo menos 16 px")
+
+    def _run(src: Path) -> tuple[str, bytes]:
+        ext = _image_output_ext(src)
+        out_fmt = "webp" if ext == "bmp" else ext
+        with Image.open(src) as raw:
+            img = ImageOps.exif_transpose(raw)
+            if max_w and img.width > max_w:
+                new_h = max(1, round(img.height * (max_w / img.width)))
+                img = img.resize((max_w, new_h), Image.LANCZOS)
+            return out_fmt, _encode_image_quality(img, out_fmt, quality=q_val)
+
+    return _save_image_batch(sources, name, _run)
+
+
+def image_crop(
+    sources: list[Path],
+    name: str,
+    margins: str = "",
+    crop_box: str = "",
+    rotate_deg: str = "0",
+    flip_h: str = "Não",
+    flip_v: str = "Não",
+    width: str = "",
+    height: str = "",
+    keep_aspect: str = "Sim",
+) -> Path:
+    """Crop 1+ images (normalized box or % margins) with optional rotation, flip and resize."""
+    parsed_box = _parse_crop_box_spec(crop_box)
+    parsed_margins = _parse_margins_pct(margins) if parsed_box is None and str(margins or "").strip() else None
+    deg = float(str(rotate_deg or "0").strip() or "0")
+    fh = _parse_bool_flag(flip_h)
+    fv = _parse_bool_flag(flip_v)
+    target_w = _parse_optional_dim(width, "largura")
+    target_h = _parse_optional_dim(height, "altura")
+    preserve = str(keep_aspect).strip().lower() != "não"
+    if (
+        parsed_box is None
+        and (parsed_margins is None or not any(m > 0 for m in parsed_margins))
+        and abs(deg % 360.0) <= 1e-3
+        and not fh
+        and not fv
+        and not target_w
+        and not target_h
+    ):
+        raise ValueError("defina uma área de corte, rotação ou novo tamanho")
+
+    def _run(src: Path) -> tuple[str, bytes]:
+        fmt = _image_output_ext(src)
+        with Image.open(src) as raw:
+            out = _apply_image_geometry(
+                raw,
+                rotate_deg=deg,
+                flip_h=fh,
+                flip_v=fv,
+                crop_box=parsed_box,
+                margins_pct=parsed_margins,
+                target_w=target_w,
+                target_h=target_h,
+                preserve_aspect=preserve,
+            )
+            return fmt, _encode_image_quality(out, fmt, quality=94)
+
+    return _save_image_batch(sources, name, _run)
+
+
+_IMAGE_ASPECT_RATIOS: tuple[str, ...] = ("Livre", "1:1", "4:3", "16:9", "3:4", "9:16")
+_IMAGE_ASPECT_VALUES: dict[str, float | None] = {
+    "Livre": None,
+    "1:1": 1.0,
+    "4:3": 4.0 / 3.0,
+    "16:9": 16.0 / 9.0,
+    "3:4": 3.0 / 4.0,
+    "9:16": 9.0 / 16.0,
+}
+
+
+def _center_crop_box_for_ratio(cur_w: int, cur_h: int, target_ratio: float) -> dict[str, float] | None:
+    cur_ratio = cur_w / max(1, cur_h)
+    if abs(cur_ratio - target_ratio) < 1e-3:
+        return None
+    if cur_ratio > target_ratio:
+        crop_w_norm = (target_ratio * cur_h) / max(1, cur_w)
+        return {"x": (1.0 - crop_w_norm) / 2.0, "y": 0.0, "width": crop_w_norm, "height": 1.0}
+    crop_h_norm = (cur_w / target_ratio) / max(1, cur_h)
+    return {"x": 0.0, "y": (1.0 - crop_h_norm) / 2.0, "width": 1.0, "height": crop_h_norm}
+
+
+def image_resize(
+    sources: list[Path],
+    name: str,
+    width: str = "",
+    height: str = "",
+    keep_aspect: str = "Sim",
+    *,
+    crop_box: str = "",
+    rotate_deg: str = "0",
+    flip_h: str = "Não",
+    flip_v: str = "Não",
+    aspect_ratio: str = "Livre",
+) -> Path:
+    """Resize 1+ images to the given width/height or preset aspect ratio (with optional crop/rotate)."""
+    target_w = _parse_optional_dim(width, "largura")
+    target_h = _parse_optional_dim(height, "altura")
+    parsed_box = _parse_crop_box_spec(crop_box)
+    deg = float(str(rotate_deg or "0").strip() or "0")
+    fh = _parse_bool_flag(flip_h)
+    fv = _parse_bool_flag(flip_v)
+    ratio_key = str(aspect_ratio or "Livre").strip() or "Livre"
+    if ratio_key not in _IMAGE_ASPECT_VALUES:
+        raise ValueError(f"proporção inválida: {aspect_ratio}")
+    ratio_val = _IMAGE_ASPECT_VALUES[ratio_key]
+    if (
+        not target_w
+        and not target_h
+        and parsed_box is None
+        and ratio_val is None
+        and abs(deg % 360.0) <= 1e-3
+        and not fh
+        and not fv
+    ):
+        raise ValueError("informe a nova largura, altura, proporção ou ambas")
+    preserve = str(keep_aspect).strip().lower() != "não"
+
+    eff_w, eff_h = target_w, target_h
+    if ratio_val is not None:
+        if eff_w and not eff_h:
+            eff_h = max(1, round(eff_w / ratio_val))
+        elif eff_h and not eff_w:
+            eff_w = max(1, round(eff_h * ratio_val))
+
+    def _run(src: Path) -> tuple[str, bytes]:
+        fmt = _image_output_ext(src)
+        with Image.open(src) as raw:
+            base = _apply_image_geometry(
+                raw,
+                rotate_deg=deg,
+                flip_h=fh,
+                flip_v=fv,
+                crop_box=parsed_box,
+            )
+            ratio_box = _center_crop_box_for_ratio(base.width, base.height, ratio_val) if (ratio_val and parsed_box is None and preserve) else None
+            resized = _apply_image_geometry(
+                base,
+                crop_box=ratio_box,
+                target_w=eff_w,
+                target_h=eff_h,
+                preserve_aspect=preserve,
+            )
+            return fmt, _encode_image_quality(resized, fmt, quality=92)
+
+    return _save_image_batch(sources, name, _run)
+
+
+def image_rotate(
+    sources: list[Path],
+    name: str,
+    transform: str = "90° horário",
+    *,
+    crop_box: str = "",
+    rotate_deg: str = "",
+    flip_h: str = "",
+    flip_v: str = "",
+    width: str = "",
+    height: str = "",
+    keep_aspect: str = "Sim",
+) -> Path:
+    """Rotate or mirror 1+ images (plus optional crop/resize from the visual editor)."""
+    has_manual_rot = bool(str(rotate_deg or "").strip() or str(flip_h or "").strip() or str(flip_v or "").strip())
+    if has_manual_rot:
+        deg = float(str(rotate_deg or "0").strip() or "0")
+        fh = _parse_bool_flag(flip_h)
+        fv = _parse_bool_flag(flip_v)
+    else:
+        if transform not in _IMAGE_TRANSFORM_MAP:
+            raise ValueError(f"transformação inválida: {transform}")
+        deg, fh, fv = _IMAGE_TRANSFORM_MAP[transform]
+
+    parsed_box = _parse_crop_box_spec(crop_box)
+    target_w = _parse_optional_dim(width, "largura")
+    target_h = _parse_optional_dim(height, "altura")
+    preserve = str(keep_aspect).strip().lower() != "não"
+
+    def _run(src: Path) -> tuple[str, bytes]:
+        fmt = _image_output_ext(src)
+        with Image.open(src) as raw:
+            out = _apply_image_geometry(
+                raw,
+                rotate_deg=deg,
+                flip_h=fh,
+                flip_v=fv,
+                crop_box=parsed_box,
+                target_w=target_w,
+                target_h=target_h,
+                preserve_aspect=preserve,
+            )
+            return fmt, _encode_image_quality(out, fmt, quality=95)
+
+    return _save_image_batch(sources, name, _run)
+
+
+def image_strip_metadata(sources: list[Path], name: str) -> Path:
+    """Remove EXIF, GPS and XMP metadata from 1+ images by re-encoding pixel data."""
+
+    def _run(src: Path) -> tuple[str, bytes]:
+        fmt = _image_output_ext(src)
+        with Image.open(src) as raw:
+            img = ImageOps.exif_transpose(raw)
+            if img.mode == "P":
+                clean = Image.new("RGBA", img.size)
+                clean.paste(img.convert("RGBA"))
+            else:
+                clean = Image.new(img.mode, img.size)
+                clean.paste(img)
+            return fmt, _encode_image_quality(clean, fmt, quality=95)
+
+    return _save_image_batch(sources, name, _run)
 
 
 def images_to_pdf(sources: list[Path], name: str) -> Path:
@@ -94,17 +514,14 @@ def _pdf_to_images(source: Path, folder_name: str, extension: str) -> Path:
     return destination
 
 
-def pdf_to_powerpoint(source: Path, name: str) -> Path:
-    """One slide per page, with the page as a picture (the text is not editable)."""
-    import pymupdf
+def _pdf_document_to_pptx(document, out_name: str, empty_error: str) -> Path:
     from pptx import Presentation
     from pptx.util import Emu
 
-    name = with_extension(name, ".pptx")
+    if not document.page_count:
+        raise ValueError(empty_error)
     presentation = Presentation()
-    with tempfile.TemporaryDirectory() as temp, pymupdf.open(source) as document:
-        if not document.page_count:
-            raise ValueError("o PDF não contém páginas")
+    with tempfile.TemporaryDirectory() as temp:
         first = document[0].rect
         presentation.slide_width = Emu(round(first.width * 12700))
         presentation.slide_height = Emu(round(first.height * 12700))
@@ -116,9 +533,17 @@ def pdf_to_powerpoint(source: Path, name: str) -> Path:
             slide.shapes.add_picture(
                 str(image), 0, 0, width=presentation.slide_width, height=presentation.slide_height
             )
-    with output_file(name) as (output, file):
+    with output_file(with_extension(out_name, ".pptx")) as (output, file):
         presentation.save(file)
     return output
+
+
+def pdf_to_powerpoint(source: Path, name: str) -> Path:
+    """One slide per page, with the page as a picture (the text is not editable)."""
+    import pymupdf
+
+    with pymupdf.open(source) as document:
+        return _pdf_document_to_pptx(document, name, "o PDF não contém páginas")
 
 
 def _clean_md_cell(value: object) -> str:
@@ -536,6 +961,283 @@ def html_to_pdf(source: Path, name: str) -> Path:
     return output
 
 
+_WS_RUN_RE = re.compile(r"\s+")
+_HTTP_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+
+
+class _HtmlToWordParser:
+    """Lightweight HTML -> python-docx converter using the stdlib HTMLParser."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "head", "meta", "title", "noscript", "svg", "link"})
+    _BLOCK_TAGS = frozenset({"p", "div", "section", "article", "header", "footer", "main", "blockquote", "pre"})
+    _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+
+    def __init__(self, document, base_dir: Path) -> None:
+        from html.parser import HTMLParser
+
+        self.document = document
+        self.base_dir = base_dir
+        self._skip_depth = 0
+        self._paragraph = None
+        self._list_stack: list[str] = []
+        self._in_pre = False
+        self._in_blockquote = False
+        self._bold = 0
+        self._italic = 0
+        self._underline = 0
+        self._code = 0
+        self._in_table = 0
+        self._table_rows: list[list[tuple[bool, str]]] = []
+        self._current_row: list[tuple[bool, str]] | None = None
+        self._cell_is_header = False
+        self._cell_parts: list[str] | None = None
+
+        outer = self
+
+        class _Impl(HTMLParser):
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                outer._on_start(tag.lower(), dict(attrs))
+
+            def handle_endtag(self, tag: str) -> None:
+                outer._on_end(tag.lower())
+
+            def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                t = tag.lower()
+                outer._on_start(t, dict(attrs))
+                if t not in ("br", "hr", "img"):
+                    outer._on_end(t)
+
+            def handle_data(self, data: str) -> None:
+                outer._on_data(data)
+
+        self._parser = _Impl(convert_charrefs=True)
+
+    def feed(self, raw_html: str) -> None:
+        self._parser.feed(raw_html)
+        self._parser.close()
+        self._flush_table()
+
+    def _finish_paragraph(self) -> None:
+        self._paragraph = None
+
+    def _ensure_paragraph(self, style: str | None = None):
+        if self._paragraph is None:
+            self._paragraph = self.document.add_paragraph(style=style) if style else self.document.add_paragraph()
+            if self._in_blockquote:
+                from docx.shared import Inches
+
+                self._paragraph.paragraph_format.left_indent = Inches(0.35)
+        return self._paragraph
+
+    def _flush_table(self) -> None:
+        if not self._table_rows:
+            return
+        rows = self._table_rows
+        self._table_rows = []
+        cols = max((len(r) for r in rows), default=0)
+        if not cols:
+            return
+        table = self.document.add_table(rows=len(rows), cols=cols)
+        for r_idx, row in enumerate(rows):
+            for c_idx in range(cols):
+                cell = table.cell(r_idx, c_idx)
+                is_header, text = row[c_idx] if c_idx < len(row) else (False, "")
+                cell.text = ""
+                p = cell.paragraphs[0]
+                run = p.add_run(text.strip())
+                if is_header:
+                    run.bold = True
+
+    def _add_image(self, src: str | None, alt: str | None) -> None:
+        from docx.shared import Inches
+
+        self._finish_paragraph()
+        src_str = (src or "").strip()
+        if src_str.startswith("data:image/"):
+            try:
+                _meta, b64 = src_str.split(",", 1)
+                raw = base64.b64decode(b64)
+                with Image.open(io.BytesIO(raw)) as img:
+                    buf = io.BytesIO()
+                    img.convert("RGBA" if "A" in img.mode else "RGB").save(buf, format="PNG")
+                    buf.seek(0)
+                    self.document.add_picture(buf, width=Inches(5.5))
+                return
+            except Exception:
+                pass
+        elif src_str and not _HTTP_SCHEME_RE.match(src_str):
+            rel = unquote(src_str.split("?", 1)[0].split("#", 1)[0])
+            img_path = (self.base_dir / rel).resolve()
+            if img_path.is_file():
+                try:
+                    self.document.add_picture(str(img_path), width=Inches(5.5))
+                    return
+                except Exception:
+                    pass
+        if alt:
+            self.document.add_paragraph(alt.strip())
+
+    def _on_start(self, tag: str, attrs: dict[str, str | None]) -> None:
+        if tag in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+        if tag == "table":
+            if self._in_table == 0:
+                self._finish_paragraph()
+                self._table_rows = []
+            self._in_table += 1
+            return
+        if self._in_table > 0:
+            if tag == "tr":
+                self._current_row = []
+            elif tag in ("th", "td"):
+                self._cell_is_header = tag == "th"
+                self._cell_parts = []
+            elif tag == "br" and self._cell_parts is not None:
+                self._cell_parts.append("\n")
+            return
+        if tag in self._HEADING_TAGS:
+            self._finish_paragraph()
+            level = int(tag[1])
+            self._paragraph = self.document.add_heading("", level=max(1, min(6, level)))
+        elif tag in ("ul", "ol"):
+            self._finish_paragraph()
+            self._list_stack.append("List Number" if tag == "ol" else "List Bullet")
+        elif tag == "li":
+            self._finish_paragraph()
+            style = self._list_stack[-1] if self._list_stack else "List Bullet"
+            self._paragraph = self.document.add_paragraph(style=style)
+        elif tag == "pre":
+            self._finish_paragraph()
+            self._in_pre = True
+            self._code += 1
+            self._paragraph = self.document.add_paragraph()
+        elif tag == "blockquote":
+            self._finish_paragraph()
+            self._in_blockquote = True
+        elif tag in self._BLOCK_TAGS:
+            self._finish_paragraph()
+        elif tag == "br":
+            self._ensure_paragraph().add_run().add_break()
+        elif tag == "hr":
+            self._finish_paragraph()
+            self.document.add_paragraph("─" * 40)
+        elif tag == "img":
+            self._add_image(attrs.get("src"), attrs.get("alt"))
+        elif tag in ("strong", "b"):
+            self._bold += 1
+        elif tag in ("em", "i"):
+            self._italic += 1
+        elif tag == "u":
+            self._underline += 1
+        elif tag == "code":
+            self._code += 1
+
+    def _on_end(self, tag: str) -> None:
+        if tag in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
+        if self._skip_depth > 0:
+            return
+        if tag == "table" and self._in_table > 0:
+            self._in_table -= 1
+            if self._in_table == 0:
+                self._flush_table()
+            return
+        if self._in_table > 0:
+            if tag in ("th", "td") and self._current_row is not None and self._cell_parts is not None:
+                self._current_row.append((self._cell_is_header, "".join(self._cell_parts)))
+                self._cell_parts = None
+            elif tag == "tr" and self._current_row is not None:
+                if any(txt.strip() for _hdr, txt in self._current_row):
+                    self._table_rows.append(self._current_row)
+                self._current_row = None
+            return
+        if tag in self._HEADING_TAGS or tag == "li":
+            self._finish_paragraph()
+        elif tag in ("ul", "ol") and self._list_stack:
+            self._list_stack.pop()
+            self._finish_paragraph()
+        elif tag == "pre":
+            self._in_pre = False
+            self._code = max(0, self._code - 1)
+            self._finish_paragraph()
+        elif tag == "blockquote":
+            self._in_blockquote = False
+            self._finish_paragraph()
+        elif tag in self._BLOCK_TAGS:
+            self._finish_paragraph()
+        elif tag in ("strong", "b"):
+            self._bold = max(0, self._bold - 1)
+        elif tag in ("em", "i"):
+            self._italic = max(0, self._italic - 1)
+        elif tag == "u":
+            self._underline = max(0, self._underline - 1)
+        elif tag == "code":
+            self._code = max(0, self._code - 1)
+
+    def _on_data(self, data: str) -> None:
+        if self._skip_depth > 0 or not data:
+            return
+        if self._in_table > 0:
+            if self._cell_parts is not None:
+                collapsed = _WS_RUN_RE.sub(" ", data)
+                if collapsed:
+                    self._cell_parts.append(collapsed)
+            return
+        if self._in_pre:
+            text = data
+        else:
+            text = _WS_RUN_RE.sub(" ", data)
+            if not text.strip() and self._paragraph is None:
+                return
+        p = self._ensure_paragraph()
+        if not self._in_pre and not p.text and text.startswith(" "):
+            text = text.lstrip(" ")
+        if not text:
+            return
+        run = p.add_run(text)
+        if self._bold:
+            run.bold = True
+        if self._italic:
+            run.italic = True
+        if self._underline:
+            run.underline = True
+        if self._code:
+            run.font.name = "Consolas"
+
+
+def html_to_word(source: Path, name: str) -> Path:
+    """Convert a local HTML file (headings, formatting, lists, tables, images) to .docx."""
+    from docx import Document
+
+    raw_html = _read_text_file(source)
+    if not raw_html.strip():
+        raise ValueError("o arquivo HTML está vazio")
+    document = Document()
+    _HtmlToWordParser(document, source.parent).feed(raw_html)
+    if not document.paragraphs and not document.tables:
+        document.add_paragraph("")
+    out_name = with_extension(name, ".docx")
+    with output_file(out_name) as (output, file):
+        document.save(file)
+    return output
+
+
+def html_to_powerpoint(source: Path, name: str) -> Path:
+    """Render a local HTML file into a PowerPoint (.pptx), one slide per rendered page."""
+    import pymupdf
+
+    raw_html = _read_text_file(source)
+    if not raw_html.strip():
+        raise ValueError("o arquivo HTML está vazio")
+    pdf_bytes = _html_string_to_pdf_bytes(raw_html, archive_dir=source.parent)
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+        return _pdf_document_to_pptx(document, name, "não foi possível renderizar o arquivo HTML")
+
+
 def txt_to_pdf(source: Path, name: str) -> Path:
     """Render a plain-text (.txt) file as a clean paginated A4 PDF."""
     text = _read_text_file(source)
@@ -574,6 +1276,45 @@ def txt_to_word(source: Path, name: str) -> Path:
     name = with_extension(name, ".docx")
     with output_file(name) as (output, file):
         document.save(file)
+    return output
+
+
+_TXT_BULLET_LINE_RE = re.compile(r"^[•▪●◦·]\s+(.*)$")
+_TXT_UNDERLINE_H1_RE = re.compile(r"^={3,}\s*$")
+_TXT_UNDERLINE_H2_RE = re.compile(r"^-{3,}\s*$")
+
+
+def txt_to_markdown(source: Path, name: str) -> Path:
+    """Convert a plain-text (.txt) file into Markdown (.md), preserving paragraphs and lists."""
+    text = _read_text_file(source)
+    if not text.strip():
+        raise ValueError("o arquivo de texto está vazio")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out_lines: list[str] = []
+    i = 0
+    while i < len(lines):
+        cur = lines[i]
+        stripped = cur.strip()
+        if i + 1 < len(lines) and stripped:
+            nxt = lines[i + 1].strip()
+            if _TXT_UNDERLINE_H1_RE.match(nxt):
+                out_lines.append(f"# {stripped}")
+                i += 2
+                continue
+            if _TXT_UNDERLINE_H2_RE.match(nxt):
+                out_lines.append(f"## {stripped}")
+                i += 2
+                continue
+        bullet_m = _TXT_BULLET_LINE_RE.match(stripped)
+        if bullet_m:
+            out_lines.append(f"- {bullet_m.group(1)}")
+        else:
+            out_lines.append(cur.rstrip())
+        i += 1
+    md_text = re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip() + "\n"
+    out_name = with_extension(name, ".md")
+    with output_file(out_name) as (output, file):
+        file.write(md_text.encode("utf-8"))
     return output
 
 
@@ -990,16 +1731,31 @@ def _render_markdown_code_html(md_text: str, page_w: int) -> str:
             f'<span class="line-code">{rendered}</span></div>'
         )
 
+    return _wrap_code_sheet_html(rows, page_w)
+
+
+_JSON_TOKEN_RE = re.compile(
+    r'("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}\[\],:])'
+)
+_INI_SECTION_RE = re.compile(r"^(\s*\[[^\]]+\]\s*)(.*)$")
+_INI_KV_RE = re.compile(r"^(\s*[^=\s][^=]*?)(\s*=\s*)(.*)$")
+_INI_COMMENT_RE = re.compile(r"^\s*[;#].*$")
+
+
+def _wrap_code_sheet_html(rows: list[str], page_w: int, banner_html: str = "") -> str:
     return (
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
         "html,body{margin:0;padding:12px;background:#16171C;color:#E5E7EB;"
         "font:12.5px/1.6 'Consolas','Cascadia Mono','Courier New',monospace;}"
-        ".code-canvas{display:flex;justify-content:center;}"
+        ".code-canvas{display:flex;flex-direction:column;align-items:center;gap:8px;}"
+        f".code-banner{{box-sizing:border-box;width:{page_w}px;padding:7px 12px;border-radius:6px;"
+        "background:#262933;border:1px solid #383D4D;color:#E2E8F0;"
+        "font:11.5px/1.4 'Segoe UI',Calibri,Arial,sans-serif;}"
         f".code-sheet{{box-sizing:border-box;width:{page_w}px;min-height:760px;padding:14px 0;"
         "background:#1E2028;border:1px solid #303440;border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.45);}"
         ".code-row{display:flex;align-items:flex-start;padding:0 14px 0 0;}"
         ".code-row.in-fence{background:rgba(255,255,255,.03);}"
-        ".line-no{flex:none;width:42px;padding-right:12px;text-align:right;color:#64748B;user-select:none;}"
+        ".line-no{flex:none;width:48px;padding-right:12px;text-align:right;color:#64748B;user-select:none;}"
         ".line-code{flex:1;min-width:0;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;}"
         ".tok-h-mark{color:#C084FC;font-weight:700;}"
         ".tok-h-text{color:#60A5FA;font-weight:700;}"
@@ -1026,10 +1782,418 @@ def _render_markdown_code_html(md_text: str, page_w: int) -> str:
         ".tok-pipe{color:#38BDF8;font-weight:700;}"
         ".tok-table-sep,.tok-hr{color:#F472B6;font-weight:700;}"
         ".tok-punct{color:#94A3B8;}"
-        "</style></head><body><div class='code-canvas'><div class='code-sheet'>"
+        ".tok-json-key{color:#7DD3FC;font-weight:600;}"
+        ".tok-json-str{color:#86EFAC;}"
+        ".tok-json-num{color:#FBBF24;}"
+        ".tok-json-bool{color:#C084FC;font-weight:600;}"
+        ".tok-ini-section{color:#F472B6;font-weight:700;}"
+        ".tok-ini-key{color:#60A5FA;}"
+        "</style></head><body><div class='code-canvas'>"
+        f"{banner_html}<div class='code-sheet'>"
         + "".join(rows)
         + "</div></div></body></html>"
     )
+
+
+def _read_generic_text_file(source: Path, max_bytes: int = 2_000_000) -> tuple[str, bool, str]:
+    """Read a text file up to ``max_bytes``, supporting UTF-8/UTF-16/CP1252 and rejecting binary files."""
+    with source.open("rb") as handle:
+        raw = handle.read(max_bytes + 1)
+    truncated = len(raw) > max_bytes
+    if truncated:
+        raw = raw[:max_bytes]
+
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        if len(raw) % 2:
+            raw = raw[:-1]
+        return raw.decode("utf-16", errors="replace"), truncated, "UTF-16"
+
+    if b"\x00" in raw[:8192]:
+        raise ValueError("O arquivo parece ser binário e não pode ser aberto no visualizador de texto.")
+
+    try:
+        return raw.decode("utf-8-sig"), truncated, "UTF-8"
+    except UnicodeDecodeError as exc:
+        if truncated and exc.start >= len(raw) - 4:
+            try:
+                return raw[: exc.start].decode("utf-8-sig"), True, "UTF-8"
+            except UnicodeDecodeError:
+                pass
+        return raw.decode("cp1252", errors="replace"), truncated, "CP1252"
+
+
+def _highlight_json_line(line: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for match in _JSON_TOKEN_RE.finditer(line):
+        if match.start() > pos:
+            out.append(html_lib.escape(line[pos : match.start()]))
+        s_val, colon, num_val, bool_val, punct = match.groups()
+        if s_val is not None:
+            if colon is not None:
+                out.append(f'<span class="tok-json-key">{html_lib.escape(s_val)}</span>')
+                out.append(f'<span class="tok-punct">{html_lib.escape(colon)}</span>')
+            else:
+                out.append(f'<span class="tok-json-str">{html_lib.escape(s_val)}</span>')
+        elif num_val is not None:
+            out.append(f'<span class="tok-json-num">{html_lib.escape(num_val)}</span>')
+        elif bool_val is not None:
+            out.append(f'<span class="tok-json-bool">{html_lib.escape(bool_val)}</span>')
+        else:
+            out.append(f'<span class="tok-punct">{html_lib.escape(punct)}</span>')
+        pos = match.end()
+    if pos < len(line):
+        out.append(html_lib.escape(line[pos:]))
+    return "".join(out)
+
+
+def _render_numbered_text_html(text: str, page_w: int, *, mode: str = "plain", banner: str = "") -> str:
+    rows: list[str] = []
+    for line_no, line in enumerate(text.splitlines() or [""], start=1):
+        if mode == "json":
+            rendered = _highlight_json_line(line)
+        elif mode == "xml":
+            rendered = _highlight_html_line(line)
+        elif mode == "ini":
+            if _INI_COMMENT_RE.match(line):
+                rendered = f'<span class="tok-comment">{html_lib.escape(line)}</span>'
+            elif sec := _INI_SECTION_RE.match(line):
+                head, tail = sec.groups()
+                rendered = f'<span class="tok-ini-section">{html_lib.escape(head)}</span>{html_lib.escape(tail)}'
+            elif kv := _INI_KV_RE.match(line):
+                key, eq, val = kv.groups()
+                rendered = (
+                    f'<span class="tok-ini-key">{html_lib.escape(key)}</span>'
+                    f'<span class="tok-punct">{html_lib.escape(eq)}</span>'
+                    f'<span class="tok-json-str">{html_lib.escape(val)}</span>'
+                )
+            else:
+                rendered = html_lib.escape(line)
+        else:
+            rendered = html_lib.escape(line)
+        if not rendered:
+            rendered = "&nbsp;"
+        rows.append(
+            f'<div class="code-row"><span class="line-no">{line_no}</span>'
+            f'<span class="line-code">{rendered}</span></div>'
+        )
+    banner_html = f'<div class="code-banner">{html_lib.escape(banner)}</div>' if banner else ""
+    return _wrap_code_sheet_html(rows, page_w, banner_html=banner_html)
+
+
+def _detect_csv_delimiter(sample: str, suffix: str) -> str:
+    if suffix == ".tsv":
+        return "\t"
+    try:
+        dialect = csv.Sniffer().sniff(sample[:4096], delimiters=",;\t|")
+        return dialect.delimiter
+    except csv.Error:
+        counts = [(sample.count(sep), sep) for sep in (";", ",", "\t", "|")]
+        best_count, best_sep = max(counts, key=lambda item: item[0])
+        return best_sep if best_count > 0 else ","
+
+
+def _render_csv_table_html(text: str, suffix: str, page_w: int, extra_banner: str = "") -> tuple[str, int]:
+    max_rows = 1200
+    max_cols = 80
+    delimiter = _detect_csv_delimiter(text, suffix)
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    rows: list[list[str]] = []
+    truncated_rows = False
+    truncated_cols = False
+    for index, row in enumerate(reader):
+        if index >= max_rows:
+            truncated_rows = True
+            break
+        if len(row) > max_cols:
+            truncated_cols = True
+            row = row[:max_cols]
+        rows.append(row)
+
+    delim_label = "TAB" if delimiter == "\t" else delimiter
+    notes = [f"Delimitador: {delim_label}"]
+    if truncated_rows:
+        notes.append(f"exibindo as primeiras {max_rows} linhas")
+    if truncated_cols:
+        notes.append(f"primeiras {max_cols} colunas")
+    if extra_banner:
+        notes.append(extra_banner)
+    banner = " • ".join(notes)
+
+    if not rows:
+        table_html = '<div class="empty-grid">Arquivo CSV vazio.</div>'
+    else:
+        col_count = max(len(r) for r in rows)
+        headers = rows[0] + [""] * (col_count - len(rows[0]))
+        ths = '<th class="row-num">#</th>' + "".join(
+            f"<th>{html_lib.escape(col or f'Coluna {i}')}</th>" for i, col in enumerate(headers, start=1)
+        )
+        body_rows: list[str] = []
+        for r_idx, row in enumerate(rows[1:], start=2):
+            padded = row + [""] * (col_count - len(row))
+            tds = "".join(f"<td>{html_lib.escape(cell)}</td>" for cell in padded)
+            body_rows.append(f'<tr><th class="row-num">{r_idx}</th>{tds}</tr>')
+        if not body_rows:
+            body_rows.append(f'<tr><th class="row-num">1</th><td colspan="{col_count}" class="muted">Somente cabeçalho</td></tr>')
+        table_html = f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(body_rows)}</tbody></table>"
+
+    doc_html = (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+        "html,body{margin:0;padding:12px;background:#16171C;color:#111827;"
+        "font:10pt/1.45 'Segoe UI',Calibri,Arial,sans-serif;}"
+        ".csv-wrap{display:flex;flex-direction:column;gap:8px;min-width:min-content;}"
+        ".csv-banner{padding:7px 12px;border-radius:6px;background:#262933;border:1px solid #383D4D;"
+        "color:#E2E8F0;font-size:11.5px;}"
+        f".csv-card{{min-width:{page_w}px;background:#FFFFFF;border-radius:6px;overflow:auto;"
+        "box-shadow:0 6px 24px rgba(0,0,0,.45);}"
+        "table{border-collapse:collapse;width:100%;font-size:9.5pt;}"
+        "th,td{border:1px solid #CBD5E1;padding:5px 9px;text-align:left;vertical-align:top;max-width:320px;"
+        "word-wrap:break-word;overflow-wrap:anywhere;}"
+        "thead th{position:sticky;top:0;z-index:2;background:#F1F5F9;color:#0F172A;font-weight:700;}"
+        "tbody tr:nth-child(even) td{background:#F8FAFC;}"
+        "th.row-num{position:sticky;left:0;z-index:1;width:38px;min-width:38px;text-align:right;"
+        "background:#F1F5F9;color:#64748B;font-weight:600;user-select:none;}"
+        "thead th.row-num{z-index:3;}"
+        ".empty-grid{padding:28px;text-align:center;color:#475569;}"
+        ".muted{color:#64748B;font-style:italic;text-align:center;}"
+        f"</style></head><body><div class='csv-wrap'><div class='csv-banner'>{html_lib.escape(banner)}</div>"
+        f"<div class='csv-card'>{table_html}</div></div></body></html>"
+    )
+    return doc_html, len(rows)
+
+
+def render_text_preview(source: Path) -> dict:
+    """Render .txt, .csv, .json or any generic plain-text file for the built-in viewer."""
+    text, truncated, encoding_name = _read_generic_text_file(source)
+    suffix = source.suffix.lower()
+    page_w = 700
+    lines = text.splitlines() or [""]
+    line_count = len(lines)
+    trunc_note = "Arquivo grande: exibindo os primeiros 2 MB." if truncated else ""
+
+    if suffix in (".json", ".jsonl"):
+        raw_html = _render_numbered_text_html(text, page_w, mode="plain", banner=trunc_note)
+        pretty_text = None
+        invalid_note = ""
+        if not truncated:
+            try:
+                if suffix == ".json":
+                    pretty_text = json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+                else:
+                    formatted_items = [
+                        json.dumps(json.loads(line), indent=2, ensure_ascii=False)
+                        for line in text.splitlines()
+                        if line.strip()
+                    ]
+                    pretty_text = "\n\n".join(formatted_items) if formatted_items else ""
+            except ValueError as exc:
+                invalid_note = f"JSON inválido ({exc}) — exibindo texto original."
+        if pretty_text is not None:
+            html = _render_numbered_text_html(pretty_text, page_w, mode="json", banner=trunc_note)
+            return {
+                "name": source.name,
+                "kind": suffix.lstrip(".").upper(),
+                "encoding": encoding_name,
+                "line_count": len(pretty_text.splitlines() or [""]),
+                "truncated": truncated,
+                "has_tabs": True,
+                "tab_labels": ["Formatado", "Original"],
+                "html": html,
+                "code_html": raw_html,
+                "page_count": 1,
+                "viewer_width": page_w + 84,
+            }
+        banner = " • ".join(p for p in (invalid_note, trunc_note) if p)
+        return {
+            "name": source.name,
+            "kind": suffix.lstrip(".").upper(),
+            "encoding": encoding_name,
+            "line_count": line_count,
+            "truncated": truncated,
+            "has_tabs": False,
+            "tab_labels": ["Visual", "Código"],
+            "html": _render_numbered_text_html(text, page_w, mode="json", banner=banner),
+            "code_html": raw_html,
+            "page_count": 1,
+            "viewer_width": page_w + 84,
+        }
+
+    if suffix in (".csv", ".tsv"):
+        table_html, row_count = _render_csv_table_html(text, suffix, page_w, extra_banner=trunc_note)
+        raw_html = _render_numbered_text_html(text, page_w, mode="plain", banner=trunc_note)
+        return {
+            "name": source.name,
+            "kind": suffix.lstrip(".").upper(),
+            "encoding": encoding_name,
+            "line_count": row_count,
+            "truncated": truncated,
+            "has_tabs": True,
+            "tab_labels": ["Tabela", "Texto"],
+            "html": table_html,
+            "code_html": raw_html,
+            "page_count": 1,
+            "viewer_width": page_w + 100,
+        }
+
+    mode = "xml" if suffix in (".xml", ".svg") else ("ini" if suffix in (".ini", ".cfg", ".conf", ".env", ".toml") else "plain")
+    kind = suffix.lstrip(".").upper() if suffix else "TEXTO"
+    html = _render_numbered_text_html(text, page_w, mode=mode, banner=trunc_note)
+    return {
+        "name": source.name,
+        "kind": kind,
+        "encoding": encoding_name,
+        "line_count": line_count,
+        "truncated": truncated,
+        "has_tabs": False,
+        "tab_labels": ["Visual", "Código"],
+        "html": html,
+        "code_html": html,
+        "page_count": 1,
+        "viewer_width": page_w + 84,
+    }
+
+
+def render_excel_preview(source: Path, *, max_rows: int = 800, max_cols: int = 80) -> dict:
+    """Render an .xlsx/.xlsm workbook as per-sheet HTML tables for the in-app tab viewer."""
+    from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
+
+    if source.suffix.lower() not in (".xlsx", ".xlsm"):
+        raise ValueError("O visualizador interno suporta apenas planilhas .xlsx/.xlsm.")
+
+    workbook = load_workbook(source, data_only=True)
+    sheets_out: list[dict] = []
+    try:
+        for ws in workbook.worksheets:
+            raw_rows: list[list[object]] = []
+            last_r = 0
+            last_c = 0
+            for r_idx, row in enumerate(
+                ws.iter_rows(min_row=1, max_row=max_rows, min_col=1, max_col=max_cols, values_only=True),
+                start=1,
+            ):
+                converted = [_excel_cell_value(cell) for cell in row]
+                row_last_c = 0
+                for c_idx, val in enumerate(converted, start=1):
+                    if val != "":
+                        row_last_c = c_idx
+                raw_rows.append(converted)
+                if row_last_c:
+                    last_r = r_idx
+                    last_c = max(last_c, row_last_c)
+
+            skip_cells: set[tuple[int, int]] = set()
+            span_map: dict[tuple[int, int], tuple[int, int]] = {}
+            for rng in ws.merged_cells.ranges:
+                if rng.min_row > max_rows or rng.min_col > max_cols:
+                    continue
+                r1, c1 = rng.min_row, rng.min_col
+                r2 = min(rng.max_row, max_rows)
+                c2 = min(rng.max_col, max_cols)
+                anchor_val = ""
+                if r1 <= len(raw_rows) and c1 <= len(raw_rows[r1 - 1]):
+                    anchor_val = raw_rows[r1 - 1][c1 - 1]
+                if anchor_val != "":
+                    last_r = max(last_r, r2)
+                    last_c = max(last_c, c2)
+                rowspan = r2 - r1 + 1
+                colspan = c2 - c1 + 1
+                if rowspan > 1 or colspan > 1:
+                    span_map[(r1, c1)] = (rowspan, colspan)
+                    for rr in range(r1, r2 + 1):
+                        for cc in range(c1, c2 + 1):
+                            if (rr, cc) != (r1, c1):
+                                skip_cells.add((rr, cc))
+
+            truncated_rows = (ws.max_row or 0) > max_rows and last_r == max_rows
+            truncated_cols = (ws.max_column or 0) > max_cols and last_c == max_cols
+            info_parts = [ws.title]
+            if last_r and last_c:
+                info_parts.append(f"{last_r} linhas × {last_c} colunas")
+            else:
+                info_parts.append("planilha vazia")
+            if truncated_rows:
+                info_parts.append(f"limitado às primeiras {max_rows} linhas")
+            if truncated_cols:
+                info_parts.append(f"primeiras {max_cols} colunas")
+            banner = " • ".join(info_parts)
+
+            if last_r == 0 or last_c == 0:
+                body_section = '<div class="empty-sheet">Esta aba está vazia.</div>'
+            else:
+                col_headers = '<th class="corner"></th>' + "".join(
+                    f'<th class="col-hdr">{get_column_letter(c)}</th>' for c in range(1, last_c + 1)
+                )
+                tr_list: list[str] = []
+                for r in range(1, last_r + 1):
+                    row_vals = raw_rows[r - 1] if r <= len(raw_rows) else []
+                    cells_html: list[str] = [f'<th class="row-hdr">{r}</th>']
+                    for c in range(1, last_c + 1):
+                        if (r, c) in skip_cells:
+                            continue
+                        val = row_vals[c - 1] if c <= len(row_vals) else ""
+                        is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
+                        cls = "cell num" if is_num else "cell"
+                        attrs = ""
+                        if (r, c) in span_map:
+                            rs, cs = span_map[(r, c)]
+                            if rs > 1:
+                                attrs += f' rowspan="{rs}"'
+                            if cs > 1:
+                                attrs += f' colspan="{cs}"'
+                        cells_html.append(f'<td class="{cls}" data-cell="{get_column_letter(c)}{r}"{attrs}>{html_lib.escape(str(val))}</td>')
+                    tr_list.append(f"<tr>{''.join(cells_html)}</tr>")
+                body_section = (
+                    f'<table class="sheet-table"><thead><tr>{col_headers}</tr></thead>'
+                    f'<tbody>{"".join(tr_list)}</tbody></table>'
+                )
+
+            sheet_html = (
+                "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+                "html,body{margin:0;padding:12px;background:#16171C;color:#111827;"
+                "font:10pt/1.4 'Segoe UI',Calibri,Arial,sans-serif;}"
+                ".xlsx-wrap{display:flex;flex-direction:column;gap:8px;min-width:min-content;}"
+                ".xlsx-banner{padding:7px 12px;border-radius:6px;background:#262933;border:1px solid #383D4D;"
+                "color:#E2E8F0;font-size:11.5px;}"
+                ".xlsx-card{background:#FFFFFF;border-radius:6px;overflow:auto;"
+                "box-shadow:0 6px 24px rgba(0,0,0,.45);}"
+                ".sheet-table{border-collapse:collapse;width:100%;font-size:9.5pt;}"
+                ".sheet-table th,.sheet-table td{border:1px solid #CBD5E1;padding:5px 8px;}"
+                ".sheet-table thead th.col-hdr{position:sticky;top:0;z-index:2;background:#F1F5F9;color:#334155;"
+                "font-weight:700;text-align:center;min-width:70px;}"
+                ".sheet-table th.corner{position:sticky;top:0;left:0;z-index:3;width:38px;min-width:38px;"
+                "background:#E2E8F0;}"
+                ".sheet-table th.row-hdr{position:sticky;left:0;z-index:1;width:38px;min-width:38px;"
+                "background:#F1F5F9;color:#64748B;font-weight:600;text-align:right;user-select:none;}"
+                ".sheet-table td.cell{vertical-align:top;max-width:280px;word-wrap:break-word;overflow-wrap:anywhere;}"
+                ".sheet-table td.cell.num{text-align:right;font-variant-numeric:tabular-nums;}"
+                ".sheet-table tbody tr:first-child td.cell{font-weight:600;background:#F8FAFC;}"
+                ".sheet-table tbody tr:nth-child(even) td.cell{background:#F8FAFC;}"
+                ".empty-sheet{padding:32px;text-align:center;color:#475569;}"
+                f"</style></head><body><div class='xlsx-wrap'>"
+                f"<div class='xlsx-banner'>{html_lib.escape(banner)}</div>"
+                f"<div class='xlsx-card'>{body_section}</div>"
+                "</div></body></html>"
+            )
+            sheets_out.append({
+                "title": ws.title,
+                "rows_count": last_r,
+                "cols_count": last_c,
+                "truncated": truncated_rows or truncated_cols,
+                "html": sheet_html,
+            })
+    finally:
+        workbook.close()
+
+    if not sheets_out:
+        raise ValueError("A planilha Excel não possui abas para visualizar.")
+
+    return {
+        "name": source.name,
+        "sheet_count": len(sheets_out),
+        "sheets": sheets_out,
+        "viewer_width": 840,
+    }
 
 
 def render_markdown_preview(source: Path) -> dict:
@@ -1288,6 +2452,156 @@ def excel_to_txt(source: Path, name: str) -> Path:
     out_name = with_extension(name, ".txt")
     with output_file(out_name) as (output, file):
         file.write("\n\n".join(blocks).encode("utf-8"))
+    return output
+
+
+def _read_csv_rows(source: Path) -> list[list[str]]:
+    text = _read_text_file(source)
+    delimiter = _detect_csv_delimiter(text, source.suffix.lower())
+    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    if not rows:
+        raise ValueError("o arquivo CSV está vazio")
+    return rows
+
+
+def _table_rows_to_html(title: str, rows: list[list[object]]) -> str:
+    ths = "".join(f"<th>{html_lib.escape(str(c))}</th>" for c in rows[0])
+    trs = "".join(
+        "<tr>" + "".join(f"<td>{html_lib.escape(str(c))}</td>" for c in row) + "</tr>"
+        for row in rows[1:]
+    )
+    return (
+        f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+        f"<title>{html_lib.escape(title)}</title><style>"
+        "body{font-family:sans-serif;font-size:10pt;color:#111;max-width:960px;margin:24px auto;padding:0 16px;}"
+        "table{border-collapse:collapse;width:100%;margin:8pt 0 16pt 0;}"
+        "th,td{border:1px solid #bbb;padding:5px 8px;text-align:left;vertical-align:top;}"
+        "th{background:#f2f3f5;}"
+        f"</style></head><body><table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table></body></html>"
+    )
+
+
+def csv_to_excel(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into an .xlsx workbook."""
+    rows = _read_csv_rows(source)
+    return save_tables([(source.stem or "Planilha", rows)], output_name(name), "xlsx")
+
+
+def csv_to_json(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into structured JSON."""
+    rows = _read_csv_rows(source)
+    return save_tables([(source.stem or "Dados", rows)], output_name(name), "json")
+
+
+def csv_to_markdown(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into a Markdown table."""
+    rows = _read_csv_rows(source)
+    table_md = _markdown_table(rows)
+    return _write_markdown_document(name, [("md", table_md)] if table_md else [])
+
+
+def csv_to_html(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into a styled standalone HTML table."""
+    rows = _read_csv_rows(source)
+    doc_html = _table_rows_to_html(source.stem or "Tabela", rows)
+    out_name = with_extension(name, ".html")
+    with output_file(out_name) as (output, file):
+        file.write(doc_html.encode("utf-8"))
+    return output
+
+
+def csv_to_txt(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into tab-separated plain text."""
+    rows = _read_csv_rows(source)
+    content = "\n".join("\t".join(str(cell) for cell in row) for row in rows)
+    out_name = with_extension(name, ".txt")
+    with output_file(out_name) as (output, file):
+        file.write(content.encode("utf-8"))
+    return output
+
+
+def csv_to_pdf(source: Path, name: str) -> Path:
+    """Convert a .csv/.tsv file into a paginated PDF table."""
+    rows = _read_csv_rows(source)
+    doc_html = _table_rows_to_html(source.stem or "Tabela", rows)
+    pdf_bytes = _html_string_to_pdf_bytes(doc_html)
+    out_name = with_extension(name, ".pdf")
+    with output_file(out_name) as (output, file):
+        file.write(pdf_bytes)
+    return output
+
+
+def _json_rows_to_table(title: str, items: list) -> tuple[str, list[list[str]]]:
+    if not items:
+        return title, [["Valor"]]
+    if all(isinstance(x, dict) for x in items):
+        headers: list[str] = []
+        seen: set[str] = set()
+        for row_dict in items:
+            for key in row_dict:
+                k_str = str(key)
+                if k_str not in seen:
+                    seen.add(k_str)
+                    headers.append(k_str)
+        rows = [headers]
+        for row_dict in items:
+            rows.append([
+                json.dumps(row_dict.get(h), ensure_ascii=False)
+                if isinstance(row_dict.get(h), (dict, list))
+                else ("" if row_dict.get(h) is None else str(row_dict.get(h)))
+                for h in headers
+            ])
+        return title, rows
+    if all(isinstance(x, (list, tuple)) for x in items):
+        width = max((len(r) for r in items), default=1)
+        return title, [
+            ["" if i >= len(r) or r[i] is None else str(r[i]) for i in range(width)]
+            for r in items
+        ]
+    return title, [["Valor"], *([[str(x)] for x in items])]
+
+
+def json_to_excel(source: Path, name: str) -> Path:
+    """Convert a .json file (list of objects/rows or dict of lists) into an .xlsx workbook."""
+    text = _read_text_file(source)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"JSON inválido: {exc}") from exc
+
+    tables: list[tuple[str, list[list[str]]]] = []
+    if isinstance(data, list):
+        tables.append(_json_rows_to_table(source.stem or "Dados", data))
+    elif isinstance(data, dict):
+        if "tabela" in data and "linhas" in data and isinstance(data["linhas"], list):
+            tables.append((str(data["tabela"] or "Dados"), data["linhas"]))
+        elif any(isinstance(v, list) for v in data.values()):
+            for key, val in data.items():
+                if isinstance(val, list):
+                    tables.append(_json_rows_to_table(str(key), val))
+                else:
+                    tables.append((str(key), [["Chave", "Valor"], [str(key), json.dumps(val, ensure_ascii=False) if isinstance(val, dict) else str(val)]]))
+        else:
+            tables.append(("Dados", [["Chave", "Valor"], *([[str(k), json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else ("" if v is None else str(v))] for k, v in data.items()])]))
+    else:
+        tables.append(("Dados", [["Valor"], [str(data)]]))
+
+    return save_tables(tables, output_name(name), "xlsx")
+
+
+def format_json(source: Path, name: str, mode: str = "Formatar (indentado)") -> Path:
+    """Format (pretty-print) or minify a .json file cleanly."""
+    text = _read_text_file(source)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"JSON inválido: {exc}") from exc
+    if mode == "Minificar (compacto)":
+        rendered = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    else:
+        rendered = json.dumps(data, ensure_ascii=False, indent=2)
+    with output_file(with_extension(name, ".json")) as (output, file):
+        file.write((rendered + "\n").encode("utf-8"))
     return output
 
 
@@ -1558,6 +2872,50 @@ def _windows_extension_progid(ext: str) -> str:
     return ""
 
 
+_EXTERNAL_EXCEL_PROGIDS = (
+    "Excel.Application",
+    "KET.Application",
+    "Et.Application",
+    "ONLYOFFICE.Document",
+)
+_EXTERNAL_EXCEL_BINS = (
+    "excel",
+    "soffice",
+    "scalc",
+    "DesktopEditors",
+    "et",
+    "ksolaunch",
+    "PlanMaker",
+)
+_EXTERNAL_EXCEL_APP_PATHS = (
+    "EXCEL.EXE",
+    "soffice.exe",
+    "scalc.exe",
+    "DesktopEditors.exe",
+    "et.exe",
+    "ksolaunch.exe",
+    "PlanMaker.exe",
+)
+_EXTERNAL_EXCEL_REL_PATHS = (
+    "LibreOffice/program/soffice.exe",
+    "OpenOffice 4/program/soffice.exe",
+    "ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Programs/ONLYOFFICE/DesktopEditors/DesktopEditors.exe",
+    "Kingsoft/WPS Office/ksolaunch.exe",
+    "SoftMaker FreeOffice 2024/PlanMaker.exe",
+    "SoftMaker FreeOffice 2021/PlanMaker.exe",
+    "SoftMaker FreeOffice 2018/PlanMaker.exe",
+    "SoftMaker Office/PlanMaker.exe",
+)
+_EXTERNAL_TEXT_BINS = ("notepad", "notepad++", "code", "sublime_text")
+_EXTERNAL_TEXT_APP_PATHS = ("notepad.exe", "notepad++.exe", "Code.exe", "sublime_text.exe")
+_EXTERNAL_TEXT_REL_PATHS = (
+    "Notepad++/notepad++.exe",
+    "Microsoft VS Code/Code.exe",
+    "Programs/Microsoft VS Code/Code.exe",
+)
+
+
 def has_external_word_app() -> bool:
     """Return True when Word, LibreOffice, OnlyOffice, WPS Office, OpenOffice, FreeOffice or AbiWord is installed."""
     return _has_desktop_app(
@@ -1605,6 +2963,28 @@ def has_external_pdf_app() -> bool:
             "Google/Chrome/Application/chrome.exe",
             "SumatraPDF/SumatraPDF.exe",
         ),
+    )
+
+
+def has_external_excel_app() -> bool:
+    """Return True when Excel, LibreOffice Calc, OnlyOffice, WPS Spreadsheets, OpenOffice or FreeOffice is installed."""
+    return _has_desktop_app(
+        progids=_EXTERNAL_EXCEL_PROGIDS,
+        bins=_EXTERNAL_EXCEL_BINS,
+        app_paths=_EXTERNAL_EXCEL_APP_PATHS,
+        rel_paths=_EXTERNAL_EXCEL_REL_PATHS,
+    )
+
+
+def has_external_text_app() -> bool:
+    """Return True when a local plain-text editor or .txt Windows association is present."""
+    progid = _windows_extension_progid(".txt")
+    if progid and not progid.startswith(_BROWSER_PROGIDS) and progid.lower() != "unknown":
+        return True
+    return _has_desktop_app(
+        bins=_EXTERNAL_TEXT_BINS,
+        app_paths=_EXTERNAL_TEXT_APP_PATHS,
+        rel_paths=_EXTERNAL_TEXT_REL_PATHS,
     )
 
 

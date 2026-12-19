@@ -63,7 +63,7 @@ class CatalogTests(unittest.TestCase):
         labels = [group.label for group in conversor.groups]
         self.assertEqual(
             labels,
-            ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "TXT", "Markdown", "HTML"],
+            ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "CSV", "JSON", "TXT", "Markdown", "HTML"],
         )
         imagens = next(g for g in conversor.groups if g.id == "conv_images")
         self.assertEqual([sub.label for sub in imagens.groups], ["PNG", "JPG", "WEBP", "TIFF", "BMP"])
@@ -79,12 +79,29 @@ class CatalogTests(unittest.TestCase):
             excel_group.operations,
             ("excel_to_pdf", "excel_to_csv", "excel_to_json", "excel_to_markdown", "excel_to_html", "excel_to_txt"),
         )
+        csv_group = next(g for g in conversor.groups if g.id == "conv_csv")
+        self.assertEqual(
+            csv_group.operations,
+            ("csv_to_excel", "csv_to_json", "csv_to_markdown", "csv_to_html", "csv_to_txt", "csv_to_pdf"),
+        )
+        txt_group = next(g for g in conversor.groups if g.id == "conv_txt")
+        self.assertEqual(txt_group.operations, ("txt_to_pdf", "txt_to_word", "txt_to_markdown"))
+        html_group = next(g for g in conversor.groups if g.id == "conv_html")
+        self.assertEqual(html_group.operations, ("html_to_pdf", "html_to_word", "html_to_powerpoint"))
+        json_cat = next(c for c in CATEGORIES if c.id == "json")
+        self.assertEqual(json_cat.operations, ("json_format",))
+
+    def test_single_item_groups_never_auto_skip_in_ui(self):
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("if (!subgroups.length && ops.length === 1)", js)
+        self.assertIn('"book-open": "f518"', js)
 
     def test_extract_operations_use_source_file_icons(self):
         extract = next(c for c in CATEGORIES if c.id == "extract")
         self.assertEqual(OPERATIONS["pdf_images"].icon, "file-pdf")
         self.assertEqual(OPERATIONS["word_images"].icon, "file-word")
         self.assertEqual(OPERATIONS["powerpoint_images"].icon, "file-powerpoint")
+        self.assertEqual(OPERATIONS["excel_images"].icon, "file-excel")
         self.assertEqual(OPERATIONS["pdf_tables"].icon, "file-pdf")
         self.assertEqual(OPERATIONS["word_tables"].icon, "file-word")
         self.assertEqual(OPERATIONS["powerpoint_tables"].icon, "file-powerpoint")
