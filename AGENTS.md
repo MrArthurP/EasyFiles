@@ -20,10 +20,10 @@ Este documento orienta agentes de IA e desenvolvedores sobre a arquitetura, conv
 
 ## 2. Estrutura de Pastas e Convenção de Imports
 
-Todos os scripts assumem que os 5 diretórios de código estão no `sys.path`:
+Todos os scripts assumem que os 6 diretórios de código estão no `sys.path`:
 
 ```python
-for folder in ("main", "pdf", "word", "powerpoint", "convert"):
+for folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
     sys.path.insert(0, str(ROOT / folder))
 ```
 
@@ -43,6 +43,7 @@ Mapeamento dos módulos:
 - `word/`: `docx_operations.py`, `docx_viewer.py` (renderizador HTML fiel de `.docx` para o visualizador interno) e CLIs `word_*.py`.
 - `powerpoint/`: `pptx_operations.py`, `pptx_viewer.py` (renderizador HTML/CSS/SVG de slides `.pptx` com notas do apresentador) e CLIs `powerpoint_*.py`.
 - `convert/`: `conversions.py`, `convert_images.py`, `portable_libreoffice.py` (gerenciamento de LibreOffice portátil em `%LOCALAPPDATA%\EasyFiles\libreoffice`).
+- `pipeline/`: `pipeline_engine.py` (catálogo de compatibilidade entrada/saída, validação e executor sequencial com diretório temporário para etapas intermediárias) e `run_pipeline.py` (CLI para especificações JSON).
 - `tools/setup_libreoffice_portable.py`: script opcional de preparação prévia do LibreOffice portátil.
 - `ui/`: `index.html`, `styles.css`, `app.js`.
 - `assets/`: `EF.ico`, `EF.png`, `assets/fonts/fa-solid-900.ttf` (Font Awesome 6 Free Solid), `assets/screenshots/` (prints do `README.md`).
@@ -107,5 +108,38 @@ d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m unittest tests.test_webapp tes
 **Não** gere `dist\easyfiles.exe` automaticamente após alterações comuns — `tray_app.py` roda diretamente pela `.venv`. Só gere o `.exe` quando explicitamente solicitado, fechando qualquer instância aberta antes:
 
 ```powershell
-d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --name easyfiles --icon assets\EF.ico --add-data "assets;assets" --add-data "ui;ui" --collect-all rapidocr --collect-all onnxruntime --exclude-module tensorflow --exclude-module keras --paths main --paths pdf --paths word --paths powerpoint --paths convert --distpath dist tray_app.py
+d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m PyInstaller --noconfirm easyfiles.spec
 ```
+*(O arquivo `easyfiles.spec` empacota `main`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `assets`, `ui`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e `pt_core_news_md`.)*
+
+---
+
+## 5. Estrutura Git, Branches e Qualidade dos Commits
+
+### Branches do Repositório
+O projeto utiliza `main` como branch principal de integração e mantém uma branch dedicada para cada pasta/domínio do repositório:
+
+- `main`: branch principal estável (integração final) e alterações em `main/` e arquivos raiz (`tray_app.py`, `AGENTS.md`, `README.md`).
+- `pdf`: alterações em `pdf/`.
+- `word`: alterações em `word/`.
+- `powerpoint`: alterações em `powerpoint/`.
+- `convert`: alterações em `convert/`.
+- `pipeline`: alterações em `pipeline/`.
+- `ui`: alterações em `ui/` (`index.html`, `styles.css`, `app.js`).
+- `assets`: ícones, fontes e capturas em `assets/`.
+- `tests`: suíte de testes em `tests/`.
+- `tools`: utilitários auxiliares em `tools/`.
+
+### Fluxo Recomendado para Commits de Alta Qualidade
+1. **Sincronize e trabalhe na branch da pasta certa:**
+   - Para alterar código de um módulo (ex.: `ui/`, `pdf/`, `pipeline/`), alinhe a branch da pasta com `main` (`git checkout <pasta>; git merge --ff-only main` ou `git rebase main`) antes de commitar.
+   - Se uma funcionalidade tocar várias pastas (ex.: `pipeline/` + `ui/` + `tests/`), **separe em commits atômicos na respectiva branch de cada pasta** antes de integrar em `main`, em vez de misturar tudo em um único commit genérico.
+2. **Mensagens no padrão Conventional Commits (`<tipo>(<escopo>): <resumo imperativo>`):**
+   - Tipos comuns: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`.
+   - Escopo: nome da pasta/módulo (`ui`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `main`, `tests`, `assets`, `tools`).
+   - Exemplo: `feat(ui): add pipeline delete confirmation dialog` ou `fix(main): sanitize XLSX control characters`.
+   - Descreva no corpo do commit **o porquê** da mudança quando envolver regra de negócio, bug sutil ou decisão de arquitetura.
+3. **Validação antes de integrar e enviar (`push`):**
+   - Execute `d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m unittest discover -s tests -v` antes de fechar o merge em `main` — nunca integre código quebrado.
+   - Faça o merge das branches de pasta para `main` (`git checkout main; git merge --no-ff <pasta>` ou `--ff-only`), atualize as branches sincronizadas e envie ao remoto (`git push origin main` e branches atualizadas).
+   - Nunca faça `git add -A` cego incluindo artefatos locais ignorados (`.venv/`, `dist/`, `build/`, `*.spec`, `tools/libreoffice/`, `__pycache__/`) e nunca use `--force` em `main`.
