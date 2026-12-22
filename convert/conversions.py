@@ -902,6 +902,19 @@ def _has_wide_table(html_text: str) -> bool:
     return False
 
 
+_DIFF_NEXT_RE = re.compile(r'<t[hd]\b[^>]*class="diff_next"[^>]*>.*?</t[hd]>', flags=re.I | re.S)
+_TBODY_RE = re.compile(r"<tbody>.*?</tbody>", flags=re.S)
+_DIFF_HEADER_TH_RE = re.compile(r'<th\b[^>]*colspan="2"[^>]*class="diff_header"', flags=re.I)
+_DIFF_HEADER_TD_RE = re.compile(r'<td\b[^>]*class="diff_header"', flags=re.I)
+_PLAIN_TD_RE = re.compile(r"<td(?=\s*>)", flags=re.I)
+_DIFF_LEGEND_RE = re.compile(r'<table\b[^>]*summary="Legends"[^>]*>.*?</table>\s*</body>', flags=re.I | re.S)
+_HEAD_OPEN_RE = re.compile(r"(<head\b[^>]*>)", flags=re.I)
+_PAGE_LANDSCAPE_RE = re.compile(r"@page\b[^}]*\blandscape\b", flags=re.I)
+_MULTI_BLANK_LINE_RE = re.compile(r"\n{3,}")
+_MD_TABLE_CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_IMG_SRC_ATTR_RE = re.compile(r'src="([^"]+)"')
+
+
 def _prepare_html_for_pdf(html_text: str) -> tuple[str, str, bool]:
     cleaned = _SCRIPT_TAG_RE.sub("", html_text)
     cleaned = _NOWRAP_ATTR_RE.sub("", cleaned)
@@ -909,25 +922,20 @@ def _prepare_html_for_pdf(html_text: str) -> tuple[str, str, bool]:
     is_diff = ('class="diff"' in cleaned or "table.diff" in cleaned) and "diff_header" in cleaned
     if is_diff:
         cleaned = _COLGROUP_TAG_RE.sub("", cleaned)
-        cleaned = re.sub(r'<t[hd]\b[^>]*class="diff_next"[^>]*>.*?</t[hd]>', "", cleaned, flags=re.I | re.S)
-        cleaned = re.sub(r"<tbody>.*?</tbody>", lambda m: m.group(0).replace("&nbsp;", " "), cleaned, flags=re.S)
-        cleaned = re.sub(r'<th\b[^>]*colspan="2"[^>]*class="diff_header"', '<th colspan="2" class="diff_header" width="50%"', cleaned, flags=re.I)
-        cleaned = re.sub(r'<td\b[^>]*class="diff_header"', lambda m: f"{m.group(0)} width=\"28\"", cleaned, flags=re.I)
-        cleaned = re.sub(r"<td(?=\s*>)", '<td width="46%"', cleaned, flags=re.I)
-        cleaned = re.sub(
-            r'<table\b[^>]*summary="Legends"[^>]*>.*?</table>\s*</body>',
-            _DIFF_LEGEND_HTML,
-            cleaned,
-            flags=re.I | re.S,
-        )
+        cleaned = _DIFF_NEXT_RE.sub("", cleaned)
+        cleaned = _TBODY_RE.sub(lambda m: m.group(0).replace("&nbsp;", " "), cleaned)
+        cleaned = _DIFF_HEADER_TH_RE.sub('<th colspan="2" class="diff_header" width="50%"', cleaned)
+        cleaned = _DIFF_HEADER_TD_RE.sub(lambda m: f'{m.group(0)} width="28"', cleaned)
+        cleaned = _PLAIN_TD_RE.sub('<td width="46%"', cleaned)
+        cleaned = _DIFF_LEGEND_RE.sub(_DIFF_LEGEND_HTML, cleaned)
         return cleaned, _DIFF_PRINT_USER_CSS, True
 
-    if re.search(r"<head\b[^>]*>", cleaned, flags=re.I):
-        cleaned = re.sub(r"(<head\b[^>]*>)", rf"\1{_HTML_BASE_STYLE}", cleaned, count=1, flags=re.I)
+    if _HEAD_OPEN_RE.search(cleaned):
+        cleaned = _HEAD_OPEN_RE.sub(rf"\1{_HTML_BASE_STYLE}", cleaned, count=1)
     else:
         cleaned = _HTML_BASE_STYLE + cleaned
 
-    landscape = bool(re.search(r"@page\b[^}]*\blandscape\b", cleaned, flags=re.I)) or _has_wide_table(cleaned)
+    landscape = bool(_PAGE_LANDSCAPE_RE.search(cleaned)) or _has_wide_table(cleaned)
     return cleaned, _HTML_SAFE_USER_CSS, landscape
 
 
@@ -1311,7 +1319,7 @@ def txt_to_markdown(source: Path, name: str) -> Path:
         else:
             out_lines.append(cur.rstrip())
         i += 1
-    md_text = re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip() + "\n"
+    md_text = _MULTI_BLANK_LINE_RE.sub("\n\n", "\n".join(out_lines)).strip() + "\n"
     out_name = with_extension(name, ".md")
     with output_file(out_name) as (output, file):
         file.write(md_text.encode("utf-8"))
@@ -1334,7 +1342,7 @@ def _split_md_table_row(line: str) -> list[str]:
         stripped = stripped[1:]
     if stripped.endswith("|"):
         stripped = stripped[:-1]
-    return [cell.replace(r"\|", "|").strip() for cell in re.split(r"(?<!\\)\|", stripped)]
+    return [cell.replace(r"\|", "|").strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
 
 
 def _parse_markdown_blocks(md_text: str) -> list[tuple]:
@@ -1384,16 +1392,16 @@ def _parse_markdown_blocks(md_text: str) -> list[tuple]:
 
         if _MD_BULLET_RE.match(stripped):
             items: list[str] = []
-            while idx < total and _MD_BULLET_RE.match(lines[idx].strip()):
-                items.append(_MD_BULLET_RE.match(lines[idx].strip()).group(1))
+            while idx < total and (bullet_m := _MD_BULLET_RE.match(lines[idx].strip())):
+                items.append(bullet_m.group(1))
                 idx += 1
             blocks.append(("list", False, items))
             continue
 
         if _MD_NUMBER_RE.match(stripped):
             items = []
-            while idx < total and _MD_NUMBER_RE.match(lines[idx].strip()):
-                items.append(_MD_NUMBER_RE.match(lines[idx].strip()).group(1))
+            while idx < total and (num_m := _MD_NUMBER_RE.match(lines[idx].strip())):
+                items.append(num_m.group(1))
                 idx += 1
             blocks.append(("list", True, items))
             continue
@@ -1526,7 +1534,7 @@ def _inline_local_images(html_text: str, base_dir: Path) -> str:
         encoded = base64.b64encode(candidate.read_bytes()).decode("ascii")
         return f'src="data:{mime};base64,{encoded}"'
 
-    return re.sub(r'src="([^"]+)"', replace_src, html_text)
+    return _IMG_SRC_ATTR_RE.sub(replace_src, html_text)
 
 
 _HTML_TAG_RE = re.compile(r"^(</?)([A-Za-z][A-Za-z0-9-]*)([\s\S]*?)(/?>)$")

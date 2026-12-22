@@ -11,7 +11,20 @@ from uuid import uuid4
 import app_settings
 import i18n
 from catalog import CATEGORIES, OPERATIONS, form_fields
-from downloads import temporary_output_dir
+from downloads import output_directory, output_name as safe_output_name, temporary_output_dir
+
+# Operations that offer an interactive Manual viewer and can pause/resume anywhere inside a pipeline.
+INTERACTIVE_OPS: frozenset[str] = frozenset({
+    "crop",
+    "redact",
+    "sign",
+    "organize_pages",
+    "word_redact",
+    "excel_redact",
+    "image_crop",
+    "image_resize",
+    "image_rotate",
+})
 
 PIPELINE_ICONS: tuple[str, ...] = (
     "pipe",
@@ -244,7 +257,7 @@ def is_io_compatible(output_type: str, next_input_type: str) -> bool:
         return True
     if output_type == "pdf" and next_input_type == "pdf_multi":
         return True
-    if output_type == "folder(pdf)" and next_input_type == "pdf_multi":
+    if output_type == "folder(pdf)" and next_input_type in ("pdf_multi", "pdf"):
         return True
     if output_type == "image" and next_input_type == "image_multi":
         return True
@@ -309,6 +322,7 @@ def get_pipeline_catalog() -> dict:
             "output_type": step_output_type(op_id),
             "output_label": i18n.tr_pipeline_type(type_label(step_output_type(op_id)), lang),
             "multiple": op.pick.multiple,
+            "interactive": op_id in INTERACTIVE_OPS,
             "file_types": list(op.pick.file_types),
             "fields": fields,
         })
@@ -350,10 +364,10 @@ def validate_pipeline(steps: list[dict], input_paths: list[str] | None = None) -
             if not input_paths:
                 issues.append({"step_index": 0, "message": "Selecione o(s) arquivo(s) de entrada."})
             else:
-                if first_in == "pdf_pair" and len(input_paths) != 2:
-                    issues.append({"step_index": 0, "message": "Comparar PDFs requer exatamente 2 arquivos PDF."})
-                elif not OPERATIONS[first_id].pick.multiple and len(input_paths) > 1:
-                    issues.append({"step_index": 0, "message": f"'{OPERATIONS[first_id].label}' aceita apenas 1 arquivo de entrada."})
+                if first_in in ("pdf_pair", "xlsx_pair") and len(input_paths) != 2:
+                    label = "Comparar PDFs" if first_in == "pdf_pair" else "Comparar planilhas"
+                    expected = "2 arquivos PDF" if first_in == "pdf_pair" else "2 planilhas Excel"
+                    issues.append({"step_index": 0, "message": f"{label} requer exatamente {expected}."})
                 allowed_exts = _EXTENSIONS_FOR_INPUT.get(first_in, ())
                 if allowed_exts:
                     for raw_path in input_paths:
@@ -445,13 +459,33 @@ def _resolved_step_values(
     return merged
 
 
+def _unpack_output_paths(result_path: Path, step_num: int, label: str) -> list[Path]:
+    if result_path.is_dir():
+        items = sorted(p for p in result_path.iterdir() if p.is_file())
+        if not items:
+            raise ValueError(f"Etapa {step_num} ({label}) não gerou arquivos para a próxima etapa.")
+        return items
+    return [result_path]
+
+
 def execute_pipeline(
     input_paths: list[str],
     steps: list[dict],
     output_name: str = "",
     progress_callback: Callable[[str, int | None], None] | None = None,
+    *,
+    final_output: bool = True,
+    temp_dir: Path | None = None,
+    file_progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> Path:
-    """Execute each pipeline step sequentially; intermediate files stay temporary and only final output reaches Downloads."""
+    """Execute each pipeline step sequentially, adapting to 1→1, 1→N, N→1 and N→N flows.
+
+    - Multi-input operations (``op.pick.multiple``) receive all current files together
+      (e.g. ``merge`` turns N PDFs into 1 PDF; ``image_compress`` compresses N images).
+    - Single-input operations running over multiple files process each file in batch,
+      reporting per-file progress; intermediate files stay in ``temp_dir`` and final batch
+      results are grouped into a single subfolder in Downloads.
+    """
     check = validate_pipeline(steps, input_paths)
     if not check["valid"]:
         raise ValueError(check["issues"][0]["message"])
@@ -463,41 +497,132 @@ def execute_pipeline(
 
     _preflight_step_values(steps)
 
-    stem = current_paths[0].stem
-    total = len(steps)
-    with tempfile.TemporaryDirectory(prefix="easyfiles_pipe_") as temp_root:
-        temp_dir = Path(temp_root)
+    total_steps = len(steps)
+
+    def _emit_files(done: int, total: int, label: str) -> None:
+        if file_progress_callback is not None:
+            file_progress_callback(done, total, label)
+
+    def _run_in_dir(work_dir: Path) -> Path:
+        nonlocal current_paths
+        result_path = current_paths[0]
         for idx, step in enumerate(steps):
             op = OPERATIONS[step["op_id"]]
-            is_final = idx == total - 1
-            if progress_callback is not None:
-                percent = round((idx / total) * 100)
-                progress_callback(f"Etapa {idx + 1}/{total}: {op.label}…", percent)
-            step_values = _resolved_step_values(
-                op,
-                dict(step.get("values") or {}),
-                stem,
-                is_final=is_final,
-                step_num=idx + 1,
-                final_output_name=output_name,
-            )
-            if is_final:
-                result_path = op.run(current_paths, step_values)
-            else:
-                step_dir = temp_dir / f"step_{idx + 1}"
-                step_dir.mkdir(parents=True, exist_ok=True)
-                with temporary_output_dir(step_dir):
+            is_last_in_run = idx == total_steps - 1
+            save_to_downloads = final_output and is_last_in_run
+            raw_values = dict(step.get("values") or {})
+            count = len(current_paths)
+            step_base_pct = (idx / total_steps) * 100
+            step_span_pct = 100 / total_steps
+
+            if op.pick.multiple or count == 1:
+                # Fan-in (N -> 1), multi-image (N -> N), or single file (1 -> 1 / 1 -> N)
+                files_label = (
+                    f"Etapa {idx + 1}/{total_steps}: {count} {'arquivo' if count == 1 else 'arquivos'} em lote"
+                )
+                _emit_files(0, count, files_label)
+                if progress_callback is not None:
+                    progress_callback(
+                        f"Etapa {idx + 1}/{total_steps}: {op.label} ({count} {'arq.' if count == 1 else 'arqs.'})…",
+                        round(step_base_pct),
+                    )
+                step_values = _resolved_step_values(
+                    op,
+                    raw_values,
+                    current_paths[0].stem,
+                    is_final=save_to_downloads,
+                    step_num=idx + 1,
+                    final_output_name=output_name if save_to_downloads else "",
+                )
+                if save_to_downloads:
                     result_path = op.run(current_paths, step_values)
-                if result_path.is_dir():
-                    current_paths = sorted(p for p in result_path.iterdir() if p.is_file())
-                    if not current_paths:
-                        raise ValueError(f"Etapa {idx + 1} ({op.label}) não gerou arquivos para a próxima etapa.")
+                    out_desc = "1 arquivo gerado" if not result_path.is_dir() else f"{len(list(result_path.iterdir()))} arquivos gerados"
+                    _emit_files(count, count, f"{count}/{count} processados • {out_desc}")
                 else:
-                    current_paths = [result_path]
+                    step_dir = work_dir / f"seg_{uuid4().hex[:6]}_step_{idx + 1}"
+                    step_dir.mkdir(parents=True, exist_ok=True)
+                    with temporary_output_dir(step_dir):
+                        result_path = op.run(current_paths, step_values)
+                    next_paths = _unpack_output_paths(result_path, idx + 1, op.label)
+                    out_n = len(next_paths)
+                    _emit_files(
+                        count,
+                        count,
+                        f"{count} {'arquivo' if count == 1 else 'arquivos'} → {out_n} {'arquivo' if out_n == 1 else 'arquivos'}",
+                    )
+                    if not is_last_in_run:
+                        current_paths = next_paths
+            else:
+                # Single-input operation over multiple files (N -> N or N -> M batch)
+                if save_to_downloads:
+                    folder_base = Path(output_name.strip()).stem if output_name.strip() else f"{op.id}_lote"
+                    batch_dir = output_directory(safe_output_name(folder_base or f"{op.id}_lote"))
+                    succeeded = 0
+                    with temporary_output_dir(batch_dir):
+                        for f_idx, src in enumerate(current_paths, start=1):
+                            pct = round(step_base_pct + ((f_idx - 1) / count) * step_span_pct)
+                            _emit_files(f_idx - 1, count, f"Arquivo {f_idx} de {count}")
+                            if progress_callback is not None:
+                                progress_callback(
+                                    f"Etapa {idx + 1}/{total_steps} ({f_idx}/{count}): {src.name}…",
+                                    pct,
+                                )
+                            item_values = _resolved_step_values(
+                                op,
+                                raw_values,
+                                src.stem,
+                                is_final=True,
+                                step_num=idx + 1,
+                                final_output_name="",
+                            )
+                            op.run([src], item_values)
+                            succeeded += 1
+                    result_path = batch_dir
+                    _emit_files(succeeded, count, f"{succeeded} de {count} arquivos processados")
+                else:
+                    step_dir = work_dir / f"seg_{uuid4().hex[:6]}_step_{idx + 1}"
+                    step_dir.mkdir(parents=True, exist_ok=True)
+                    next_paths: list[Path] = []
+                    with temporary_output_dir(step_dir):
+                        for f_idx, src in enumerate(current_paths, start=1):
+                            pct = round(step_base_pct + ((f_idx - 1) / count) * step_span_pct)
+                            _emit_files(f_idx - 1, count, f"Arquivo {f_idx} de {count}")
+                            if progress_callback is not None:
+                                progress_callback(
+                                    f"Etapa {idx + 1}/{total_steps} ({f_idx}/{count}): {src.name}…",
+                                    pct,
+                                )
+                            item_dir = step_dir / f"item_{f_idx}"
+                            item_dir.mkdir(parents=True, exist_ok=True)
+                            item_values = _resolved_step_values(
+                                op,
+                                raw_values,
+                                src.stem,
+                                is_final=False,
+                                step_num=idx + 1,
+                                final_output_name="",
+                            )
+                            with temporary_output_dir(item_dir):
+                                out_item = op.run([src], item_values)
+                            next_paths.extend(_unpack_output_paths(out_item, idx + 1, op.label))
+                    _emit_files(
+                        count,
+                        count,
+                        f"{count} {'arquivo' if count == 1 else 'arquivos'} → {len(next_paths)} {'arquivo' if len(next_paths) == 1 else 'arquivos'}",
+                    )
+                    result_path = next_paths[0] if len(next_paths) == 1 else step_dir
+                    if not is_last_in_run:
+                        current_paths = next_paths
 
         if progress_callback is not None:
-            progress_callback("Pipeline concluído!", 100)
+            progress_callback("Etapa concluída — aguardando interação…" if not final_output else "Pipeline concluído!", 100)
         return result_path
+
+    if temp_dir is not None:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        return _run_in_dir(temp_dir)
+    with tempfile.TemporaryDirectory(prefix="easyfiles_pipe_") as temp_root:
+        return _run_in_dir(Path(temp_root))
 
 
 def pipelines_path() -> Path:

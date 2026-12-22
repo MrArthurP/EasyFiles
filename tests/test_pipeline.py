@@ -240,6 +240,148 @@ class PipelineTests(unittest.TestCase):
             self.assertNotIn("ana@empresa.com", str(ws["C2"].value))
             wb.close()
 
+    def test_interactive_ops_and_pause_resume_segments(self):
+        expected_interactive = {
+            "crop",
+            "redact",
+            "sign",
+            "organize_pages",
+            "word_redact",
+            "excel_redact",
+            "image_crop",
+            "image_resize",
+            "image_rotate",
+        }
+        self.assertEqual(pipeline.INTERACTIVE_OPS, expected_interactive)
+        cat_ops = {op["id"]: op for op in pipeline.get_pipeline_catalog()["operations"]}
+        for op_id in expected_interactive:
+            self.assertTrue(cat_ops[op_id]["interactive"], op_id)
+        self.assertFalse(cat_ops["rotate"]["interactive"])
+
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir, tempfile.TemporaryDirectory() as tmp_session:
+            pdf_path = Path(src_dir) / "fluxo.pdf"
+            doc_src = pymupdf.open()
+            doc_src.new_page().insert_text((72, 72), "Pagina 1")
+            doc_src.new_page().insert_text((72, 72), "Pagina 2")
+            doc_src.save(pdf_path)
+            doc_src.close()
+            dl_dir = Path(out_dir)
+            session_dir = Path(tmp_session)
+            with patch.object(downloads.app_settings, "download_dir", return_value=dl_dir):
+                # Segment 1 (auto rotate before manual sign) stays in session temp dir
+                mid_path = pipeline.execute_pipeline(
+                    [str(pdf_path)],
+                    [{"op_id": "rotate", "values": {"degrees": "90"}}],
+                    final_output=False,
+                    temp_dir=session_dir,
+                )
+                self.assertTrue(mid_path.is_file())
+                self.assertTrue(str(mid_path).startswith(str(session_dir)))
+                self.assertEqual(list(dl_dir.iterdir()), [])
+
+                # Segment 2 (confirmed manual organize_pages) saves only the final output to Downloads
+                final_path = pipeline.execute_pipeline(
+                    [str(mid_path)],
+                    [{"op_id": "organize_pages", "values": {"mode": "Manual", "order": "2, 1"}}],
+                    output_name="fluxo_interativo",
+                    final_output=True,
+                    temp_dir=session_dir,
+                )
+                self.assertEqual(final_path.name, "fluxo_interativo.pdf")
+                self.assertEqual([p.name for p in dl_dir.iterdir()], ["fluxo_interativo.pdf"])
+                with pymupdf.open(final_path) as doc:
+                    self.assertEqual(doc.page_count, 2)
+
+    def test_multifile_fan_in_fan_out_and_file_progress(self):
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+            src = Path(src_dir)
+            dl_dir = Path(out_dir)
+
+            def _make(name: str, pages: int) -> Path:
+                p = src / name
+                d = pymupdf.open()
+                for i in range(pages):
+                    d.new_page().insert_text((72, 72), f"{name} p{i + 1}")
+                d.save(p)
+                d.close()
+                return p
+
+            p1 = _make("a.pdf", 1)
+            p2 = _make("b.pdf", 1)
+            p3 = _make("c.pdf", 1)
+            multi = _make("multi.pdf", 3)
+
+            # Single-input step validates cleanly with multiple files (except pair ops)
+            self.assertTrue(
+                pipeline.validate_pipeline([{"op_id": "rotate", "values": {"degrees": "90"}}], [str(p1), str(p2)])["valid"]
+            )
+            self.assertFalse(
+                pipeline.validate_pipeline([{"op_id": "compare", "values": {}}], [str(p1), str(p2), str(p3)])["valid"]
+            )
+            self.assertTrue(
+                pipeline.validate_pipeline([{"op_id": "split", "values": {}}, {"op_id": "rotate", "values": {}}, {"op_id": "merge", "values": {}}])["valid"]
+            )
+
+            with patch.object(downloads.app_settings, "download_dir", return_value=dl_dir):
+                # 1) N -> N -> 1 (rotate 3 PDFs individually, then merge into 1 PDF)
+                file_events_1: list[tuple[int, int, str]] = []
+                out_1 = pipeline.execute_pipeline(
+                    [str(p1), str(p2), str(p3)],
+                    [
+                        {"op_id": "rotate", "values": {"degrees": "90"}},
+                        {"op_id": "merge", "values": {}},
+                    ],
+                    output_name="junto_3",
+                    file_progress_callback=lambda d, t, lbl: file_events_1.append((d, t, lbl)),
+                )
+                self.assertTrue(out_1.is_file())
+                self.assertEqual(out_1.name, "junto_3.pdf")
+                with pymupdf.open(out_1) as doc:
+                    self.assertEqual(doc.page_count, 3)
+                self.assertTrue(any(d == 3 and t == 3 for d, t, _ in file_events_1))
+                self.assertTrue(any("1 arquivo gerado" in lbl for _, _, lbl in file_events_1))
+
+                # 2) N -> N -> N (rotate + compress 2 PDFs into a single batch subfolder)
+                file_events_2: list[tuple[int, int, str]] = []
+                out_2 = pipeline.execute_pipeline(
+                    [str(p1), str(p2)],
+                    [
+                        {"op_id": "rotate", "values": {"degrees": "180"}},
+                        {"op_id": "compress", "values": {"level": "Recomendada"}},
+                    ],
+                    output_name="lote_pdf",
+                    file_progress_callback=lambda d, t, lbl: file_events_2.append((d, t, lbl)),
+                )
+                self.assertTrue(out_2.is_dir())
+                self.assertEqual(len(list(out_2.glob("*.pdf"))), 2)
+                self.assertTrue(any("2 de 2" in lbl for _, _, lbl in file_events_2))
+
+                # 3) 1 -> N -> N -> 1 (split 3-page PDF, rotate each page, merge back into 1 PDF)
+                out_3 = pipeline.execute_pipeline(
+                    [str(multi)],
+                    [
+                        {"op_id": "split", "values": {}},
+                        {"op_id": "rotate", "values": {"degrees": "90"}},
+                        {"op_id": "merge", "values": {}},
+                    ],
+                    output_name="roundtrip",
+                )
+                self.assertTrue(out_3.is_file())
+                with pymupdf.open(out_3) as doc:
+                    self.assertEqual(doc.page_count, 3)
+
+                # 4) N -> 1 -> N (merge 2 PDFs, then split into folder of pages)
+                out_4 = pipeline.execute_pipeline(
+                    [str(p1), str(p2)],
+                    [
+                        {"op_id": "merge", "values": {}},
+                        {"op_id": "split", "values": {}},
+                    ],
+                    output_name="paginas_finais",
+                )
+                self.assertTrue(out_4.is_dir())
+                self.assertEqual(len(list(out_4.glob("*.pdf"))), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
