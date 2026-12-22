@@ -123,7 +123,7 @@ class Operation:
 
 @dataclass(frozen=True)
 class Group:
-    """A set of related operations inside a category (e.g. "Organizar" in PDF)."""
+    """A set of related operations inside a category (e.g. "Juntar" in Organizar)."""
 
     id: str
     label: str
@@ -133,6 +133,7 @@ class Group:
     groups: tuple["Group", ...] = ()
     badge: str | None = None
     op_icons: tuple[tuple[str, str], ...] = ()
+    op_colors: tuple[tuple[str, str], ...] = ()
 
     @property
     def all_operations(self) -> tuple[str, ...]:
@@ -707,6 +708,7 @@ _OPERATION_LIST = (
     Operation(
         "organize_pages", "Organizar páginas", "sort", "pdf", Pick(False, PDF_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("order", "Nova ordem das páginas", "pages", help=ORDER_HELP),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_organizado.pdf"),
         ),
@@ -1185,43 +1187,136 @@ _OPERATION_LIST = (
 
 OPERATIONS: dict[str, Operation] = {operation.id: operation for operation in _OPERATION_LIST}
 
-# Main screen order: one tile per category. A category with several groups shows one tile per group.
+# Main screen order: tool-first hierarchy (ferramenta -> subferramenta -> ... -> tipo de arquivo).
 CATEGORIES: tuple[Category, ...] = (
-    Category("pdf", "PDF", "file-pdf", "pdf", (
-        Group("organize", "Organizar", "layer-group", (
-            "merge", "split", "remove_pages", "extract_pages", "organize_pages", "extract_text",
-        )),
-        Group("optimize", "Otimizar", "compress", ("compress", "repair", "ocr_pdf")),
-        Group("edit", "Editar", "pen-to-square", ("rotate", "page_numbers", "watermark", "crop")),
-        Group("security", "Segurança", "shield-halved", ("protect", "unlock", "sign", "redact", "compare")),
+    Category("organize", "Organizar", "layer-group", "indigo", (
+        Group(
+            "org_merge", "Juntar", "object-group", ("merge", "excel_merge"),
+            op_icons=(("merge", "file-pdf"), ("excel_merge", "file-excel")),
+            op_colors=(("merge", "pdf"), ("excel_merge", "excel")),
+        ),
+        Group(
+            "org_split", "Dividir", "scissors", ("split", "excel_split"),
+            op_icons=(("split", "file-pdf"), ("excel_split", "file-excel")),
+            op_colors=(("split", "pdf"), ("excel_split", "excel")),
+        ),
+        Group(
+            "org_remove", "Remover", "trash-can", ("remove_pages", "excel_remove_sheets"),
+            op_icons=(("remove_pages", "file-pdf"), ("excel_remove_sheets", "file-excel")),
+            op_colors=(("remove_pages", "pdf"), ("excel_remove_sheets", "excel")),
+        ),
+        Group(
+            "org_extract", "Extrair páginas / abas", "arrow-up-right-from-square", ("extract_pages", "excel_extract_sheets"),
+            op_icons=(("extract_pages", "file-pdf"), ("excel_extract_sheets", "file-excel")),
+            op_colors=(("extract_pages", "pdf"), ("excel_extract_sheets", "excel")),
+        ),
+        Group(
+            "org_reorder", "Reordenar", "sort", ("organize_pages",),
+            op_icons=(("organize_pages", "file-pdf"),),
+            op_colors=(("organize_pages", "pdf"),),
+        ),
     )),
-    Category("word", "Word", "file-word", "word", (
-        Group("word_edit", "Edição", "pen-to-square", (
-            "word_replace", "word_extract_text", "word_page_numbers", "word_to_pdf", "word_to_markdown",
-        )),
-        Group("word_security", "Segurança", "shield-halved", (
-            "word_redact", "word_strip_metadata",
-        )),
+    Category("optimize", "Otimizar", "compress", "teal", (
+        Group(
+            "opt_compress", "Comprimir", "compress", ("compress", "image_compress"),
+            op_icons=(("compress", "file-pdf"), ("image_compress", "file-image")),
+            op_colors=(("compress", "pdf"), ("image_compress", "multi")),
+        ),
+        Group(
+            "opt_repair", "Reparar", "screwdriver-wrench", ("repair",),
+            op_icons=(("repair", "file-pdf"),),
+            op_colors=(("repair", "pdf"),),
+        ),
+        Group(
+            "opt_ocr", "OCR", "magnifying-glass", ("ocr_pdf",),
+            op_icons=(("ocr_pdf", "file-pdf"),),
+            op_colors=(("ocr_pdf", "pdf"),),
+        ),
     )),
-    Category("powerpoint", "PowerPoint", "file-powerpoint", "powerpoint", (
-        Group("powerpoint", "PowerPoint", "file-powerpoint", (
-            "powerpoint_replace", "powerpoint_extract_text", "powerpoint_remove_notes", "powerpoint_to_pdf",
-        )),
+    Category("edit", "Editar", "pen-to-square", "violet", (
+        Group(
+            "edit_rotate", "Girar / Espelhar", "rotate-right", ("rotate", "image_rotate"),
+            op_icons=(("rotate", "file-pdf"), ("image_rotate", "file-image")),
+            op_colors=(("rotate", "pdf"), ("image_rotate", "multi")),
+        ),
+        Group(
+            "edit_crop", "Recortar", "crop-simple", ("crop", "image_crop"),
+            op_icons=(("crop", "file-pdf"), ("image_crop", "file-image")),
+            op_colors=(("crop", "pdf"), ("image_crop", "multi")),
+        ),
+        Group(
+            "edit_resize", "Redimensionar", "magnifying-glass-plus", ("image_resize",),
+            op_icons=(("image_resize", "file-image"),),
+            op_colors=(("image_resize", "multi"),),
+        ),
+        Group(
+            "edit_replace", "Substituir texto", "pen-to-square", ("word_replace", "powerpoint_replace"),
+            op_icons=(("word_replace", "file-word"), ("powerpoint_replace", "file-powerpoint")),
+            op_colors=(("word_replace", "word"), ("powerpoint_replace", "powerpoint")),
+        ),
+        Group(
+            "edit_mark", "Marcar / Numerar", "list-ol", (),
+            groups=(
+                Group(
+                    "edit_page_numbers", "Numerar páginas", "list-ol", ("page_numbers", "word_page_numbers"),
+                    op_icons=(("page_numbers", "file-pdf"), ("word_page_numbers", "file-word")),
+                    op_colors=(("page_numbers", "pdf"), ("word_page_numbers", "word")),
+                ),
+                Group(
+                    "edit_watermark", "Marca d'água", "droplet", ("watermark",),
+                    op_icons=(("watermark", "file-pdf"),),
+                    op_colors=(("watermark", "pdf"),),
+                ),
+            ),
+        ),
+        Group(
+            "edit_format", "Formatar", "code", ("json_format",),
+            op_icons=(("json_format", "file-code"),),
+            op_colors=(("json_format", "multi"),),
+        ),
     )),
-    Category("excel", "Excel", "file-excel", "excel", (
-        Group("excel", "Excel", "file-excel", (
-            "excel_merge", "excel_split", "excel_remove_sheets", "excel_extract_sheets", "excel_compare", "excel_redact",
-        )),
+    Category("security", "Segurança", "shield-halved", "gold", (
+        Group(
+            "sec_protect", "Proteger", "lock", ("protect",),
+            op_icons=(("protect", "file-pdf"),),
+            op_colors=(("protect", "pdf"),),
+        ),
+        Group(
+            "sec_unlock", "Desbloquear", "unlock", ("unlock",),
+            op_icons=(("unlock", "file-pdf"),),
+            op_colors=(("unlock", "pdf"),),
+        ),
+        Group(
+            "sec_sign", "Assinar", "signature", ("sign",),
+            op_icons=(("sign", "file-pdf"),),
+            op_colors=(("sign", "pdf"),),
+        ),
+        Group(
+            "sec_redact", "Anonimizar", "eye-slash", ("redact", "word_redact", "excel_redact"),
+            op_icons=(("redact", "file-pdf"), ("word_redact", "file-word"), ("excel_redact", "file-excel")),
+            op_colors=(("redact", "pdf"), ("word_redact", "word"), ("excel_redact", "excel")),
+        ),
+        Group(
+            "sec_compare", "Comparar", "code-compare", ("compare", "excel_compare"),
+            op_icons=(("compare", "file-pdf"), ("excel_compare", "file-excel")),
+            op_colors=(("compare", "pdf"), ("excel_compare", "excel")),
+        ),
+        Group(
+            "sec_privacy", "Limpar dados / notas", "eraser",
+            ("word_strip_metadata", "image_strip_metadata", "powerpoint_remove_notes"),
+            op_icons=(
+                ("word_strip_metadata", "file-word"),
+                ("image_strip_metadata", "file-image"),
+                ("powerpoint_remove_notes", "file-powerpoint"),
+            ),
+            op_colors=(
+                ("word_strip_metadata", "word"),
+                ("image_strip_metadata", "multi"),
+                ("powerpoint_remove_notes", "powerpoint"),
+            ),
+        ),
     )),
-    Category("json", "JSON", "code", "multi", (
-        Group("json", "JSON", "code", ("json_format",)),
-    )),
-    Category("images", "Imagens", "images", "multi", (
-        Group("images", "Imagens", "images", (
-            "image_compress", "image_crop", "image_resize", "image_rotate", "image_strip_metadata",
-        )),
-    )),
-    Category("extract", "Extrair", "box-open", "multi", (
+    Category("extract", "Extrair", "box-open", "lime", (
         Group("tables", "Tabelas", "table", ("pdf_tables", "word_tables", "powerpoint_tables", "image_tables")),
         Group("images", "Imagens", "images", ("pdf_images", "word_images", "powerpoint_images", "excel_images")),
         Group(
@@ -1244,7 +1339,7 @@ CATEGORIES: tuple[Category, ...] = (
             ),
         ),
     )),
-    Category("conversor", "Conversor", "arrow-right-arrow-left", "multi", (
+    Category("conversor", "Converter", "arrow-right-arrow-left", "fuchsia", (
         Group("conv_pdf", "PDF", "file-pdf", (
             "pdf_to_png", "pdf_to_jpg", "pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown",
         ), color="pdf"),
@@ -1257,7 +1352,7 @@ CATEGORIES: tuple[Category, ...] = (
         Group("conv_csv", "CSV", "table", (
             "csv_to_excel", "csv_to_json", "csv_to_markdown", "csv_to_html", "csv_to_txt", "csv_to_pdf",
         ), color="excel"),
-        Group("conv_json", "JSON", "code", ("json_to_excel", "json_format"), color="multi"),
+        Group("conv_json", "JSON", "code", ("json_to_excel",), color="multi"),
         Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word", "txt_to_markdown"), color="multi"),
         Group("conv_markdown", "Markdown", "hashtag", (
             "markdown_to_pdf", "markdown_to_word", "markdown_to_html",

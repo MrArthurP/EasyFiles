@@ -6,3 +6,4 @@ build/
 *.spec
 tools/libreoffice/
 tools/LibreOfficePortable/
+testes_pdf_reparo/
