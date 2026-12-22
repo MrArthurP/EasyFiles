@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "EasyFiles"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.2"
 DEFAULT_LAST_UPDATED = "19/12/2026"
 
 

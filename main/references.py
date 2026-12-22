@@ -112,6 +112,12 @@ _THESIS_KEYWORDS = ("dissertação", "dissertacao", "tese", "thesis", "dissertat
 _CONF_KEYWORDS = ("proceedings", "anais", "conference", "symposium", "workshop", "congresso", "simposio", "simpósio", "proc.")
 _BOOK_KEYWORDS = ("editora", "edition", "ed.", "press", "publisher", "isbn", "capítulo", "chapter")
 _JOURNAL_KEYWORDS = ("journal", "revista", "review", "letters", "transactions", "annals", "bulletin", "boletim", "cadernos")
+_REF_AVAIL_STRIP_RE = re.compile(r"Dispon[ií]vel\s+em\s*:?\s*<?\S+>?", flags=re.IGNORECASE)
+_REF_ACCESS_TAIL_RE = re.compile(r"(?:Acesso\s+em|Retrieved(?:\s+from)?|Accessed)\s*:?.*$", flags=re.IGNORECASE)
+_REF_DOI_URL_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi\s*:?\s*)10\.\d{4,9}/\S+", flags=re.IGNORECASE)
+_REF_WS_COLLAPSE_RE = re.compile(r"\s+")
+_REF_YEAR_HEAD_RE = re.compile(r"^\d{4}")
+
 _MONTH_MAP = {
     "jan": "01", "fev": "02", "feb": "02", "mar": "03", "abr": "04", "apr": "04",
     "mai": "05", "may": "05", "jun": "06", "jul": "07", "ago": "08", "aug": "08",
@@ -648,17 +654,17 @@ def parse_reference_entry(
 
     # Remove trailing URL / access / DOI clauses for cleaner core parsing.
     core = body
-    core = re.sub(r"Dispon[ií]vel\s+em\s*:?\s*<?\S+>?", "", core, flags=re.IGNORECASE)
-    core = re.sub(r"(?:Acesso\s+em|Retrieved(?:\s+from)?|Accessed)\s*:?.*$", "", core, flags=re.IGNORECASE)
-    core = re.sub(r"(?:https?://(?:dx\.)?doi\.org/|doi\s*:?\s*)10\.\d{4,9}/\S+", "", core, flags=re.IGNORECASE)
-    core = re.sub(r"\s+", " ", core).strip().rstrip(".")
+    core = _REF_AVAIL_STRIP_RE.sub("", core)
+    core = _REF_ACCESS_TAIL_RE.sub("", core)
+    core = _REF_DOI_URL_RE.sub("", core)
+    core = _REF_WS_COLLAPSE_RE.sub(" ", core).strip().rstrip(".")
 
     # Year
     year = ""
     m_apa_y = _APA_YEAR_RE.search(core)
     if m_apa_y and style in ("APA", "Chicago", "ABNT"):
         y_raw = m_apa_y.group(1).strip()
-        if re.match(r"^\d{4}", y_raw):
+        if _REF_YEAR_HEAD_RE.match(y_raw):
             year = y_raw[:4]
     if not year:
         years = [m.group(1) for m in _YEAR_RE.finditer(core)]

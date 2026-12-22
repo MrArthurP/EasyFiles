@@ -50,9 +50,12 @@ def _expand_token(part: str, total: int, *, allow_descending: bool) -> list[int]
     return numbers
 
 
+_RANGE_SPLIT_RE = re.compile(r"[,;]")
+
+
 def _split_parts(spec: str) -> list[str]:
     normalized = spec.translate(_DASH_TRANSLATION)
-    return [part.strip() for part in re.split(r"[,;]", normalized)]
+    return [part.strip() for part in _RANGE_SPLIT_RE.split(normalized)]
 
 
 def parse_pages(spec: str, total: int) -> list[int]:
