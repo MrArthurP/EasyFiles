@@ -58,6 +58,44 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "não coincidem"):
             OPERATIONS["protect"].run([Path("inexistente.pdf")], values)
 
+    def test_main_categories_are_tool_first(self):
+        self.assertEqual(
+            [category.id for category in CATEGORIES],
+            ["organize", "optimize", "edit", "security", "extract", "conversor"],
+        )
+        self.assertEqual(
+            [category.label for category in CATEGORIES],
+            ["Organizar", "Otimizar", "Editar", "Segurança", "Extrair", "Converter"],
+        )
+        file_colors = {"pdf", "word", "powerpoint", "excel", "multi"}
+        cat_colors = [category.color for category in CATEGORIES]
+        self.assertEqual(len(cat_colors), len(set(cat_colors)))
+        for color in cat_colors:
+            self.assertNotIn(color, file_colors)
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        for color in (*cat_colors, "pink", "silver"):
+            self.assertIn(f"{color}:", js)
+        security = next(c for c in CATEGORIES if c.id == "security")
+        redact = next(g for g in security.groups if g.id == "sec_redact")
+        self.assertEqual(redact.operations, ("redact", "word_redact", "excel_redact"))
+        self.assertEqual(
+            dict(redact.op_icons),
+            {"redact": "file-pdf", "word_redact": "file-word", "excel_redact": "file-excel"},
+        )
+        self.assertEqual(
+            dict(redact.op_colors),
+            {"redact": "pdf", "word_redact": "word", "excel_redact": "excel"},
+        )
+        organize = next(c for c in CATEGORIES if c.id == "organize")
+        merge_group = next(g for g in organize.groups if g.id == "org_merge")
+        self.assertEqual(merge_group.operations, ("merge", "excel_merge"))
+        self.assertEqual(dict(merge_group.op_colors), {"merge": "pdf", "excel_merge": "excel"})
+        edit = next(c for c in CATEGORIES if c.id == "edit")
+        mark = next(g for g in edit.groups if g.id == "edit_mark")
+        self.assertEqual([g.id for g in mark.groups], ["edit_page_numbers", "edit_watermark"])
+        fmt = next(g for g in edit.groups if g.id == "edit_format")
+        self.assertEqual(fmt.operations, ("json_format",))
+
     def test_conversor_is_grouped_by_source_format(self):
         conversor = next(c for c in CATEGORIES if c.id == "conversor")
         labels = [group.label for group in conversor.groups]
@@ -88,8 +126,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(txt_group.operations, ("txt_to_pdf", "txt_to_word", "txt_to_markdown"))
         html_group = next(g for g in conversor.groups if g.id == "conv_html")
         self.assertEqual(html_group.operations, ("html_to_pdf", "html_to_word", "html_to_powerpoint"))
-        json_cat = next(c for c in CATEGORIES if c.id == "json")
-        self.assertEqual(json_cat.operations, ("json_format",))
+        json_group = next(g for g in conversor.groups if g.id == "conv_json")
+        self.assertEqual(json_group.operations, ("json_to_excel",))
 
     def test_single_item_groups_never_auto_skip_in_ui(self):
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
