@@ -1,19 +1,29 @@
 /* EasyFiles interface: screens, navigation and calls to the Python bridge (window.pywebview.api). */
 
-// Colors by file type: the card's top line and the icons take them.
+// File-type colors (pdf, word, powerpoint, excel) and distinct main-window tool palette.
 const COLORS = {
+  // File types
   pdf: "#E5484D",
   word: "#3B82F6",
   powerpoint: "#F97316",
   excel: "#22C55E",
-  pink: "#EC4899",
   multi: "#9CA3AF",
+  // Main-window tools (distinct from file-type colors)
+  indigo: "#818CF8",   // Organizar
+  teal: "#2DD4BF",     // Otimizar
+  violet: "#A78BFA",   // Editar
+  gold: "#E2C08D",     // Segurança
+  lime: "#A3D977",     // Extrair
+  fuchsia: "#E879F9",  // Converter
+  pink: "#EC4899",     // Pipeline
+  silver: "#CBD5E1",   // Visualizar
 };
 
 // Font Awesome 6 Free (solid) codepoints for the icon names used by main/catalog.py.
 const ICONS = {
   "arrow-left": "f060",
   "arrow-right-arrow-left": "f0ec",
+  "arrow-up": "f062",
   "arrow-up-right-from-square": "f08e",
   "bolt": "f0e7",
   "book-open": "f518",
@@ -36,6 +46,7 @@ const ICONS = {
   "compress": "f066",
   "crop-simple": "f565",
   "cubes": "f1b3",
+  "desktop": "f390",
   "diagram-project": "f542",
   "display": "e163",
   "download": "f019",
@@ -43,6 +54,8 @@ const ICONS = {
   "eraser": "f12d",
   "eye": "f06e",
   "eye-slash": "f070",
+  "file": "f15b",
+  "file-code": "f1c9",
   "file-excel": "f1c3",
   "file-export": "f56e",
   "file-image": "f1c5",
@@ -52,11 +65,14 @@ const ICONS = {
   "file-word": "f1c2",
   "filter": "f0b0",
   "fire": "f06d",
+  "folder": "f07b",
   "folder-open": "f07c",
   "gear": "f013",
   "gears": "f085",
   "gem": "f3a5",
+  "hard-drive": "f0a0",
   "hashtag": "f292",
+  "house": "f015",
   "image": "f03e",
   "images": "f302",
   "layer-group": "f5fd",
@@ -106,7 +122,7 @@ const SVG_ICONS = {
 
 const $ = (id) => document.getElementById(id);
 const card = $("card");
-const state = { view: "main", op: null, paths: [], trail: [], poll: null, lastResultPath: "", resultReturnView: null };
+const state = { view: "main", op: null, paths: [], fileItems: [], trail: [], poll: null, lastResultPath: "", resultReturnView: null, lastRun: null, refreshFormFiles: null };
 const DEFAULT_ICON_SIZE = 88;
 const DEFAULT_TEXT_SIZE = 13;
 let api = null;
@@ -124,6 +140,10 @@ let anonymizeEntities = [];
 let signState = null;
 let redactState = null;
 let cropState = null;
+let organizeState = null;
+let filePickerState = null;
+let externalPickerPending = null;
+let externalPickerSeq = 1;
 let imageEditState = null;
 let wordRedactState = null;
 let excelRedactState = null;
@@ -134,7 +154,7 @@ let cropDrag = null;
 let imageEditDrag = null;
 let stagePan = null;
 let hidingTimer = null;
-const DEFAULT_HOME_ORDER = ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"];
+const DEFAULT_HOME_ORDER = ["organize", "optimize", "edit", "security", "extract", "conversor", "pipeline", "visualizar"];
 let homeMode = "Fixo";
 let homeOrder = [...DEFAULT_HOME_ORDER];
 let homeHidden = [];
@@ -197,6 +217,64 @@ let pipelineState = {
 };
 let pipelineUseState = { record: null, inputPaths: [] };
 let pipelineReturnPending = null;
+let pipelineRunSession = null;
+
+const INTERACTIVE_PIPELINE_OPS = new Set([
+  "crop",
+  "redact",
+  "sign",
+  "organize_pages",
+  "word_redact",
+  "excel_redact",
+  "image_crop",
+  "image_resize",
+  "image_rotate",
+]);
+
+const PIPELINE_MANUAL_NOTICE =
+  "Atenção: ao selecionar o modo Manual, o pipeline será pausado nesta etapa e exigirá sua interação para continuar e ser concluído.";
+
+const VIEWER_DEFAULT_APPLY_LABELS = {
+  "viewer-apply": "Assinar PDF",
+  "redact-viewer-apply": "Anonimizar PDF",
+  "word-redact-apply": "Anonimizar Word",
+  "excel-redact-apply": "Anonimizar Excel",
+  "crop-viewer-apply": "Recortar PDF",
+  "organize-viewer-apply": "Organizar PDF",
+  "img-edit-apply": "Aplicar",
+};
+
+function isManualInteractiveStep(step) {
+  if (!step || !INTERACTIVE_PIPELINE_OPS.has(step.op_id)) return false;
+  return String(step.values?.mode || "") === "Manual";
+}
+
+function pipelineHasManualSteps(steps) {
+  return Array.isArray(steps) && steps.some((step) => isManualInteractiveStep(step));
+}
+
+function findNextManualStep(steps, startIdx = 0) {
+  if (!Array.isArray(steps)) return -1;
+  for (let i = Math.max(0, startIdx); i < steps.length; i++) {
+    if (isManualInteractiveStep(steps[i])) return i;
+  }
+  return -1;
+}
+
+function makePipelineManualNotice(text = PIPELINE_MANUAL_NOTICE) {
+  const el = document.createElement("div");
+  el.className = "pipeline-manual-notice";
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  return el;
+}
+
+function restoreViewerApplyLabels() {
+  for (const [id, label] of Object.entries(VIEWER_DEFAULT_APPLY_LABELS)) {
+    const btn = $(id);
+    if (btn) btn.textContent = label;
+  }
+}
 let pendingDeletePipeline = null;
 let updateStatus = { available: false, checked: false, download: { state: "idle" } };
 let updatePollTimer = null;
@@ -287,8 +365,11 @@ function setIcon(element, name) {
 }
 
 function fit() {
+  if (card.classList.contains("viewer-mode")) return;
   requestAnimationFrame(() => {
-    if (api) api.fit(card.offsetWidth, card.offsetHeight);
+    if (api && !card.classList.contains("viewer-mode")) {
+      api.fit(card.offsetWidth, card.offsetHeight);
+    }
   });
 }
 
@@ -308,16 +389,30 @@ function showView(view) {
     card.classList.remove("home-edit-wide");
     hideHomeHiddenTooltip();
   }
-  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "word-redact-viewer" && view !== "excel-redact-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer" && view !== "image-editor" && view !== "pipeline") {
+  if (view !== "sign-viewer" && view !== "compare-viewer" && view !== "word-viewer" && view !== "word-redact-viewer" && view !== "excel-redact-viewer" && view !== "pdf-viewer" && view !== "redact-viewer" && view !== "crop-viewer" && view !== "organize-viewer" && view !== "file-picker" && view !== "image-editor" && view !== "pipeline") {
     card.classList.remove("viewer-mode");
   }
-  for (const name of ["main", "category", "history", "about", "settings-hub", "settings", "form", "sign-viewer", "redact-viewer", "word-redact-viewer", "excel-redact-viewer", "crop-viewer", "image-editor", "compare-viewer", "word-viewer", "pdf-viewer", "pipeline-hub", "pipeline-list", "pipeline-use", "pipeline", "progress", "result"]) {
+  for (const name of ["main", "category", "history", "about", "settings-hub", "settings", "form", "file-picker", "sign-viewer", "redact-viewer", "word-redact-viewer", "excel-redact-viewer", "crop-viewer", "organize-viewer", "image-editor", "compare-viewer", "word-viewer", "pdf-viewer", "pipeline-hub", "pipeline-list", "pipeline-use", "pipeline", "progress", "result"]) {
     $(`view-${name}`).classList.toggle("hidden", name !== view);
   }
   state.view = view;
   $(`view-${view}`).scrollTop = 0;
   clearHint();
 }
+
+const BACK_ON_MINIMIZE_VIEWS = new Set([
+  "file-picker",
+  "sign-viewer",
+  "redact-viewer",
+  "word-redact-viewer",
+  "excel-redact-viewer",
+  "crop-viewer",
+  "organize-viewer",
+  "image-editor",
+  "compare-viewer",
+  "word-viewer",
+  "pdf-viewer",
+]);
 
 async function minimizeWindow({ viewer = false } = {}) {
   if (state.view === "settings" && !viewer && warnUnsavedSettings()) {
@@ -467,7 +562,7 @@ function homeItemCatalogMap() {
     id: "visualizar",
     label: "Visualizar",
     icon: "eye",
-    color: "multi",
+    color: "silver",
     action: openQuickViewer,
   };
   byId.pipeline = {
@@ -826,6 +921,10 @@ function goBack() {
     exitExcelRedactViewer();
   } else if (state.view === "crop-viewer") {
     exitCropViewer();
+  } else if (state.view === "organize-viewer") {
+    exitOrganizeViewer();
+  } else if (state.view === "file-picker") {
+    cancelFilePicker();
   } else if (state.view === "image-editor") {
     exitImageEditor();
   } else if (state.view === "compare-viewer") {
@@ -864,27 +963,1007 @@ function goBack() {
   } else if (state.view === "pipeline-use") {
     openPipelineList();
   } else if (state.view === "pipeline") {
+    if (pendingDeletePipeline) {
+      closePipelineDeleteConfirm();
+      return;
+    }
     exitPipeline();
   }
 }
 
 // ----- operations: file picker, form, progress and result -----
 
+const VIEWER_FILE_EXTS = [
+  ".pdf", ".docx", ".pptx", ".xlsx", ".xlsm",
+  ".md", ".markdown", ".html", ".htm",
+  ".txt", ".csv", ".tsv", ".json", ".jsonl",
+  ".log", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".toml",
+];
+
+const PIPELINE_DEFAULT_EXTS = [
+  ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls",
+  ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp",
+  ".md", ".txt", ".html",
+];
+
+function pickerFileVisual(ext) {
+  const e = String(ext || "").toLowerCase();
+  if (e === ".pdf") return { icon: "file-pdf", color: COLORS.pdf };
+  if (e === ".doc" || e === ".docx") return { icon: "file-word", color: COLORS.word };
+  if (e === ".ppt" || e === ".pptx") return { icon: "file-powerpoint", color: COLORS.powerpoint };
+  if (e === ".xls" || e === ".xlsx" || e === ".xlsm" || e === ".csv" || e === ".tsv") {
+    return { icon: "file-excel", color: COLORS.excel };
+  }
+  if ([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"].includes(e)) {
+    return { icon: "file-image", color: COLORS.multi };
+  }
+  if (e === ".json" || e === ".jsonl") return { icon: "file-code", color: "#FACC15" };
+  if ([".html", ".htm", ".xml", ".rdf"].includes(e)) return { icon: "code", color: "#38BDF8" };
+  if ([".md", ".markdown"].includes(e)) return { icon: "hashtag", color: COLORS.multi };
+  if ([".txt", ".bib", ".ris", ".nbib", ".enw"].includes(e)) return { icon: "file-lines", color: COLORS.multi };
+  return { icon: "file", color: COLORS.multi };
+}
+
+function renderPickerSelectedTray() {
+  if (!filePickerState) return;
+  const sel = filePickerState.selected;
+  const bar = $("picker-selected-bar");
+  const chips = $("picker-selected-chips");
+  chips.replaceChildren();
+  bar.classList.toggle("hidden", !sel.length);
+  for (let i = 0; i < sel.length; i++) {
+    const fullPath = sel[i];
+    const parts = splitFilePathParts(fullPath);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "picker-selected-chip";
+    chip.title = fullPath;
+    const label = document.createElement("span");
+    label.textContent = parts.name;
+    const x = document.createElement("span");
+    x.textContent = "×";
+    chip.append(label, x);
+    chip.addEventListener("click", () => {
+      filePickerState.selected.splice(i, 1);
+      filePickerState.selectedSet.delete(fullPath);
+      renderPickerSelectedTray();
+      renderPickerRows();
+    });
+    chips.append(chip);
+  }
+  const count = sel.length;
+  const isSingle = Boolean(filePickerState.singleSelect);
+  const confirmBtn = $("picker-confirm");
+  confirmBtn.disabled = count === 0;
+  confirmBtn.textContent = (!isSingle && count > 0) ? `Selecionar (${count})` : "Selecionar";
+  const summary = $("picker-summary");
+  if (count === 0) {
+    summary.textContent = isSingle
+      ? "Selecione 1 arquivo"
+      : "Marque os arquivos desejados em quantas pastas precisar";
+  } else if (count === 1) {
+    summary.textContent = "1 arquivo selecionado";
+  } else {
+    summary.textContent = `${count} arquivos selecionados`;
+  }
+}
+
+function renderPickerBreadcrumbs(crumbs) {
+  const box = $("picker-breadcrumbs");
+  box.replaceChildren();
+  (crumbs || []).forEach((crumb, idx) => {
+    if (idx > 0) {
+      const sep = document.createElement("span");
+      sep.className = "picker-crumb-sep";
+      sep.textContent = "›";
+      box.append(sep);
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "picker-crumb";
+    btn.textContent = crumb.label;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      loadPickerDir(crumb.path, true);
+    });
+    box.append(btn);
+  });
+  box.scrollLeft = box.scrollWidth;
+}
+
+function renderPickerPlaces() {
+  if (!filePickerState) return;
+  const box = $("picker-places");
+  box.replaceChildren();
+  const curNorm = (filePickerState.current || "").replace(/[\\/]+$/, "").toLowerCase();
+  for (const place of filePickerState.places) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "picker-place-btn";
+    const pNorm = (place.path || "").replace(/[\\/]+$/, "").toLowerCase();
+    btn.classList.toggle("active", Boolean(curNorm && pNorm === curNorm));
+    btn.title = place.path;
+    const icon = document.createElement("span");
+    icon.className = "fa";
+    setIcon(icon, place.icon || "folder");
+    const label = document.createElement("span");
+    label.textContent = place.label;
+    btn.append(icon, label);
+    btn.addEventListener("click", () => loadPickerDir(place.path, true));
+    box.append(btn);
+  }
+}
+
+function renderPickerTypesPopover() {
+  if (!filePickerState) return;
+  const grid = $("picker-types-grid");
+  grid.replaceChildren();
+  const activeIds = filePickerState.activeTypeIds;
+  const types = filePickerState.fileTypes || [];
+
+  for (const t of types) {
+    const active = activeIds.has(t.id);
+    const label = document.createElement("label");
+    label.className = "picker-type-item";
+    label.classList.toggle("active", active);
+    label.title = `${t.label} (${t.exts.join(", ")})`;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = active;
+    cb.setAttribute("aria-label", t.label);
+    cb.addEventListener("change", () => {
+      if (cb.checked) activeIds.add(t.id);
+      else activeIds.delete(t.id);
+      filePickerState.usingDefaultFilter = false;
+      renderPickerTypesPopover();
+      loadPickerDir(filePickerState.current, false);
+    });
+
+    const icon = document.createElement("span");
+    icon.className = "fa";
+    icon.style.color = t.color;
+    setIcon(icon, t.icon);
+
+    label.append(cb, icon);
+    grid.append(label);
+  }
+
+  const badge = $("picker-types-badge");
+  if (filePickerState.usingDefaultFilter) {
+    badge.textContent = "";
+  } else if (activeIds.size === types.length) {
+    badge.textContent = "Todos";
+  } else {
+    badge.textContent = String(activeIds.size);
+  }
+}
+
+function activePickerCustomExts() {
+  if (!filePickerState) return null;
+  if (filePickerState.usingDefaultFilter) {
+    return filePickerState.initialCustomExts ? [...filePickerState.initialCustomExts] : null;
+  }
+  const exts = [];
+  for (const t of filePickerState.fileTypes || []) {
+    if (filePickerState.activeTypeIds.has(t.id)) {
+      for (const e of t.exts) exts.push(e);
+    }
+  }
+  return exts;
+}
+
+function togglePickerFileSelection(filePath, nextChecked) {
+  if (!filePickerState || !filePath) return;
+  if (nextChecked) {
+    if (filePickerState.singleSelect) {
+      filePickerState.selected = [filePath];
+      filePickerState.selectedSet = new Set([filePath]);
+    } else if (!filePickerState.selectedSet.has(filePath)) {
+      filePickerState.selectedSet.add(filePath);
+      filePickerState.selected.push(filePath);
+    }
+  } else {
+    filePickerState.selectedSet.delete(filePath);
+    filePickerState.selected = filePickerState.selected.filter((p) => p !== filePath);
+  }
+  renderPickerSelectedTray();
+  renderPickerRows();
+  syncPickerPreviewToggleBtn();
+}
+
+const PICKER_COL_DEFAULTS = {
+  type: { visible: true, width: 58 },
+  size: { visible: true, width: 78 },
+  created: { visible: true, width: 118 },
+};
+let pickerCols = {
+  type: { ...PICKER_COL_DEFAULTS.type },
+  size: { ...PICKER_COL_DEFAULTS.size },
+  created: { ...PICKER_COL_DEFAULTS.created },
+};
+
+function applyPickerColumnLayout() {
+  const main = $("picker-main");
+  if (!main) return;
+  const parts = ["62px", "minmax(110px, 1fr)"];
+  const classMap = { type: "hide-col-type", size: "hide-col-size", created: "hide-col-date" };
+  for (const key of ["type", "size", "created"]) {
+    const col = pickerCols[key];
+    main.classList.toggle(classMap[key], !col.visible);
+    if (col.visible) parts.push(`${Math.round(col.width)}px`);
+  }
+  main.style.setProperty("--picker-grid-cols", parts.join(" "));
+  for (const cb of document.querySelectorAll("#picker-col-menu [data-col-toggle]")) {
+    const key = cb.dataset.colToggle;
+    if (pickerCols[key]) cb.checked = Boolean(pickerCols[key].visible);
+  }
+}
+
+function closePickerColMenu() {
+  const menu = $("picker-col-menu");
+  if (menu) menu.classList.add("hidden");
+}
+
+function openPickerColMenu(x, y) {
+  const menu = $("picker-col-menu");
+  if (!menu) return;
+  applyPickerColumnLayout();
+  menu.classList.remove("hidden");
+  const maxX = Math.max(8, window.innerWidth - 168);
+  const maxY = Math.max(8, window.innerHeight - 160);
+  menu.style.left = `${Math.min(Math.max(8, x), maxX)}px`;
+  menu.style.top = `${Math.min(Math.max(8, y), maxY)}px`;
+}
+
+function syncPickerSortHeaders() {
+  if (!filePickerState) return;
+  for (const btn of document.querySelectorAll(".picker-sort-btn")) {
+    const active = btn.dataset.sort === filePickerState.sortKey;
+    btn.classList.toggle("active", active);
+    const ind = btn.querySelector(".sort-ind");
+    if (ind) {
+      ind.textContent = active ? (filePickerState.sortDir === "asc" ? "▲" : "▼") : "";
+    }
+  }
+}
+
+function closePickerPreview() {
+  if (filePickerState) {
+    filePickerState.previewPath = "";
+    filePickerState.previewToken += 1;
+  }
+  const body = $("picker-body");
+  if (body) body.classList.remove("preview-open");
+  for (const row of document.querySelectorAll("#picker-list .picker-row.previewing")) {
+    row.classList.remove("previewing");
+  }
+}
+
+function syncPickerPreviewToggleBtn() {
+  if (!filePickerState || !filePickerState.previewPath) return;
+  const btn = $("picker-preview-toggle");
+  const isChecked = filePickerState.selectedSet.has(filePickerState.previewPath);
+  btn.textContent = isChecked ? "Desmarcar" : "Marcar";
+  btn.className = isChecked ? "btn ghost btn-sm" : "btn primary btn-sm";
+}
+
+async function openPickerPreview(file) {
+  if (!filePickerState || !file) return;
+  filePickerState.previewPath = file.path;
+  const token = ++filePickerState.previewToken;
+
+  $("picker-body").classList.add("preview-open");
+  const vis = pickerFileVisual(file.ext);
+  setIcon($("picker-preview-icon"), vis.icon);
+  $("picker-preview-icon").style.color = vis.color;
+  $("picker-preview-title").textContent = file.name;
+  $("picker-preview-title").title = file.path;
+  $("picker-preview-meta").textContent = `${file.size || "—"} • ${file.created || ""}`;
+  $("picker-preview-meta").title = file.path;
+  syncPickerPreviewToggleBtn();
+
+  for (const row of document.querySelectorAll("#picker-list .picker-row")) {
+    row.classList.toggle("previewing", row.dataset.path === file.path);
+  }
+
+  const body = $("picker-preview-body");
+  body.innerHTML = '<div class="picker-preview-msg">Carregando pré-visualização…</div>';
+  try {
+    const res = await api.preview_picker_file(file.path);
+    if (!filePickerState || filePickerState.previewToken !== token) return;
+    body.replaceChildren();
+    if (res.kind === "image" && res.src) {
+      const img = document.createElement("img");
+      img.src = res.src;
+      img.alt = file.name;
+      body.append(img);
+    } else if (res.kind === "html" && typeof res.html === "string") {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "");
+      frame.title = file.name;
+      if (res.white_bg) frame.classList.add("white-bg");
+      frame.srcdoc = injectViewerTextScale(res.html);
+      body.append(frame);
+    } else {
+      const msg = document.createElement("div");
+      msg.className = "picker-preview-msg";
+      msg.textContent = res.message || "Sem pré-visualização disponível.";
+      body.append(msg);
+    }
+    const extra = res.meta ? ` • ${res.meta}` : "";
+    $("picker-preview-meta").textContent = `${res.size || file.size || "—"}${extra} • ${res.created || file.created || ""}`;
+  } catch (err) {
+    if (!filePickerState || filePickerState.previewToken !== token) return;
+    body.innerHTML = "";
+    const msg = document.createElement("div");
+    msg.className = "picker-preview-msg";
+    msg.textContent = err.message || String(err);
+    body.append(msg);
+  }
+}
+
+function sortedPickerFiles(files) {
+  const key = filePickerState?.sortKey || "name";
+  const dir = filePickerState?.sortDir === "desc" ? -1 : 1;
+  return [...files].sort((a, b) => {
+    let cmp = 0;
+    if (key === "size") {
+      cmp = (a.size_bytes || 0) - (b.size_bytes || 0);
+    } else if (key === "created") {
+      cmp = (a.created_ts || 0) - (b.created_ts || 0);
+    } else if (key === "type") {
+      cmp = String(a.ext || "").localeCompare(String(b.ext || ""), undefined, { sensitivity: "base" });
+    }
+    if (cmp === 0) {
+      cmp = String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" });
+    }
+    return cmp * dir;
+  });
+}
+
+function renderPickerRows() {
+  if (!filePickerState) return;
+  const list = $("picker-list");
+  list.replaceChildren();
+  const q = ($("picker-search").value || "").trim().toLowerCase();
+  const folderDir = filePickerState.sortKey === "name" && filePickerState.sortDir === "desc" ? -1 : 1;
+  const folders = (filePickerState.listing?.folders || [])
+    .filter((f) => !q || f.name.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * folderDir);
+  const rawFiles = (filePickerState.listing?.files || []).filter(
+    (f) => !q || f.name.toLowerCase().includes(q),
+  );
+  const files = sortedPickerFiles(rawFiles);
+  syncPickerSortHeaders();
+
+  // Sync master checkbox
+  const checkAll = $("picker-check-all");
+  const isSingle = Boolean(filePickerState.singleSelect);
+  const checkAllWrap = checkAll.parentElement;
+  if (checkAllWrap) {
+    checkAllWrap.style.visibility = isSingle ? "hidden" : "";
+  }
+  const visibleSelected = files.filter((f) => filePickerState.selectedSet.has(f.path)).length;
+  checkAll.disabled = isSingle || files.length === 0;
+  checkAll.checked = !isSingle && files.length > 0 && visibleSelected === files.length;
+  checkAll.indeterminate = !isSingle && visibleSelected > 0 && visibleSelected < files.length;
+
+  if (!folders.length && !files.length) {
+    const empty = document.createElement("div");
+    empty.className = "picker-empty";
+    empty.textContent = q
+      ? "Nenhum item corresponde à busca nesta pasta."
+      : "Nenhuma pasta ou arquivo compatível aqui.";
+    list.append(empty);
+    return;
+  }
+
+  for (const folder of folders) {
+    const row = document.createElement("div");
+    row.className = "picker-row";
+    row.title = folder.path;
+
+    const blankCheck = document.createElement("span");
+    blankCheck.className = "picker-col-check";
+
+    const nameCell = document.createElement("div");
+    nameCell.className = "picker-name-cell";
+    const icon = document.createElement("span");
+    icon.className = "fa picker-item-icon";
+    icon.style.color = "#FBBF24";
+    setIcon(icon, "folder");
+    const nameText = document.createElement("span");
+    nameText.className = "picker-name-text";
+    nameText.textContent = folder.name;
+    nameCell.append(icon, nameText);
+
+    const typeCell = document.createElement("span");
+    typeCell.className = "picker-col-type";
+    typeCell.textContent = "PASTA";
+    const sizeCell = document.createElement("span");
+    sizeCell.className = "picker-col-size";
+    sizeCell.textContent = "";
+    const dateCell = document.createElement("span");
+    dateCell.className = "picker-col-date";
+    dateCell.textContent = folder.created || "";
+
+    row.append(blankCheck, nameCell, typeCell, sizeCell, dateCell);
+    row.addEventListener("click", () => loadPickerDir(folder.path, true));
+    list.append(row);
+  }
+
+  for (const file of files) {
+    const isChecked = filePickerState.selectedSet.has(file.path);
+    const isPreviewing = filePickerState.previewPath === file.path;
+    const row = document.createElement("div");
+    row.className = "picker-row";
+    row.classList.toggle("selected", isChecked);
+    row.classList.toggle("previewing", isPreviewing);
+    row.dataset.path = file.path;
+    row.title = file.path;
+
+    const checkWrap = document.createElement("span");
+    checkWrap.className = "picker-col-check";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = isChecked;
+    cb.setAttribute("aria-label", file.name);
+    checkWrap.append(cb);
+
+    const toggleFile = (nextChecked) => togglePickerFileSelection(file.path, nextChecked);
+
+    checkWrap.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("click", (e) => e.stopPropagation());
+    cb.addEventListener("change", () => toggleFile(cb.checked));
+
+    const nameCell = document.createElement("div");
+    nameCell.className = "picker-name-cell";
+    const vis = pickerFileVisual(file.ext);
+    const icon = document.createElement("span");
+    icon.className = "fa picker-item-icon";
+    icon.style.color = vis.color;
+    setIcon(icon, vis.icon);
+    const nameText = document.createElement("span");
+    nameText.className = "picker-name-text";
+    nameText.textContent = file.name;
+    nameCell.append(icon, nameText);
+
+    const typeCell = document.createElement("span");
+    typeCell.className = "picker-col-type";
+    typeCell.textContent = (file.ext || "").replace(".", "") || "—";
+    const sizeCell = document.createElement("span");
+    sizeCell.className = "picker-col-size";
+    sizeCell.textContent = file.size || "";
+    const dateCell = document.createElement("span");
+    dateCell.className = "picker-col-date";
+    dateCell.textContent = file.created || file.modified || "";
+
+    row.append(checkWrap, nameCell, typeCell, sizeCell, dateCell);
+    row.draggable = true;
+    row.addEventListener("dragstart", (e) => {
+      const pathsToDrag = (
+        !filePickerState.singleSelect
+        && filePickerState.selectedSet.has(file.path)
+        && filePickerState.selected.length > 1
+      )
+        ? [...filePickerState.selected]
+        : [file.path];
+      e.dataTransfer.setData("application/x-easyfiles-path", JSON.stringify(pathsToDrag));
+      e.dataTransfer.setData("text/plain", file.path);
+      e.dataTransfer.effectAllowed = "copy";
+
+      const ghost = document.createElement("div");
+      ghost.className = "picker-drag-ghost";
+      ghost.style.setProperty("--c", vis.color);
+      const gIcon = document.createElement("span");
+      gIcon.className = "fa";
+      setIcon(gIcon, vis.icon);
+      const gLabel = document.createElement("span");
+      gLabel.className = "picker-drag-ghost-label";
+      gLabel.textContent = pathsToDrag.length > 1 ? `${pathsToDrag.length} arquivos` : file.name;
+      ghost.append(gIcon, gLabel);
+      document.body.append(ghost);
+      e.dataTransfer.setDragImage?.(ghost, 20, 18);
+      setTimeout(() => ghost.remove(), 0);
+
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragend", () => {
+      row.classList.remove("dragging");
+    });
+    // Single-click selects the file and opens/updates the right-hand preview drawer.
+    row.addEventListener("click", () => {
+      const nextChecked = filePickerState.singleSelect
+        ? true
+        : !filePickerState.selectedSet.has(file.path);
+      filePickerState.previewPath = file.path;
+      togglePickerFileSelection(file.path, nextChecked);
+      openPickerPreview(file);
+    });
+    list.append(row);
+  }
+}
+
+async function loadPickerDir(targetPath, pushHistory = false) {
+  if (!filePickerState) return;
+  const errEl = $("picker-error");
+  errEl.classList.add("hidden");
+  errEl.textContent = "";
+  try {
+    const customExts = activePickerCustomExts();
+    const data = await api.list_picker_dir(
+      targetPath || "",
+      filePickerState.op.id,
+      false,
+      customExts,
+    );
+    if (pushHistory && filePickerState.current && filePickerState.current !== data.current) {
+      filePickerState.history.push(filePickerState.current);
+    }
+    filePickerState.current = data.current;
+    filePickerState.parent = data.parent || "";
+    filePickerState.listing = data;
+    if (filePickerState.usingDefaultFilter && !filePickerState.initialCustomExts && Array.isArray(data.allowed_exts)) {
+      const allowed = new Set(data.allowed_exts.map((e) => e.toLowerCase()));
+      filePickerState.defaultTypeIds = new Set(
+        (filePickerState.fileTypes || [])
+          .filter((t) => t.exts.some((e) => allowed.has(e.toLowerCase())))
+          .map((t) => t.id),
+      );
+      if (!filePickerState.defaultTypeIds.size) {
+        filePickerState.defaultTypeIds = new Set((filePickerState.fileTypes || []).map((t) => t.id));
+      }
+      filePickerState.activeTypeIds = new Set(filePickerState.defaultTypeIds);
+      renderPickerTypesPopover();
+    }
+    $("picker-back").disabled = filePickerState.history.length === 0;
+    $("picker-up").disabled = !filePickerState.parent;
+    $("picker-path-input").value = data.current;
+    $("picker-path-input").classList.add("hidden");
+    $("picker-breadcrumbs").classList.remove("hidden");
+    renderPickerBreadcrumbs(data.breadcrumbs);
+    renderPickerPlaces();
+    renderPickerRows();
+    $("picker-list").scrollTop = 0;
+  } catch (err) {
+    errEl.textContent = err.message || String(err);
+    errEl.classList.remove("hidden");
+  }
+}
+
+async function openFilePicker(
+  op,
+  {
+    initialPaths = [],
+    onConfirm,
+    onCancel,
+    singleSelect = false,
+    customExts = null,
+    title = null,
+    color = null,
+    depth = null,
+  } = {},
+) {
+  // Always keep the small corner window visible by opening the standalone picker window when supported.
+  if (api && typeof api.open_picker_window === "function") {
+    const requestId = `picker-${externalPickerSeq++}`;
+    externalPickerPending = { requestId, onConfirm, onCancel };
+    const opened = await api.open_picker_window({
+      request_id: requestId,
+      op_id: op.id || "",
+      title: title || op.label || "Selecionar arquivos",
+      color: color || op.color || "multi",
+      single_select: Boolean(singleSelect),
+      initial_paths: Array.isArray(initialPaths) ? [...initialPaths] : [],
+      custom_exts: Array.isArray(customExts) ? customExts.map((e) => String(e).toLowerCase()).filter(Boolean) : null,
+    });
+    if (opened) return;
+    externalPickerPending = null;
+  }
+
+  const [places, fileTypes] = await Promise.all([
+    api.get_picker_places(),
+    api.get_picker_file_types(),
+  ]);
+  const isSingle = Boolean(singleSelect);
+  const deduped = [];
+  const seen = new Set();
+  for (const p of initialPaths || []) {
+    if (p && !seen.has(p)) {
+      deduped.push(p);
+      seen.add(p);
+      if (isSingle) break;
+    }
+  }
+  const normalizedCustomExts = Array.isArray(customExts)
+    ? customExts.map((e) => String(e).toLowerCase()).filter(Boolean)
+    : null;
+  let initialTypeIds = new Set((fileTypes || []).map((t) => t.id));
+  if (normalizedCustomExts && normalizedCustomExts.length) {
+    const allowed = new Set(normalizedCustomExts);
+    const matched = (fileTypes || [])
+      .filter((t) => t.exts.some((e) => allowed.has(e.toLowerCase())))
+      .map((t) => t.id);
+    if (matched.length) initialTypeIds = new Set(matched);
+  }
+  filePickerState = {
+    op,
+    places: places || [],
+    fileTypes: fileTypes || [],
+    singleSelect: isSingle,
+    initialCustomExts: normalizedCustomExts,
+    defaultTypeIds: new Set(initialTypeIds),
+    activeTypeIds: new Set(initialTypeIds),
+    usingDefaultFilter: true,
+    sortKey: "name",
+    sortDir: "asc",
+    current: "",
+    parent: "",
+    history: [],
+    listing: null,
+    selected: deduped,
+    selectedSet: seen,
+    previewPath: "",
+    previewToken: 0,
+    onConfirm,
+    onCancel,
+  };
+  setIcon($("picker-back"), "arrow-left");
+  setIcon($("picker-up"), "arrow-up");
+  setIcon($("picker-types-icon"), "filter");
+  $("picker-types-popover").classList.add("hidden");
+  $("picker-types-btn").classList.remove("open");
+  $("picker-types-btn").setAttribute("aria-expanded", "false");
+  $("picker-search").value = "";
+  closePickerPreview();
+  closePickerColMenu();
+  applyPickerColumnLayout();
+  renderPickerTypesPopover();
+  renderPickerSelectedTray();
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(960);
+  setHeader(title || op.label, color || op.color, { back: true, depth: depth ?? operationDepth() });
+  showView("file-picker");
+  // Start in folder of first selected file if any, else Downloads
+  let startDir = "";
+  if (deduped.length) {
+    const sep = Math.max(deduped[0].lastIndexOf("\\"), deduped[0].lastIndexOf("/"));
+    if (sep > 0) startDir = deduped[0].slice(0, sep);
+  }
+  await loadPickerDir(startDir, false);
+}
+
+async function pickSinglePngWithAppPicker({ label, color, depth, onRestore, onPicked }) {
+  await openFilePicker(
+    { id: "__png__", label: label || "Escolher PNG", color: color || "multi" },
+    {
+      singleSelect: true,
+      customExts: [".png"],
+      title: label || "Escolher PNG",
+      color: color || "multi",
+      depth,
+      onConfirm: async (paths) => {
+        const picked = paths.length ? await api.load_png_image(paths[0]) : null;
+        await onRestore();
+        if (picked && picked.path && onPicked) {
+          await onPicked(picked);
+        }
+      },
+      onCancel: async () => {
+        if (state.view === "file-picker") await onRestore();
+      },
+    },
+  );
+}
+
+async function confirmFilePicker() {
+  if (!filePickerState) return;
+  const cb = filePickerState.onConfirm;
+  let paths = filePickerState.singleSelect
+    ? filePickerState.selected.slice(0, 1)
+    : [...filePickerState.selected];
+  if (!paths.length) return;
+  if (api.authorize_paths) {
+    paths = await api.authorize_paths(paths);
+  }
+  filePickerState = null;
+  if (cb) await cb(paths);
+}
+
+async function cancelFilePicker() {
+  if (!filePickerState) return;
+  const cb = filePickerState.onCancel;
+  filePickerState = null;
+  card.classList.remove("viewer-mode");
+  if (cb) await cb();
+}
+
 async function beginOperation(op, trail = []) {
   state.resultReturnView = null;
   state.op = op;
   state.trail = trail;
-  const paths = await api.pick(op.id);
-  if (!paths.length) {
-    returnTo();
-    return;
+  await openFilePicker(op, {
+    initialPaths: [],
+    onConfirm: async (paths) => {
+      if (!paths.length) {
+        card.classList.remove("viewer-mode");
+        returnTo();
+        return;
+      }
+      card.classList.remove("viewer-mode");
+      state.fileItems = paths.map((p) => ({ path: p, checked: true }));
+      syncCheckedPaths();
+      const fields = await api.form(op.id, state.paths);
+      renderForm(op, state.paths, fields);
+      setHeader(op.label, op.color, { back: true, depth: operationDepth() });
+      showView("form");
+      fit();
+    },
+    onCancel: () => {
+      if (state.view === "file-picker") returnTo();
+    },
+  });
+}
+
+function syncCheckedPaths() {
+  state.paths = (state.fileItems || []).filter((item) => item.checked).map((item) => item.path);
+}
+
+function splitFilePathParts(fullPath) {
+  const s = String(fullPath || "");
+  const sep = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
+  if (sep < 0) return { name: s, dir: "" };
+  const name = s.slice(sep + 1);
+  const rawDir = s.slice(0, sep);
+  const dirParts = rawDir.split(/[\\/]+/).filter(Boolean);
+  const shortDir = dirParts.length > 2 ? `…\\${dirParts.slice(-2).join("\\")}` : rawDir;
+  return { name, dir: shortDir };
+}
+
+function ensureSingleFileForManualViewer() {
+  syncCheckedPaths();
+  if (!state.paths.length) {
+    $("error").textContent = "Marque ao menos um arquivo.";
+    return false;
   }
-  state.paths = paths;
-  const fields = await api.form(op.id, paths);
-  renderForm(op, paths, fields);
-  setHeader(op.label, op.color, { back: true, depth: operationDepth() });
-  showView("form");
-  fit();
+  if (state.paths.length > 1) {
+    $("error").textContent = "No modo Manual, marque apenas 1 arquivo por vez.";
+    return false;
+  }
+  return true;
+}
+
+function updateOutputFieldBatchLabel(box, op) {
+  const checkedCount = state.paths.length;
+  const isBatch = Boolean(op && op.batch_capable && checkedCount > 1);
+  const nameCtrl = box.querySelector('[data-key="name"], [data-key="folder"]');
+  if (!nameCtrl) return;
+  const fieldWrap = nameCtrl.closest(".field");
+  if (!fieldWrap) return;
+  const labelSpan = fieldWrap.querySelector(".field-label span");
+  if (!labelSpan) return;
+  if (!labelSpan.dataset.singleLabel) {
+    labelSpan.dataset.singleLabel = labelSpan.textContent;
+  }
+  labelSpan.textContent = isBatch
+    ? "Nome da pasta do lote em Downloads"
+    : labelSpan.dataset.singleLabel;
+}
+
+function buildFileManager(op, formBox) {
+  const wrap = document.createElement("div");
+  wrap.className = "file-manager";
+  let dragIdx = null;
+
+  const head = document.createElement("div");
+  head.className = "file-manager-head";
+  const summary = document.createElement("span");
+  summary.className = "file-manager-summary";
+
+  const actions = document.createElement("div");
+  actions.className = "file-manager-actions";
+
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "file-manager-add";
+  addBtn.textContent = "+ Adicionar";
+  addBtn.title = "Abrir explorador para adicionar ou desmarcar arquivos";
+
+  actions.append(addBtn);
+  head.append(summary, actions);
+
+  const list = document.createElement("div");
+  list.className = "file-manager-list";
+
+  const note = document.createElement("div");
+  note.className = "file-manager-note hidden";
+
+  const refreshMeta = () => {
+    syncCheckedPaths();
+    const count = state.paths.length;
+    if (count === 0) {
+      summary.textContent = "Nenhum arquivo";
+    } else if (count === 1) {
+      summary.textContent = "1 arquivo selecionado";
+    } else {
+      summary.textContent = `${count} arquivos selecionados`;
+    }
+
+    if (op.pair_only && count !== 2) {
+      note.textContent = "Adicione exatamente 2 arquivos para comparar (use + Adicionar para buscar em outra pasta).";
+      note.classList.remove("hidden");
+      note.classList.add("warn");
+    } else if (op.batch_capable && count > 1) {
+      note.textContent = `Modo lote: os ${count} arquivos serão salvos em uma pasta em Downloads.`;
+      note.classList.remove("hidden", "warn");
+    } else if (op.reorderable && count > 1) {
+      note.textContent = "Arraste os itens ou use ↑/↓ para definir a ordem final.";
+      note.classList.remove("hidden", "warn");
+    } else {
+      note.classList.add("hidden");
+      note.classList.remove("warn");
+    }
+    updateOutputFieldBatchLabel(formBox, op);
+  };
+
+  const renderRows = () => {
+    list.replaceChildren();
+    const canReorder = Boolean(op.reorderable && state.fileItems.length > 1);
+    state.fileItems.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "file-manager-row";
+      row.classList.toggle("reorderable", canReorder);
+      row.dataset.index = String(idx);
+      row.title = item.path;
+
+      const info = document.createElement("div");
+      info.className = "file-manager-info";
+      const parts = splitFilePathParts(item.path);
+      const nameEl = document.createElement("span");
+      nameEl.className = "file-manager-name";
+      nameEl.textContent = parts.name;
+      const dirEl = document.createElement("span");
+      dirEl.className = "file-manager-dir";
+      dirEl.textContent = parts.dir;
+      info.append(nameEl, dirEl);
+
+      const btns = document.createElement("div");
+      btns.className = "file-manager-row-btns";
+
+      if (op.reorderable) {
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "file-manager-mini-btn";
+        upBtn.textContent = "↑";
+        upBtn.title = "Mover para cima";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (idx <= 0) return;
+          const [moved] = state.fileItems.splice(idx, 1);
+          state.fileItems.splice(idx - 1, 0, moved);
+          renderRows();
+          refreshMeta();
+        });
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "file-manager-mini-btn";
+        downBtn.textContent = "↓";
+        downBtn.title = "Mover para baixo";
+        downBtn.disabled = idx === state.fileItems.length - 1;
+        downBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (idx >= state.fileItems.length - 1) return;
+          const [moved] = state.fileItems.splice(idx, 1);
+          state.fileItems.splice(idx + 1, 0, moved);
+          renderRows();
+          refreshMeta();
+        });
+        btns.append(upBtn, downBtn);
+      }
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "file-manager-mini-btn remove";
+      rmBtn.textContent = "×";
+      rmBtn.title = "Remover da lista";
+      rmBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.fileItems.splice(idx, 1);
+        renderRows();
+        refreshMeta();
+        if (externalPickerPending) {
+          api.sync_picker_selection?.(state.fileItems.map((i) => i.path));
+        }
+        fit();
+      });
+      btns.append(rmBtn);
+
+      if (canReorder) {
+        row.draggable = true;
+        row.addEventListener("dragstart", (e) => {
+          dragIdx = idx;
+          row.classList.add("dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(idx));
+          }
+        });
+        row.addEventListener("dragend", () => {
+          dragIdx = null;
+          row.classList.remove("dragging");
+          for (const el of list.querySelectorAll(".drop-before,.drop-after")) {
+            el.classList.remove("drop-before", "drop-after");
+          }
+        });
+        row.addEventListener("dragover", (e) => {
+          if (dragIdx === null || dragIdx === idx) return;
+          e.preventDefault();
+          const rect = row.getBoundingClientRect();
+          const after = e.clientY > rect.top + rect.height / 2;
+          row.classList.toggle("drop-before", !after);
+          row.classList.toggle("drop-after", after);
+        });
+        row.addEventListener("dragleave", () => {
+          row.classList.remove("drop-before", "drop-after");
+        });
+        row.addEventListener("drop", (e) => {
+          if (dragIdx === null || dragIdx === idx) return;
+          e.preventDefault();
+          const rect = row.getBoundingClientRect();
+          const after = e.clientY > rect.top + rect.height / 2;
+          const [moved] = state.fileItems.splice(dragIdx, 1);
+          let target = idx + (after ? 1 : 0);
+          if (dragIdx < target) target -= 1;
+          state.fileItems.splice(Math.max(0, Math.min(state.fileItems.length, target)), 0, moved);
+          dragIdx = null;
+          renderRows();
+          refreshMeta();
+        });
+      }
+
+      row.append(info, btns);
+      list.append(row);
+    });
+  };
+
+  addBtn.addEventListener("click", () => {
+    openFilePicker(op, {
+      initialPaths: state.fileItems.map((i) => i.path),
+      onConfirm: (nextPaths) => {
+        card.classList.remove("viewer-mode");
+        state.fileItems = nextPaths.map((p) => ({ path: p, checked: true }));
+        syncCheckedPaths();
+        $("error").textContent = "";
+        setHeader(op.label, op.color, { back: true, depth: operationDepth() });
+        showView("form");
+        renderRows();
+        refreshMeta();
+        fit();
+      },
+      onCancel: () => {
+        card.classList.remove("viewer-mode");
+        if (state.view !== "form") {
+          setHeader(op.label, op.color, { back: true, depth: operationDepth() });
+          showView("form");
+          fit();
+        }
+      },
+    });
+  });
+
+  state.refreshFormFiles = () => {
+    renderRows();
+    refreshMeta();
+    fit();
+  };
+
+  wrap.append(head, list, note);
+  renderRows();
+  requestAnimationFrame(refreshMeta);
+  return wrap;
 }
 
 function renderForm(op, paths, fields) {
@@ -892,13 +1971,18 @@ function renderForm(op, paths, fields) {
   box.innerHTML = "";
   $("error").textContent = "";
   $("form-submit").textContent = "Executar";
+  state.refreshFormFiles = null;
 
-  const info = document.createElement("p");
-  info.className = "files";
-  info.textContent = paths.length === 1
-    ? paths[0].split(/[\\/]/).pop()
-    : `${paths.length} arquivos selecionados`;
-  box.append(info);
+  if (!state.fileItems || !state.fileItems.length) {
+    state.fileItems = (paths || []).map((p) => ({ path: p, checked: true }));
+    syncCheckedPaths();
+  }
+  box.append(buildFileManager(op, box));
+
+  if (op.id === "organize_pages") {
+    renderOrganizeForm(box, fields);
+    return;
+  }
 
   if (op.id === "sign") {
     renderSignForm(box, fields);
@@ -1196,15 +2280,31 @@ function buildPngPicker(labelText, onPick) {
   thumbWrap.append(thumbImg);
 
   pickBtn.addEventListener("click", async () => {
-    const picked = await api.pick_png_image();
-    if (!picked || !picked.path) return;
-    pngName.textContent = picked.name;
-    thumbImg.onload = () => {
-      const ratio = thumbImg.naturalHeight > 0 ? thumbImg.naturalWidth / thumbImg.naturalHeight : 2.5;
-      onPick(picked, ratio);
+    const activeOp = state.op;
+    const restoreForm = () => {
+      card.classList.remove("viewer-mode");
+      if (activeOp) {
+        setHeader(activeOp.label, activeOp.color, { back: true, depth: operationDepth() });
+      }
+      showView("form");
+      fit();
     };
-    thumbImg.src = picked.preview;
-    thumbWrap.classList.remove("hidden");
+    await pickSinglePngWithAppPicker({
+      label: labelText,
+      color: activeOp?.color || "multi",
+      depth: operationDepth() + 1,
+      onRestore: restoreForm,
+      onPicked: (picked) => {
+        pngName.textContent = picked.name;
+        thumbImg.onload = () => {
+          const ratio = thumbImg.naturalHeight > 0 ? thumbImg.naturalWidth / thumbImg.naturalHeight : 2.5;
+          onPick(picked, ratio);
+          if (state.view === "form") fit();
+        };
+        thumbImg.src = picked.preview;
+        thumbWrap.classList.remove("hidden");
+      },
+    });
   });
   pickerRow.append(pickBtn, pngName);
   pngField.append(pickerRow, thumbWrap);
@@ -1619,6 +2719,7 @@ function submitSignForm() {
 
 async function openSignViewer() {
   $("error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
   let info;
   try {
     info = await api.pdf_info(state.paths[0]);
@@ -2190,6 +3291,7 @@ async function openWordRedactViewer() {
   if (!wordRedactState) return;
   $("error").textContent = "";
   $("word-redact-error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
   let preview;
   try {
     preview = await api.read_word_html(state.paths[0]);
@@ -2234,6 +3336,10 @@ async function openWordRedactViewer() {
 }
 
 function exitWordRedactViewer() {
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -2457,6 +3563,7 @@ async function openExcelRedactViewer() {
   if (!excelRedactState) return;
   $("error").textContent = "";
   $("excel-redact-error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
   let preview;
   try {
     preview = await api.read_excel_html(state.paths[0]);
@@ -2494,6 +3601,10 @@ async function openExcelRedactViewer() {
 }
 
 function exitExcelRedactViewer() {
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -2517,6 +3628,7 @@ function setRedactTool(tool) {
 
 async function openRedactViewer() {
   $("error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
   let info;
   try {
     info = await api.pdf_info(state.paths[0]);
@@ -2786,6 +3898,316 @@ function defaultCropBox(meta = { width: 595, height: 842 }) {
   return { x: mx, y: my, width: 1 - 2 * mx, height: 1 - 2 * my };
 }
 
+function renderOrganizeForm(box, fields) {
+  const map = Object.fromEntries(fields.map((f) => [f.key, f]));
+  organizeState = {
+    mode: map.mode?.value === "Manual" ? "Manual" : "Automático",
+    order: map.order?.value || "",
+    name: map.name?.value || "organizado.pdf",
+    pages: [], // [{ page: 1, included: true, src: "...", width, height }]
+    activeIndex: 0,
+    zoom: 1.0,
+    dragIndex: null,
+  };
+
+  const autoGroup = document.createElement("div");
+  const syncOrganizeForm = () => {
+    const isManual = organizeState.mode === "Manual";
+    autoGroup.classList.toggle("hidden", isManual);
+    $("form-submit").textContent = isManual ? "Abrir organizador" : "Executar";
+    updateOutputFieldBatchLabel(box, state.op);
+    fit();
+  };
+
+  box.append(
+    makeSegmented("Modo de organização", ["Automático", "Manual"], organizeState.mode, (mode) => {
+      organizeState.mode = mode;
+      syncOrganizeForm();
+    }),
+  );
+
+  const orderField = buildFieldElement(map.order);
+  const orderInput = orderField.querySelector("input");
+  orderInput.addEventListener("input", (e) => {
+    organizeState.order = e.target.value;
+  });
+  autoGroup.append(orderField);
+
+  const nameField = buildFieldElement(map.name);
+  const nameInput = nameField.querySelector("input");
+  nameInput.addEventListener("input", (e) => {
+    organizeState.name = e.target.value;
+  });
+
+  box.append(autoGroup, nameField);
+  syncOrganizeForm();
+}
+
+function submitOrganizeForm() {
+  $("error").textContent = "";
+  if (!organizeState) return;
+  syncCheckedPaths();
+  if (!state.paths.length) {
+    $("error").textContent = "Marque ao menos um arquivo.";
+    return;
+  }
+  if (!organizeState.name.trim()) {
+    $("error").textContent = "Informe o nome do arquivo.";
+    return;
+  }
+  if (organizeState.mode === "Manual") {
+    openOrganizeViewer();
+    return;
+  }
+  if (!organizeState.order.trim()) {
+    $("error").textContent = "Informe a nova ordem das páginas.";
+    return;
+  }
+  runOperation({
+    mode: "Automático",
+    order: organizeState.order.trim(),
+    name: organizeState.name.trim(),
+  });
+}
+
+function setOrganizeZoom(nextZoom) {
+  if (!organizeState) return;
+  organizeState.zoom = clampZoom(nextZoom);
+  updateZoomUi("organize", organizeState.zoom);
+  const img = $("organize-img");
+  if (!img || !img.naturalWidth) return;
+  const stage = $("organize-stage");
+  const availW = Math.max(180, stage.clientWidth - 28);
+  const availH = Math.max(180, stage.clientHeight - 28);
+  const baseScale = Math.min(availW / img.naturalWidth, availH / img.naturalHeight, 1.8);
+  const w = Math.max(80, Math.round(img.naturalWidth * baseScale * organizeState.zoom));
+  const h = Math.max(80, Math.round(img.naturalHeight * baseScale * organizeState.zoom));
+  const pageEl = $("organize-page");
+  pageEl.style.width = `${w}px`;
+  pageEl.style.height = `${h}px`;
+}
+
+async function selectOrganizePage(index) {
+  if (!organizeState || !organizeState.pages.length) return;
+  const clamped = Math.max(0, Math.min(organizeState.pages.length - 1, index));
+  organizeState.activeIndex = clamped;
+  const entry = organizeState.pages[clamped];
+  const total = organizeState.pages.length;
+  $("organize-page-label").textContent = `Página ${clamped + 1} / ${total} (orig. ${entry.page})`;
+  $("organize-prev").disabled = clamped === 0;
+  $("organize-next").disabled = clamped === total - 1;
+
+  for (const cardEl of $("organize-list").querySelectorAll(".organize-page-card")) {
+    cardEl.classList.toggle("active", Number(cardEl.dataset.index) === clamped);
+  }
+
+  try {
+    const rendered = await api.pdf_page_image(state.paths[0], entry.page, 900);
+    if (!organizeState || organizeState.activeIndex !== clamped) return;
+    const img = $("organize-img");
+    img.onload = () => setOrganizeZoom(organizeState.zoom);
+    img.src = rendered.src;
+  } catch (err) {
+    $("organize-error").textContent = err.message || String(err);
+  }
+}
+
+function updateOrganizeCounts() {
+  if (!organizeState) return;
+  const total = organizeState.pages.length;
+  const included = organizeState.pages.filter((p) => p.included).length;
+  $("organize-count").textContent = `${included} / ${total}`;
+  $("organize-sidebar-count").textContent = `${included} incluídas`;
+  $("organize-viewer-apply").disabled = included === 0;
+}
+
+function renderOrganizeList() {
+  if (!organizeState) return;
+  const list = $("organize-list");
+  list.replaceChildren();
+
+  let outPos = 0;
+  organizeState.pages.forEach((entry, idx) => {
+    const isIncluded = Boolean(entry.included);
+    if (isIncluded) outPos += 1;
+    const displayPos = outPos;
+
+    const cardEl = document.createElement("div");
+    cardEl.className = "organize-page-card";
+    cardEl.classList.toggle("active", idx === organizeState.activeIndex);
+    cardEl.classList.toggle("excluded", !isIncluded);
+    cardEl.dataset.index = String(idx);
+    cardEl.draggable = true;
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "organize-page-check";
+    check.checked = isIncluded;
+    check.title = isIncluded ? "Desmarcar para remover do PDF" : "Marcar para incluir no PDF";
+    check.setAttribute("aria-label", `Incluir página ${entry.page}`);
+    check.addEventListener("click", (e) => e.stopPropagation());
+    check.addEventListener("change", () => {
+      entry.included = check.checked;
+      $("organize-error").textContent = "";
+      renderOrganizeList();
+    });
+
+    const thumbWrap = document.createElement("div");
+    thumbWrap.className = "organize-thumb-wrap";
+    const sheet = document.createElement("div");
+    sheet.className = "organize-thumb-sheet";
+    const img = document.createElement("img");
+    img.src = entry.src;
+    img.alt = `Página ${entry.page}`;
+    img.draggable = false;
+    sheet.append(img, check);
+    thumbWrap.append(sheet);
+
+    const meta = document.createElement("div");
+    meta.className = "organize-page-meta";
+    const posSpan = document.createElement("span");
+    posSpan.className = "organize-page-pos";
+    posSpan.textContent = isIncluded ? `#${displayPos}` : "Excluída";
+    const origSpan = document.createElement("span");
+    origSpan.textContent = `pág. ${entry.page}`;
+
+    const arrows = document.createElement("div");
+    arrows.className = "organize-card-arrows";
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "file-manager-mini-btn";
+    upBtn.textContent = "↑";
+    upBtn.title = "Mover para cima";
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (idx <= 0) return;
+      const [moved] = organizeState.pages.splice(idx, 1);
+      organizeState.pages.splice(idx - 1, 0, moved);
+      if (organizeState.activeIndex === idx) organizeState.activeIndex = idx - 1;
+      else if (organizeState.activeIndex === idx - 1) organizeState.activeIndex = idx;
+      renderOrganizeList();
+      selectOrganizePage(organizeState.activeIndex);
+    });
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "file-manager-mini-btn";
+    downBtn.textContent = "↓";
+    downBtn.title = "Mover para baixo";
+    downBtn.disabled = idx === organizeState.pages.length - 1;
+    downBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (idx >= organizeState.pages.length - 1) return;
+      const [moved] = organizeState.pages.splice(idx, 1);
+      organizeState.pages.splice(idx + 1, 0, moved);
+      if (organizeState.activeIndex === idx) organizeState.activeIndex = idx + 1;
+      else if (organizeState.activeIndex === idx + 1) organizeState.activeIndex = idx;
+      renderOrganizeList();
+      selectOrganizePage(organizeState.activeIndex);
+    });
+    arrows.append(upBtn, downBtn);
+    meta.append(posSpan, origSpan, arrows);
+
+    cardEl.addEventListener("click", () => selectOrganizePage(idx));
+
+    cardEl.addEventListener("dragstart", (e) => {
+      organizeState.dragIndex = idx;
+      cardEl.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(idx));
+      }
+    });
+    cardEl.addEventListener("dragend", () => {
+      organizeState.dragIndex = null;
+      cardEl.classList.remove("dragging");
+      for (const el of list.querySelectorAll(".drop-before,.drop-after")) {
+        el.classList.remove("drop-before", "drop-after");
+      }
+    });
+    cardEl.addEventListener("dragover", (e) => {
+      if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
+      e.preventDefault();
+      const rect = cardEl.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      cardEl.classList.toggle("drop-before", !after);
+      cardEl.classList.toggle("drop-after", after);
+    });
+    cardEl.addEventListener("dragleave", () => {
+      cardEl.classList.remove("drop-before", "drop-after");
+    });
+    cardEl.addEventListener("drop", (e) => {
+      if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
+      e.preventDefault();
+      const fromIdx = organizeState.dragIndex;
+      const rect = cardEl.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      const activePageObj = organizeState.pages[organizeState.activeIndex];
+      const [moved] = organizeState.pages.splice(fromIdx, 1);
+      let target = idx + (after ? 1 : 0);
+      if (fromIdx < target) target -= 1;
+      target = Math.max(0, Math.min(organizeState.pages.length, target));
+      organizeState.pages.splice(target, 0, moved);
+      organizeState.activeIndex = organizeState.pages.indexOf(activePageObj);
+      organizeState.dragIndex = null;
+      renderOrganizeList();
+      selectOrganizePage(organizeState.activeIndex);
+    });
+
+    cardEl.append(thumbWrap, meta);
+    list.append(cardEl);
+  });
+  updateOrganizeCounts();
+}
+
+async function openOrganizeViewer() {
+  if (!organizeState) return;
+  $("error").textContent = "";
+  $("organize-error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
+
+  let thumbs;
+  try {
+    thumbs = await api.pdf_thumbnails(state.paths[0], 180);
+  } catch (err) {
+    $("error").textContent = err.message || String(err);
+    return;
+  }
+  if (!thumbs || !thumbs.pages || !thumbs.pages.length) {
+    $("error").textContent = "O PDF não possui páginas para organizar.";
+    return;
+  }
+  organizeState.pages = thumbs.pages.map((item) => ({
+    page: item.page,
+    src: item.src,
+    width: item.width,
+    height: item.height,
+    included: true,
+  }));
+  organizeState.activeIndex = 0;
+  organizeState.zoom = 1.0;
+
+  setIcon($("organize-prev"), "chevron-left");
+  setIcon($("organize-next"), "chevron-right");
+  renderOrganizeList();
+  card.classList.add("viewer-mode");
+  await api.fit_viewer(880);
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("organize-viewer");
+  await selectOrganizePage(0);
+}
+
+function exitOrganizeViewer() {
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
+  card.classList.remove("viewer-mode");
+  setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
+  showView("form");
+  fit();
+}
+
 function renderCropForm(box, fields) {
   const map = Object.fromEntries(fields.map((field) => [field.key, field]));
   cropState = {
@@ -2876,6 +4298,7 @@ function activeCropBox() {
 
 async function openCropViewer() {
   $("error").textContent = "";
+  if (!ensureSingleFileForManualViewer()) return;
   let info;
   try {
     info = await api.pdf_info(state.paths[0]);
@@ -3444,6 +4867,10 @@ async function openImageEditor() {
 
 function exitImageEditor() {
   imageEditDrag = null;
+  if (pipelineReturnPending) {
+    returnFromPipelineViewer();
+    return;
+  }
   card.classList.remove("viewer-mode");
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("form");
@@ -3477,6 +4904,11 @@ function submitImageEditorResult() {
     && Math.abs(deg) < 1e-3 && !imageEditState.flipH && !imageEditState.flipV
   ) {
     $("img-edit-error").textContent = "Ajuste a área de corte, rotação ou tamanho antes de aplicar.";
+    return;
+  }
+  if (pipelineReturnPending) {
+    card.classList.remove("viewer-mode");
+    resumePipelineFromManualStep({ ...values, mode: "Manual" });
     return;
   }
   card.classList.remove("viewer-mode");
@@ -3851,17 +5283,37 @@ function exitPdfViewer() {
 
 async function openQuickViewer() {
   try {
-    const pickedPath = await api.pick_viewer_file();
-    if (!pickedPath) return;
-    bumpLocalHomeUsage("visualizar");
-    const name = pickedPath.split(/[\\/]/).pop() || "Visualizar";
-    await openOutputFile(pickedPath, {
-      returnView: "main",
-      title: name,
-      fromHistory: false,
-      forceInternal: true,
-    });
+    await openFilePicker(
+      { id: "__viewer__", label: "Visualizar", color: "silver" },
+      {
+        singleSelect: true,
+        customExts: VIEWER_FILE_EXTS,
+        title: "Visualizar",
+        color: "silver",
+        depth: 1,
+        onConfirm: async (paths) => {
+          const pickedPath = paths[0];
+          if (!pickedPath) {
+            renderMain();
+            return;
+          }
+          bumpLocalHomeUsage("visualizar");
+          api.record_viewer_usage?.();
+          const name = pickedPath.split(/[\\/]/).pop() || "Visualizar";
+          await openOutputFile(pickedPath, {
+            returnView: "main",
+            title: name,
+            fromHistory: false,
+            forceInternal: true,
+          });
+        },
+        onCancel: () => {
+          if (state.view === "file-picker") renderMain();
+        },
+      },
+    );
   } catch (error) {
+    renderMain();
     typeHint(error.message || "Não foi possível abrir o visualizador.");
   }
 }
@@ -3961,6 +5413,57 @@ function askPipelineDeleteConfirm(item) {
   $("pipeline-delete-cancel").focus();
 }
 
+const PIPELINE_MINI_FLOW_LIMIT = 4;
+
+function buildPipelineMiniFlow(steps) {
+  const safeSteps = Array.isArray(steps) ? steps : [];
+  if (!safeSteps.length) return null;
+
+  const flow = document.createElement("div");
+  flow.className = "pipeline-mini-flow";
+  flow.setAttribute("aria-label", "Fluxo inicial do pipeline");
+
+  const visible = safeSteps.slice(0, PIPELINE_MINI_FLOW_LIMIT);
+  visible.forEach((step, idx) => {
+    if (idx > 0) {
+      const arrow = document.createElement("span");
+      arrow.className = "fa pipeline-mini-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      setIcon(arrow, "chevron-right");
+      flow.append(arrow);
+    }
+    const meta = pipelineState.opById[step.op_id];
+    const chip = document.createElement("span");
+    chip.className = "pipeline-mini-step";
+    const color = COLORS[meta?.color] || COLORS.multi;
+    chip.style.setProperty("--c", color);
+    const label = meta?.label || step.op_id;
+    chip.title = `${idx + 1}. ${label}`;
+    chip.setAttribute("aria-label", `${idx + 1}. ${label}`);
+
+    const icon = document.createElement("span");
+    icon.className = "fa";
+    setIcon(icon, meta?.icon || "file");
+    chip.append(icon);
+    flow.append(chip);
+  });
+
+  const remaining = safeSteps.length - visible.length;
+  if (remaining > 0) {
+    const more = document.createElement("span");
+    more.className = "pipeline-mini-more";
+    more.textContent = `+${remaining}`;
+    const restLabels = safeSteps
+      .slice(PIPELINE_MINI_FLOW_LIMIT)
+      .map((step, idx) => `${PIPELINE_MINI_FLOW_LIMIT + idx + 1}. ${pipelineState.opById[step.op_id]?.label || step.op_id}`);
+    more.title = restLabels.join("\n");
+    more.setAttribute("aria-label", `Mais ${remaining} ${remaining === 1 ? "etapa" : "etapas"}`);
+    flow.append(more);
+  }
+
+  return flow;
+}
+
 async function openPipelineList() {
   closePipelineDeleteConfirm();
   await ensurePipelineCatalog();
@@ -3983,6 +5486,9 @@ async function openPipelineList() {
     for (const item of items) {
       const row = document.createElement("div");
       row.className = "pipeline-saved-row";
+
+      const top = document.createElement("div");
+      top.className = "pipeline-saved-top";
 
       const iconWrap = document.createElement("div");
       iconWrap.className = "pipeline-saved-icon-wrap";
@@ -4026,18 +5532,14 @@ async function openPipelineList() {
       useBtn.textContent = "Usar";
       useBtn.addEventListener("click", () => openPipelineUse(item));
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "pipe-mini-btn danger";
-      delBtn.title = `Excluir "${item.name}"`;
-      delBtn.textContent = "×";
-      delBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        askPipelineDeleteConfirm(item);
-      });
+      actions.append(useBtn);
+      top.append(iconWrap, info, actions);
+      row.append(top);
 
-      actions.append(useBtn, delBtn);
-      row.append(iconWrap, info, actions);
+      const miniFlow = buildPipelineMiniFlow(item.steps);
+      if (miniFlow) {
+        row.append(miniFlow);
+      }
       list.append(row);
     }
   }
@@ -4105,7 +5607,7 @@ function summarizePipelineStep(step, meta) {
   const v = step.values || {};
   if (meta.id === "crop") {
     if (v.mode === "Manual") {
-      return v.crop_boxes ? "Manual • Área definida" : "Manual • Ajuste na régua";
+      return "Manual • Requer interação";
     }
     return `Automático • ${v.margins || "10, 10, 10, 10"} mm${v.pages ? ` • Pág. ${v.pages}` : ""}`;
   }
@@ -4121,21 +5623,20 @@ function summarizePipelineStep(step, meta) {
   if (meta.id === "sign") {
     const mode = v.mode || "Automática";
     if (mode === "Manual") {
-      let count = 0;
-      try { count = JSON.parse(v.placements || "[]").length; } catch {}
-      return `Manual${count ? ` (${count} pos.)` : ""}`;
+      return "Manual • Requer interação";
     }
     return `Automática • ${v.image_name ? `PNG: ${v.image_name}` : (v.text || "Texto")}`;
   }
   if (meta.id === "redact") {
     const mode = v.mode || "Automática";
     if (mode === "Manual") {
-      let count = 0;
-      try { count = JSON.parse(v.placements || "[]").length; } catch {}
-      return `Manual${count ? ` (${count} áreas)` : ""}`;
+      return "Manual • Requer interação";
     }
     const cnt = String(v.entities || "").split(",").filter(Boolean).length;
     return `Automática • ${cnt} tipos`;
+  }
+  if (INTERACTIVE_PIPELINE_OPS.has(meta.id) && v.mode === "Manual") {
+    return "Manual • Requer interação";
   }
   if (meta.id === "watermark") {
     const src = v.image_name ? `PNG: ${v.image_name}` : `"${v.text || "CONFIDENCIAL"}"`;
@@ -4197,7 +5698,9 @@ function renderPipelineFilters() {
     btn.textContent = opt.label;
     btn.addEventListener("click", () => {
       pipelineState.filterCategory = opt.id;
-      renderPipelineFilters();
+      const deleteBtn = $("pipeline-delete");
+  if (deleteBtn) deleteBtn.classList.toggle("hidden", !pipelineState.editingId);
+  renderPipelineFilters();
       renderPipelinePalette({ resetScroll: true });
     });
     box.append(btn);
@@ -4606,13 +6109,8 @@ function renderPipelineCropEditor(box, step, stepIdx) {
 
   autoWrap.append(diagram, grid);
 
-  // Manual controls inside pipeline (only configured visually when running in "Usar")
-  const warn = document.createElement("div");
-  warn.className = "pipeline-note-box";
-  warn.textContent = stepIdx === 0
-    ? "No modo Manual, a régua visual abrirá com o PDF escolhido ao usar o pipeline."
-    : "Para corte manual pela régua, esta etapa deve ser a 1ª do pipeline (ou use Automático).";
-  manualWrap.append(warn);
+  // Manual mode pauses the pipeline at this exact step for user interaction.
+  manualWrap.append(makePipelineManualNotice());
 
   box.append(autoWrap, manualWrap);
   syncCropMode(mode);
@@ -4674,12 +6172,7 @@ function renderPipelineRedactEditor(box, step, stepIdx) {
   }
   autoWrap.append(list);
 
-  const info = document.createElement("div");
-  info.className = "pipeline-note-box";
-  info.textContent = stepIdx === 0
-    ? "No modo Manual, a tela de seleção abrirá com o PDF escolhido ao usar o pipeline."
-    : "Para seleção manual por clique, esta etapa deve ser a 1ª do pipeline (ou use Automática).";
-  manualWrap.append(info);
+  manualWrap.append(makePipelineManualNotice());
 
   box.append(autoWrap, manualWrap);
   syncMode(mode);
@@ -4732,22 +6225,30 @@ function renderPipelineSignEditor(box, step, stepIdx) {
   imgBtn.className = "btn ghost btn-sm";
   imgBtn.textContent = v.image_name ? `PNG: ${v.image_name} (trocar)` : "Usar imagem PNG (opcional)";
   imgBtn.addEventListener("click", async () => {
-    const picked = await api.pick_signature_image();
-    if (!picked || !picked.path) return;
-    v.image_path = picked.path;
-    v.image_name = picked.name;
-    imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
-    updateSelectedNodeSummary();
+    const baseDepth = pipelineState.returnView === "list" ? 3 : 2;
+    const restorePipeline = async () => {
+      card.classList.add("viewer-mode");
+      await api.fit_viewer(860);
+      setHeader(pipelineState.name || tr("pipe_create", "Criar pipeline"), "pink", { back: true, depth: baseDepth });
+      showView("pipeline");
+    };
+    await pickSinglePngWithAppPicker({
+      label: "Imagem PNG da assinatura",
+      color: "pink",
+      depth: baseDepth + 1,
+      onRestore: restorePipeline,
+      onPicked: (picked) => {
+        v.image_path = picked.path;
+        v.image_name = picked.name;
+        imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
+        updateSelectedNodeSummary();
+      },
+    });
   });
 
   autoWrap.append(textField, fontField, posField, imgBtn);
 
-  const info = document.createElement("div");
-  info.className = "pipeline-note-box";
-  info.textContent = stepIdx === 0
-    ? "No modo Manual, a tela para posicionar a assinatura abrirá com o PDF escolhido ao usar o pipeline."
-    : "Para posicionamento manual, esta etapa deve ser a 1ª do pipeline (ou use Automática).";
-  manualWrap.append(info);
+  manualWrap.append(makePipelineManualNotice());
 
   box.append(autoWrap, manualWrap);
   syncMode(mode);
@@ -4758,6 +6259,82 @@ function renderPipelineSignEditor(box, step, stepIdx) {
     updateSelectedNodeSummary();
   });
   box.append(pagesEl);
+}
+
+function renderPipelineManualModeEditor(box, step, meta) {
+  const v = step.values;
+  const currentMode = v.mode === "Manual" ? "Manual" : "Automático";
+  const autoWrap = document.createElement("div");
+  autoWrap.className = "list";
+  const manualWrap = document.createElement("div");
+  manualWrap.className = "list";
+
+  const syncMode = (next) => {
+    v.mode = next;
+    autoWrap.classList.toggle("hidden", next === "Manual");
+    manualWrap.classList.toggle("hidden", next !== "Manual");
+    updateSelectedNodeSummary();
+  };
+
+  box.append(makeSegmented("Modo", ["Automático", "Manual"], currentMode, syncMode));
+
+  if (meta.id === "word_redact" || meta.id === "excel_redact") {
+    const catalogItems = anonymizeEntities.length
+      ? anonymizeEntities
+      : String(v.entities || "").split(",").filter(Boolean).map((key) => ({ key, label: key.toUpperCase() }));
+    const selected = new Set(String(v.entities || "").split(",").map((s) => s.trim()).filter(Boolean));
+    if (!selected.size && v.entities === undefined) {
+      catalogItems.forEach((it) => selected.add(it.key));
+      v.entities = Array.from(selected).join(",");
+    }
+    const list = document.createElement("div");
+    list.className = "entity-list";
+    for (const item of catalogItems) {
+      const row = document.createElement("label");
+      row.className = "entity-item";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = selected.has(item.key);
+      chk.addEventListener("change", () => {
+        if (chk.checked) selected.add(item.key);
+        else selected.delete(item.key);
+        v.entities = Array.from(selected).join(",");
+        updateSelectedNodeSummary();
+      });
+      const lbl = document.createElement("span");
+      lbl.textContent = item.label;
+      row.append(chk, lbl);
+      list.append(row);
+    }
+    autoWrap.append(list);
+  } else {
+    const skipKeys = new Set(["mode", "terms", "crop_boxes", "placements"]);
+    for (const field of meta.fields || []) {
+      if (skipKeys.has(field.key) || field.kind === "name" || field.kind === "folder") continue;
+      const el = buildFieldElement({ ...field, value: v[field.key] ?? field.value });
+      const control = el.querySelector(`[data-key="${field.key}"]`);
+      const onFieldChange = () => {
+        v[field.key] = control ? control.value : "";
+        updateSelectedNodeSummary();
+      };
+      if (control) {
+        if (control.tagName === "SELECT") control.addEventListener("change", onFieldChange);
+        else if (control.type === "hidden") {
+          for (const chipBtn of el.querySelectorAll(".format-chip")) {
+            chipBtn.addEventListener("click", onFieldChange);
+          }
+          control.addEventListener("change", onFieldChange);
+        } else {
+          control.addEventListener("input", onFieldChange);
+        }
+      }
+      autoWrap.append(el);
+    }
+  }
+
+  manualWrap.append(makePipelineManualNotice());
+  box.append(autoWrap, manualWrap);
+  syncMode(currentMode);
 }
 
 function renderPipelineEditor() {
@@ -4808,6 +6385,10 @@ function renderPipelineEditor() {
     renderPipelineSignEditor(box, step, idx);
     return;
   }
+  if (INTERACTIVE_PIPELINE_OPS.has(step.op_id)) {
+    renderPipelineManualModeEditor(box, step, meta);
+    return;
+  }
 
   const isFinal = idx === pipelineState.steps.length - 1;
   for (const field of meta.fields || []) {
@@ -4847,12 +6428,25 @@ function renderPipelineEditor() {
       ? `PNG: ${step.values.image_name} (trocar)`
       : "Ou escolher imagem PNG";
     imgBtn.addEventListener("click", async () => {
-      const picked = await api.pick_png_image();
-      if (!picked || !picked.path) return;
-      step.values.image_path = picked.path;
-      step.values.image_name = picked.name;
-      imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
-      updateSelectedNodeSummary();
+      const baseDepth = pipelineState.returnView === "list" ? 3 : 2;
+      const restorePipeline = async () => {
+        card.classList.add("viewer-mode");
+        await api.fit_viewer(860);
+        setHeader(pipelineState.name || tr("pipe_create", "Criar pipeline"), "pink", { back: true, depth: baseDepth });
+        showView("pipeline");
+      };
+      await pickSinglePngWithAppPicker({
+        label: "Imagem PNG da marca d'água",
+        color: "pink",
+        depth: baseDepth + 1,
+        onRestore: restorePipeline,
+        onPicked: (picked) => {
+          step.values.image_path = picked.path;
+          step.values.image_name = picked.name;
+          imgBtn.textContent = `PNG: ${picked.name} (trocar)`;
+          updateSelectedNodeSummary();
+        },
+      });
     });
     box.append(imgBtn);
   }
@@ -4918,6 +6512,8 @@ async function openPipeline(savedRecord = null, returnView = "hub") {
     $("pipeline-output-name").value = "";
   }
 
+  const deleteBtn = $("pipeline-delete");
+  if (deleteBtn) deleteBtn.classList.toggle("hidden", !pipelineState.editingId);
   renderPipelineFilters();
   renderPipelineIconPicker();
   syncPipelineIdentityUi();
@@ -4932,6 +6528,7 @@ async function openPipeline(savedRecord = null, returnView = "hub") {
 }
 
 function exitPipeline() {
+  closePipelineDeleteConfirm();
   pipelineReturnPending = null;
   $("pipeline-icon-popover").classList.add("hidden");
   card.classList.remove("viewer-mode");
@@ -4942,12 +6539,16 @@ function exitPipeline() {
   openPipelineHub();
 }
 
+function pipelineAllowsMultipleInputs(meta) {
+  return Boolean(meta);
+}
+
 function renderPipelineUseFiles() {
   const box = $("pipeline-use-files");
   box.replaceChildren();
   const saved = pipelineUseState.record;
   const firstMeta = saved && saved.steps.length ? pipelineState.opById[saved.steps[0].op_id] : null;
-  const multiple = Boolean(firstMeta && firstMeta.multiple);
+  const multiple = pipelineAllowsMultipleInputs(firstMeta);
 
   if (!pipelineUseState.inputPaths.length) {
     const empty = document.createElement("div");
@@ -5016,6 +6617,12 @@ async function openPipelineUse(savedRecord, { keepFiles = false } = {}) {
   $("pipeline-use-req").textContent = firstMeta ? `Entrada: ${firstMeta.input_label}` : "";
   $("pipeline-use-output").value = savedRecord.output_name || "";
   $("pipeline-use-error").textContent = "";
+  const manualNotice = $("pipeline-use-manual-notice");
+  if (manualNotice) {
+    const hasManual = pipelineHasManualSteps(savedRecord.steps);
+    manualNotice.textContent = "Este pipeline possui etapa(s) manual(is): a execução será pausada para sua interação antes de concluir.";
+    manualNotice.classList.toggle("hidden", !hasManual);
+  }
 
   renderPipelineUseFiles();
   await validatePipelineUseUi();
@@ -5040,6 +6647,12 @@ async function launchPipelineUseExecution(stepsOverride = null) {
     color: "pink",
   };
 
+  state.lastRun = {
+    kind: "pipeline",
+    inputPaths: [...pipelineUseState.inputPaths],
+    steps: stepsToRun.map((s) => ({ op_id: s.op_id, values: { ...(s.values || {}) } })),
+    outputName: outName,
+  };
   const started = await api.start_pipeline(pipelineUseState.inputPaths, stepsToRun, outName);
   if (!started) {
     $("pipeline-use-error").textContent = "Já existe um processo em andamento.";
@@ -5053,96 +6666,256 @@ async function launchPipelineUseExecution(stepsOverride = null) {
   pollJob();
 }
 
+async function openManualViewerForPipelineStep(stepIdx) {
+  const session = pipelineRunSession;
+  if (!session) return;
+  const step = session.steps[stepIdx];
+  const meta = pipelineState.opById[step.op_id];
+  const targetPath = session.currentPaths[0];
+  const isLast = stepIdx === session.steps.length - 1;
+  const actionLabel = isLast ? "Concluir pipeline" : "Continuar pipeline";
+
+  pipelineReturnPending = { mode: "session", stepIndex: stepIdx };
+  state.op = { id: step.op_id, label: `${session.record.name} (${stepIdx + 1}/${session.steps.length})`, color: meta?.color || "pink" };
+  state.paths = [targetPath];
+  state.fileItems = [{ path: targetPath, checked: true }];
+  const v = step.values || {};
+  const fallbackName = session.outputName || `${targetPath.split(/[\\/]/).pop() || "saida"}`;
+
+  if (step.op_id === "crop") {
+    cropState = {
+      mode: "Manual",
+      margins: v.margins || "10, 10, 10, 10",
+      pages: v.pages || "",
+      name: fallbackName,
+      page: 1,
+      pageCount: 1,
+      pagesInfo: [],
+      zoom: 1.0,
+      applyAll: true,
+      allBox: defaultCropBox(),
+      perPage: {},
+    };
+    await openCropViewer();
+    $("crop-viewer-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "redact") {
+    redactState = {
+      mode: "Manual",
+      entities: new Set(),
+      pages: v.pages || "",
+      name: fallbackName,
+      tool: "text",
+      page: 1,
+      pageCount: 1,
+      pagesInfo: [],
+      wordsByPage: {},
+      placements: [],
+      activeId: null,
+      nextId: 1,
+    };
+    await openRedactViewer();
+    $("redact-viewer-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "sign") {
+    signState = {
+      mode: "Manual",
+      source: v.image_path ? "Imagem" : "Texto",
+      text: v.text || "",
+      font: v.font || "",
+      imagePath: v.image_path || "",
+      imageName: v.image_name || "",
+      imagePreview: "",
+      imageRatio: 2.6,
+      position: v.position || "",
+      pages: v.pages || "",
+      name: fallbackName,
+      page: 1,
+      pageCount: 1,
+      pagesInfo: [],
+      zoom: 1.0,
+      placements: [],
+      activeId: null,
+      nextId: 1,
+    };
+    await openSignViewer();
+    $("viewer-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "organize_pages") {
+    organizeState = {
+      mode: "Manual",
+      order: v.order || "",
+      name: fallbackName,
+      pages: [],
+      activeIndex: 0,
+      zoom: 1.0,
+    };
+    await openOrganizeViewer();
+    $("organize-viewer-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "word_redact") {
+    wordRedactState = {
+      mode: "Manual",
+      entities: new Set(),
+      name: fallbackName,
+      terms: [],
+      zoom: 1.0,
+    };
+    await openWordRedactViewer();
+    $("word-redact-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "excel_redact") {
+    excelRedactState = {
+      mode: "Manual",
+      entities: new Set(),
+      name: fallbackName,
+      sheets: [],
+      activeSheetIndex: 0,
+      selections: [],
+      zoom: 1.0,
+    };
+    await openExcelRedactViewer();
+    $("excel-redact-apply").textContent = actionLabel;
+    return;
+  }
+  if (step.op_id === "image_crop" || step.op_id === "image_resize" || step.op_id === "image_rotate") {
+    imageEditState = {
+      opId: step.op_id,
+      mode: "Manual",
+      index: 0,
+      zoom: 1.0,
+      cropEnabled: step.op_id === "image_crop",
+      previewResult: false,
+      cropRatio: "free",
+      cropBox: defaultImageCropBox(step.op_id === "image_crop"),
+      rotateDeg: step.op_id === "image_rotate" ? 90 : 0,
+      flipH: false,
+      flipV: false,
+      width: v.width || "",
+      height: v.height || "",
+      keepAspect: (v.keep_aspect || "Sim") !== "Não",
+      transform: v.transform || "90° horário",
+      margins: v.margins || "10, 10, 10, 10",
+      aspectRatio: v.aspect_ratio || "Livre",
+      name: fallbackName,
+      loaded: {},
+    };
+    await openImageEditor();
+    $("img-edit-apply").textContent = actionLabel;
+  }
+}
+
+async function runPipelineSegment(startIdx, endIdxExclusive, isFinal) {
+  const session = pipelineRunSession;
+  if (!session) return;
+  const slice = session.steps.slice(startIdx, endIdxExclusive);
+  const lastMeta = pipelineState.opById[slice[slice.length - 1].op_id];
+  state.resultReturnView = "pipeline-use";
+  state.op = {
+    id: lastMeta ? lastMeta.id : slice[slice.length - 1].op_id,
+    label: session.record.name,
+    color: "pink",
+  };
+  const started = await api.start_pipeline_segment(
+    session.currentPaths,
+    slice,
+    isFinal ? session.outputName : "",
+    isFinal,
+  );
+  if (!started) {
+    $("pipeline-use-error").textContent = "Já existe um processo em andamento.";
+    return;
+  }
+  if (isFinal) {
+    bumpLocalHomeUsage("pipeline");
+  }
+  setHeader(session.record.name, "pink", { depth: 3 });
+  setProgressState(isFinal ? "Processando pipeline…" : "Preparando próxima etapa manual…", 0);
+  showView("progress");
+  fit();
+  pollJob();
+}
+
+async function advancePipelineSession() {
+  const session = pipelineRunSession;
+  if (!session) return;
+  const nextManualIdx = findNextManualStep(session.steps, session.nextIndex);
+  if (nextManualIdx === -1) {
+    await runPipelineSegment(session.nextIndex, session.steps.length, true);
+    return;
+  }
+  if (nextManualIdx === session.nextIndex) {
+    await openManualViewerForPipelineStep(nextManualIdx);
+    return;
+  }
+  session.pausedManualIndex = nextManualIdx;
+  await runPipelineSegment(session.nextIndex, nextManualIdx, false);
+}
+
+async function resumePipelineFromManualStep(confirmedValues) {
+  const pending = pipelineReturnPending;
+  const session = pipelineRunSession;
+  pipelineReturnPending = null;
+  restoreViewerApplyLabels();
+  if (!pending || !session) return;
+  const idx = pending.stepIndex;
+  const step = session.steps[idx];
+  if (step) {
+    step.values = { ...(step.values || {}), ...(confirmedValues || {}), mode: "Manual" };
+  }
+  const followingManualIdx = findNextManualStep(session.steps, idx + 1);
+  if (followingManualIdx === -1) {
+    await runPipelineSegment(idx, session.steps.length, true);
+  } else {
+    session.pausedManualIndex = followingManualIdx;
+    await runPipelineSegment(idx, followingManualIdx, false);
+  }
+}
+
+async function onPipelineSegmentPaused(job) {
+  const session = pipelineRunSession;
+  if (!session || !job.path) {
+    showResult({ state: "error", message: "Não foi possível continuar o pipeline." });
+    return;
+  }
+  session.currentPaths = [job.path];
+  session.nextIndex = typeof session.pausedManualIndex === "number" ? session.pausedManualIndex : session.nextIndex;
+  await openManualViewerForPipelineStep(session.nextIndex);
+}
+
 async function processPipelineUse() {
   const saved = pipelineUseState.record;
   if (!saved || !pipelineUseState.inputPaths.length) return;
   const steps = saved.steps.map((s) => ({ op_id: s.op_id, values: { ...(s.values || {}) } }));
-  const first = steps[0];
-  const firstPath = pipelineUseState.inputPaths[0];
 
-  if (first && firstPath.toLowerCase().endsWith(".pdf")) {
-    if (first.op_id === "crop" && first.values.mode === "Manual" && !first.values.crop_boxes) {
-      pipelineReturnPending = { mode: "use", steps };
-      state.op = { id: "crop", label: saved.name, color: "pdf" };
-      state.paths = [firstPath];
-      cropState = {
-        mode: "Manual",
-        margins: first.values.margins || "10, 10, 10, 10",
-        pages: first.values.pages || "",
-        name: $("pipeline-use-output").value.trim() || "recortado.pdf",
-        page: 1,
-        pageCount: 1,
-        pagesInfo: [],
-        zoom: 1.0,
-        applyAll: true,
-        allBox: defaultCropBox(),
-        perPage: {},
-      };
-      await openCropViewer();
-      $("crop-viewer-apply").textContent = "Processar pipeline";
-      return;
-    }
-    if (first.op_id === "redact" && first.values.mode === "Manual" && !first.values.placements) {
-      pipelineReturnPending = { mode: "use", steps };
-      state.op = { id: "redact", label: saved.name, color: "pdf" };
-      state.paths = [firstPath];
-      redactState = {
-        mode: "Manual",
-        entities: new Set(),
-        pages: first.values.pages || "",
-        name: $("pipeline-use-output").value.trim() || "anonimizado.pdf",
-        tool: "text",
-        page: 1,
-        pageCount: 1,
-        pagesInfo: [],
-        wordsByPage: {},
-        placements: [],
-        activeId: null,
-        nextId: 1,
-      };
-      await openRedactViewer();
-      $("redact-viewer-apply").textContent = "Processar pipeline";
-      return;
-    }
-    if (first.op_id === "sign" && first.values.mode === "Manual" && !first.values.placements) {
-      pipelineReturnPending = { mode: "use", steps };
-      state.op = { id: "sign", label: saved.name, color: "pdf" };
-      state.paths = [firstPath];
-      signState = {
-        mode: "Manual",
-        source: first.values.image_path ? "Imagem" : "Texto",
-        text: first.values.text || "",
-        font: first.values.font || "",
-        imagePath: first.values.image_path || "",
-        imageName: first.values.image_name || "",
-        imagePreview: "",
-        imageRatio: 2.6,
-        position: first.values.position || "",
-        pages: first.values.pages || "",
-        name: $("pipeline-use-output").value.trim() || "assinado.pdf",
-        page: 1,
-        pageCount: 1,
-        pagesInfo: [],
-        zoom: 1.0,
-        placements: [],
-        activeId: null,
-        nextId: 1,
-      };
-      await openSignViewer();
-      $("viewer-apply").textContent = "Processar pipeline";
-      return;
-    }
+  if (!pipelineHasManualSteps(steps)) {
+    await launchPipelineUseExecution(steps);
+    return;
   }
-  await launchPipelineUseExecution(steps);
+
+  pipelineRunSession = {
+    record: saved,
+    steps,
+    nextIndex: 0,
+    pausedManualIndex: null,
+    currentPaths: [...pipelineUseState.inputPaths],
+    outputName: $("pipeline-use-output").value.trim(),
+  };
+  await advancePipelineSession();
 }
 
 async function returnFromPipelineViewer() {
   const pending = pipelineReturnPending;
   pipelineReturnPending = null;
-  $("crop-viewer-apply").textContent = "Recortar PDF";
-  $("redact-viewer-apply").textContent = "Anonimizar PDF";
-  $("viewer-apply").textContent = "Assinar PDF";
-  if (pending && pending.mode === "use" && pipelineUseState.record) {
+  pipelineRunSession = null;
+  restoreViewerApplyLabels();
+  await api.cancel_pipeline_session?.();
+  if (pending && (pending.mode === "use" || pending.mode === "session") && pipelineUseState.record) {
     await openPipelineUse(pipelineUseState.record, { keepFiles: true });
     return;
   }
@@ -5367,8 +7140,13 @@ async function openHistory() {
   fit();
 }
 
-function setProgressState(message = "Processando…", percent = null) {
+function setProgressState(message = "Processando…", percent = null, filesLabel = "") {
   $("progress-text").textContent = message || "Processando…";
+  const filesEl = $("progress-files");
+  if (filesEl) {
+    filesEl.textContent = filesLabel || "";
+    filesEl.classList.toggle("hidden", !filesLabel);
+  }
   const fill = document.querySelector("#view-progress .progress-fill");
   if (!fill) return;
   if (typeof percent === "number" && Number.isFinite(percent)) {
@@ -5381,6 +7159,17 @@ function setProgressState(message = "Processando…", percent = null) {
 }
 
 async function runOperation(values) {
+  syncCheckedPaths();
+  if (!state.paths.length) {
+    $("error").textContent = "Marque ao menos um arquivo.";
+    return;
+  }
+  state.lastRun = {
+    kind: "op",
+    opId: state.op.id,
+    paths: [...state.paths],
+    values: { ...(values || {}) },
+  };
   const started = await api.start(state.op.id, state.paths, values);
   if (!started) {
     $("error").textContent = "Já existe um processo em andamento.";
@@ -5401,33 +7190,77 @@ function pollJob() {
   state.poll = setInterval(async () => {
     const job = await api.job_status();
     if (job.state === "running") {
-      if (job.message || typeof job.percent === "number") {
-        setProgressState(job.message || "Processando…", job.percent);
+      if (job.message || typeof job.percent === "number" || job.files_label) {
+        setProgressState(job.message || "Processando…", job.percent, job.files_label || "");
       }
       return;
     }
     clearInterval(state.poll);
+    if (job.state === "paused") {
+      onPipelineSegmentPaused(job);
+      return;
+    }
+    if (job.state === "done" || job.state === "error") {
+      pipelineRunSession = null;
+    }
     const wait = Math.max(0, 800 - (Date.now() - started));
     setTimeout(() => showResult(job), wait);
   }, 150);
+}
+
+async function repairAndRetryLastOperation() {
+  const last = state.lastRun;
+  if (!last) return;
+  let started = false;
+  if (last.kind === "pipeline") {
+    started = await api.start_repair_and_retry_pipeline(last.inputPaths, last.steps, last.outputName);
+  } else {
+    started = await api.start_repair_and_retry(last.opId, last.paths, last.values);
+  }
+  if (!started) {
+    $("open-error").textContent = "Já existe um processo em andamento.";
+    return;
+  }
+  $("open-error").textContent = "";
+  setHeader(state.op.label, state.op.color, { depth: operationDepth() });
+  setProgressState("Reparando PDF…", 5);
+  showView("progress");
+  fit();
+  pollJob();
 }
 
 function showResult(job) {
   const icon = $("result-icon");
   const text = $("result-text");
   const canOpen = job.state === "done" && Boolean(job.path);
+  const canRepair = job.state === "error" && Boolean(job.can_repair_pdf) && Boolean(state.lastRun);
   state.lastResultPath = canOpen ? job.path : "";
   $("open-error").textContent = "";
   $("open-result").classList.toggle("hidden", !canOpen);
-  $("close-result").className = canOpen ? "btn ghost" : "btn primary";
+  const repairBtn = $("repair-retry-result");
+  if (repairBtn) {
+    setIcon($("repair-retry-icon"), "screwdriver-wrench");
+    repairBtn.classList.toggle("hidden", !canRepair);
+  }
+  $("close-result").className = (canOpen || canRepair) ? "btn ghost" : "btn primary";
   if (job.state === "done") {
     setIcon(icon, "circle-check");
     icon.style.color = "#4ADE80";
-    text.textContent = `Arquivo salvo em:\n${job.path}`;
+    let msg = job.repaired
+      ? `PDF reparado e salvo em:\n${job.path}`
+      : `Arquivo salvo em:\n${job.path}`;
+    if (Array.isArray(job.warnings) && job.warnings.length) {
+      msg += `\n\nAvisos (${job.warnings.length}):\n` + job.warnings.slice(0, 4).join("\n");
+    }
+    text.textContent = msg;
   } else {
     setIcon(icon, "triangle-exclamation");
     icon.style.color = "#F87171";
-    text.textContent = job.message || "Não foi possível concluir.";
+    let msg = job.message || "Não foi possível concluir.";
+    if (job.repair_attempted) {
+      msg += "\n\n(A tentativa de reparo também não conseguiu corrigir o arquivo.)";
+    }
+    text.textContent = msg;
   }
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("result");
@@ -6230,7 +8063,7 @@ function bindPipelineSplitter(splitterId, side) {
   const cssVar = side === "left" ? "--pipeline-palette-width" : "--pipeline-editor-width";
   const defaultWidth = side === "left" ? 235 : 265;
   const minSelf = side === "left" ? 150 : 200;
-  const minFlow = 220;
+  const minFlow = 280;
 
   const currentWidth = () => {
     const raw = parseFloat(getComputedStyle(workspace).getPropertyValue(cssVar));
@@ -6330,6 +8163,7 @@ const booted = ready.then(async (bridge) => {
   bindZoomControls("word-redact", () => (wordRedactState ? wordRedactState.zoom || 1 : 1), applyWordRedactZoom);
   bindZoomControls("excel-redact", () => (excelRedactState ? excelRedactState.zoom || 1 : 1), applyExcelRedactZoom);
   bindZoomControls("crop", () => (cropState ? cropState.zoom || 1 : 1), setCropZoom, "crop-stage");
+  bindZoomControls("organize", () => (organizeState ? organizeState.zoom || 1 : 1), setOrganizeZoom, "organize-stage");
   bindZoomControls("img-edit", () => (imageEditState ? imageEditState.zoom || 1 : 1), setImageEditorZoom, "img-edit-stage");
   bindZoomControls("compare", () => compareZoom, applyCompareZoom);
   bindZoomControls("word", () => wordZoom, applyWordZoom);
@@ -6425,6 +8259,10 @@ const booted = ready.then(async (bridge) => {
   $("settings-discard").addEventListener("click", discardDraftSettings);
   $("minimize").addEventListener("click", () => {
     closeMinimizeMenu();
+    if (BACK_ON_MINIMIZE_VIEWS.has(state.view)) {
+      goBack();
+      return;
+    }
     minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
   });
   $("minimize").addEventListener("contextmenu", (event) => {
@@ -6439,9 +8277,16 @@ const booted = ready.then(async (bridge) => {
       closeMinimizeMenu();
     }
   });
-  $("cancel").addEventListener("click", returnTo);
+  $("cancel").addEventListener("click", () => {
+    if (externalPickerPending) {
+      externalPickerPending = null;
+      api.close_picker_window?.(false);
+    }
+    returnTo();
+  });
   $("back-result").addEventListener("click", returnTo);
   $("close-result").addEventListener("click", () => minimizeWindow());
+  $("repair-retry-result").addEventListener("click", repairAndRetryLastOperation);
   $("open-result").addEventListener("click", async () => {
     $("open-error").textContent = "";
     try {
@@ -6457,19 +8302,23 @@ const booted = ready.then(async (bridge) => {
     }
   });
   $("compare-back").addEventListener("click", exitCompareViewer);
-  $("compare-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("compare-close").addEventListener("click", exitCompareViewer);
   $("word-back").addEventListener("click", exitWordViewer);
-  $("word-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("word-close").addEventListener("click", exitWordViewer);
   for (const btn of document.querySelectorAll("#md-mode-tabs .tool-btn")) {
     btn.addEventListener("click", () => setMarkdownTab(btn.dataset.mdTab));
   }
   $("pdf-prev").addEventListener("click", () => loadPdfViewerPage(pdfViewerState.page - 1));
   $("pdf-next").addEventListener("click", () => loadPdfViewerPage(pdfViewerState.page + 1));
   $("pdf-back").addEventListener("click", exitPdfViewer);
-  $("pdf-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("pdf-close").addEventListener("click", exitPdfViewer);
   $("pick-folder").addEventListener("click", pickFolder);
   $("form").addEventListener("submit", (event) => {
     event.preventDefault();
+    if (externalPickerPending) {
+      externalPickerPending = null;
+      api.close_picker_window?.(false);
+    }
     if (state.op && state.op.id === "sign") {
       submitSignForm();
       return;
@@ -6494,8 +8343,21 @@ const booted = ready.then(async (bridge) => {
       submitCropForm();
       return;
     }
+    if (state.op && state.op.id === "organize_pages") {
+      submitOrganizeForm();
+      return;
+    }
     if (state.op && (state.op.id === "image_crop" || state.op.id === "image_resize" || state.op.id === "image_rotate")) {
       submitImageToolForm();
+      return;
+    }
+    syncCheckedPaths();
+    if (!state.paths.length) {
+      $("error").textContent = "Marque ao menos um arquivo.";
+      return;
+    }
+    if (state.op && state.op.pair_only && state.paths.length !== 2) {
+      $("error").textContent = "Marque exatamente 2 arquivos para comparar.";
       return;
     }
     const values = {};
@@ -6511,21 +8373,15 @@ const booted = ready.then(async (bridge) => {
     if (signState && signState.activeId !== null) removeSignature(signState.activeId);
   });
   $("viewer-back").addEventListener("click", exitSignViewer);
-  $("viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("viewer-close").addEventListener("click", exitSignViewer);
   $("viewer-apply").addEventListener("click", () => {
     if (!signState || !signState.placements.length) {
       $("viewer-error").textContent = "Clique no PDF para posicionar ao menos uma assinatura.";
       return;
     }
     if (pipelineReturnPending) {
-      const steps = pipelineReturnPending.steps || [];
-      if (steps[0]) {
-        Object.assign(steps[0].values, buildSignValues());
-      }
-      pipelineReturnPending = null;
-      $("viewer-apply").textContent = "Assinar PDF";
       card.classList.remove("viewer-mode");
-      launchPipelineUseExecution(steps);
+      resumePipelineFromManualStep(buildSignValues());
       return;
     }
     card.classList.remove("viewer-mode");
@@ -6541,7 +8397,7 @@ const booted = ready.then(async (bridge) => {
     if (redactState && redactState.activeId !== null) removeRedactItem(redactState.activeId);
   });
   $("redact-viewer-back").addEventListener("click", exitRedactViewer);
-  $("redact-viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("redact-viewer-close").addEventListener("click", exitRedactViewer);
   $("redact-viewer-apply").addEventListener("click", () => {
     if (!redactState || !redactState.placements.length) {
       $("redact-error").textContent = "Selecione texto ou adicione ao menos uma forma para anonimizar.";
@@ -6553,15 +8409,8 @@ const booted = ready.then(async (bridge) => {
       })),
     );
     if (pipelineReturnPending) {
-      const steps = pipelineReturnPending.steps || [];
-      if (steps[0]) {
-        steps[0].values.mode = "Manual";
-        steps[0].values.placements = serialized;
-      }
-      pipelineReturnPending = null;
-      $("redact-viewer-apply").textContent = "Anonimizar PDF";
       card.classList.remove("viewer-mode");
-      launchPipelineUseExecution(steps);
+      resumePipelineFromManualStep({ mode: "Manual", placements: serialized });
       return;
     }
     card.classList.remove("viewer-mode");
@@ -6625,7 +8474,7 @@ const booted = ready.then(async (bridge) => {
     renderCropOverlay();
   });
   $("crop-viewer-back").addEventListener("click", exitCropViewer);
-  $("crop-viewer-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("crop-viewer-close").addEventListener("click", exitCropViewer);
   $("crop-viewer-apply").addEventListener("click", () => {
     if (!cropState) return;
     const payload = cropState.applyAll
@@ -6633,16 +8482,8 @@ const booted = ready.then(async (bridge) => {
       : { all: cropState.allBox, pages: cropState.perPage };
     const serialized = JSON.stringify(payload);
     if (pipelineReturnPending) {
-      const steps = pipelineReturnPending.steps || [];
-      if (steps[0]) {
-        steps[0].values.mode = "Manual";
-        steps[0].values.pages = cropState.pages;
-        steps[0].values.crop_boxes = serialized;
-      }
-      pipelineReturnPending = null;
-      $("crop-viewer-apply").textContent = "Recortar PDF";
       card.classList.remove("viewer-mode");
-      launchPipelineUseExecution(steps);
+      resumePipelineFromManualStep({ mode: "Manual", pages: cropState.pages, crop_boxes: serialized });
       return;
     }
     card.classList.remove("viewer-mode");
@@ -6814,7 +8655,7 @@ const booted = ready.then(async (bridge) => {
     });
   }
   $("img-edit-back").addEventListener("click", exitImageEditor);
-  $("img-edit-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("img-edit-close").addEventListener("click", exitImageEditor);
   $("img-edit-apply").addEventListener("click", submitImageEditorResult);
 
   $("word-redact-remove").addEventListener("click", () => {
@@ -6830,18 +8671,24 @@ const booted = ready.then(async (bridge) => {
     highlightWordRedactFrame();
   });
   $("word-redact-back").addEventListener("click", exitWordRedactViewer);
-  $("word-redact-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("word-redact-close").addEventListener("click", exitWordRedactViewer);
   $("word-redact-apply").addEventListener("click", () => {
     if (!wordRedactState || !wordRedactState.terms.length) {
       $("word-redact-error").textContent = "Selecione ao menos um trecho do texto para anonimizar.";
       return;
     }
-    card.classList.remove("viewer-mode");
-    runOperation({
+    const vals = {
       mode: "Manual",
       terms: JSON.stringify(wordRedactState.terms),
       name: wordRedactState.name,
-    });
+    };
+    if (pipelineReturnPending) {
+      card.classList.remove("viewer-mode");
+      resumePipelineFromManualStep(vals);
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation(vals);
   });
 
   $("excel-redact-remove").addEventListener("click", () => {
@@ -6857,19 +8704,242 @@ const booted = ready.then(async (bridge) => {
     highlightExcelRedactFrame();
   });
   $("excel-redact-back").addEventListener("click", exitExcelRedactViewer);
-  $("excel-redact-close").addEventListener("click", () => minimizeWindow({ viewer: true }));
+  $("excel-redact-close").addEventListener("click", exitExcelRedactViewer);
   $("excel-redact-apply").addEventListener("click", () => {
     if (!excelRedactState || !excelRedactState.selections.length) {
       $("excel-redact-error").textContent = "Clique em uma célula ou selecione um trecho do texto para anonimizar.";
       return;
     }
-    card.classList.remove("viewer-mode");
-    runOperation({
+    const vals = {
       mode: "Manual",
       terms: JSON.stringify(excelRedactState.selections),
       name: excelRedactState.name,
-    });
+    };
+    if (pipelineReturnPending) {
+      card.classList.remove("viewer-mode");
+      resumePipelineFromManualStep(vals);
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation(vals);
   });
+
+  $("organize-prev").addEventListener("click", () => {
+    if (organizeState) selectOrganizePage(organizeState.activeIndex - 1);
+  });
+  $("organize-next").addEventListener("click", () => {
+    if (organizeState) selectOrganizePage(organizeState.activeIndex + 1);
+  });
+  $("organize-all").addEventListener("click", () => {
+    if (!organizeState) return;
+    for (const p of organizeState.pages) p.included = true;
+    $("organize-error").textContent = "";
+    renderOrganizeList();
+  });
+  $("organize-none").addEventListener("click", () => {
+    if (!organizeState) return;
+    for (const p of organizeState.pages) p.included = false;
+    renderOrganizeList();
+  });
+  $("organize-invert").addEventListener("click", () => {
+    if (!organizeState) return;
+    organizeState.pages.reverse();
+    organizeState.activeIndex = organizeState.pages.length - 1 - organizeState.activeIndex;
+    renderOrganizeList();
+    selectOrganizePage(organizeState.activeIndex);
+  });
+  $("organize-viewer-back").addEventListener("click", exitOrganizeViewer);
+  $("organize-viewer-close").addEventListener("click", exitOrganizeViewer);
+  $("organize-viewer-apply").addEventListener("click", () => {
+    if (!organizeState) return;
+    const included = organizeState.pages.filter((p) => p.included).map((p) => p.page);
+    if (!included.length) {
+      $("organize-error").textContent = "Mantenha ao menos uma página marcada para gerar o PDF.";
+      return;
+    }
+    const vals = {
+      mode: "Manual",
+      order: included.join(", "),
+      name: organizeState.name.trim(),
+    };
+    if (pipelineReturnPending) {
+      card.classList.remove("viewer-mode");
+      resumePipelineFromManualStep(vals);
+      return;
+    }
+    card.classList.remove("viewer-mode");
+    runOperation(vals);
+  });
+
+  // In-app file explorer with checkboxes
+  $("picker-back").addEventListener("click", () => {
+    if (!filePickerState || !filePickerState.history.length) return;
+    const prev = filePickerState.history.pop();
+    loadPickerDir(prev, false);
+  });
+  $("picker-up").addEventListener("click", () => {
+    if (!filePickerState || !filePickerState.parent) return;
+    loadPickerDir(filePickerState.parent, true);
+  });
+  $("picker-breadcrumbs").addEventListener("click", () => {
+    $("picker-breadcrumbs").classList.add("hidden");
+    const inp = $("picker-path-input");
+    inp.classList.remove("hidden");
+    inp.focus();
+    inp.select();
+  });
+  $("picker-path-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      loadPickerDir($("picker-path-input").value.trim(), true);
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      $("picker-path-input").classList.add("hidden");
+      $("picker-breadcrumbs").classList.remove("hidden");
+    }
+  });
+  $("picker-path-input").addEventListener("blur", () => {
+    $("picker-path-input").classList.add("hidden");
+    $("picker-breadcrumbs").classList.remove("hidden");
+  });
+  $("picker-search").addEventListener("input", renderPickerRows);
+  $("picker-types-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $("picker-types-popover");
+    const nextOpen = pop.classList.contains("hidden");
+    pop.classList.toggle("hidden", !nextOpen);
+    $("picker-types-btn").classList.toggle("open", nextOpen);
+    $("picker-types-btn").setAttribute("aria-expanded", String(nextOpen));
+  });
+  $("picker-types-all").addEventListener("click", () => {
+    if (!filePickerState) return;
+    filePickerState.usingDefaultFilter = false;
+    filePickerState.activeTypeIds = new Set((filePickerState.fileTypes || []).map((t) => t.id));
+    renderPickerTypesPopover();
+    loadPickerDir(filePickerState.current, false);
+  });
+  $("picker-types-default").addEventListener("click", () => {
+    if (!filePickerState) return;
+    filePickerState.usingDefaultFilter = true;
+    filePickerState.activeTypeIds = new Set(filePickerState.defaultTypeIds);
+    renderPickerTypesPopover();
+    loadPickerDir(filePickerState.current, false);
+  });
+  document.addEventListener("mousedown", (e) => {
+    const pop = $("picker-types-popover");
+    if (!pop || pop.classList.contains("hidden")) return;
+    if (!e.target.closest(".picker-types-wrap")) {
+      pop.classList.add("hidden");
+      $("picker-types-btn").classList.remove("open");
+      $("picker-types-btn").setAttribute("aria-expanded", "false");
+    }
+  });
+  for (const sortBtn of document.querySelectorAll(".picker-sort-btn")) {
+    sortBtn.addEventListener("click", () => {
+      if (!filePickerState) return;
+      const key = sortBtn.dataset.sort;
+      if (filePickerState.sortKey === key) {
+        filePickerState.sortDir = filePickerState.sortDir === "asc" ? "desc" : "asc";
+      } else {
+        filePickerState.sortKey = key;
+        filePickerState.sortDir = (key === "size" || key === "created") ? "desc" : "asc";
+      }
+      renderPickerRows();
+    });
+  }
+  $("picker-preview-close").addEventListener("click", closePickerPreview);
+  $("picker-preview-toggle").addEventListener("click", () => {
+    if (!filePickerState || !filePickerState.previewPath) return;
+    const p = filePickerState.previewPath;
+    togglePickerFileSelection(p, !filePickerState.selectedSet.has(p));
+  });
+  // Resizable preview splitter (matching Pipeline Studio divider behavior)
+  const pickerSplitter = $("picker-preview-splitter");
+  pickerSplitter.addEventListener("pointerdown", (event) => {
+    const body = $("picker-body");
+    if (!body.classList.contains("preview-open")) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startW = $("picker-preview").getBoundingClientRect().width;
+    body.classList.add("resizing");
+    pickerSplitter.classList.add("dragging");
+    pickerSplitter.setPointerCapture?.(event.pointerId);
+
+    const onMove = (moveEvent) => {
+      const dx = startX - moveEvent.clientX;
+      const maxW = Math.max(240, Math.min(520, body.getBoundingClientRect().width - 360));
+      const nextW = Math.max(190, Math.min(maxW, Math.round(startW + dx)));
+      body.style.setProperty("--picker-preview-width", `${nextW}px`);
+    };
+    const onUp = () => {
+      body.classList.remove("resizing");
+      pickerSplitter.classList.remove("dragging");
+      pickerSplitter.removeEventListener("pointermove", onMove);
+      pickerSplitter.removeEventListener("pointerup", onUp);
+      pickerSplitter.removeEventListener("pointercancel", onUp);
+    };
+    pickerSplitter.addEventListener("pointermove", onMove);
+    pickerSplitter.addEventListener("pointerup", onUp);
+    pickerSplitter.addEventListener("pointercancel", onUp);
+  });
+
+  // Toggleable explorer columns (right-click header menu)
+  $("picker-list-head").addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    openPickerColMenu(event.clientX, event.clientY);
+  });
+  for (const cb of document.querySelectorAll("#picker-col-menu [data-col-toggle]")) {
+    cb.addEventListener("change", () => {
+      const key = cb.dataset.colToggle;
+      if (!pickerCols[key]) return;
+      pickerCols[key].visible = cb.checked;
+      applyPickerColumnLayout();
+    });
+  }
+  $("picker-col-reset").addEventListener("click", () => {
+    pickerCols = {
+      type: { ...PICKER_COL_DEFAULTS.type },
+      size: { ...PICKER_COL_DEFAULTS.size },
+      created: { ...PICKER_COL_DEFAULTS.created },
+    };
+    applyPickerColumnLayout();
+    closePickerColMenu();
+  });
+  document.addEventListener("mousedown", (event) => {
+    const menu = $("picker-col-menu");
+    if (!menu || menu.classList.contains("hidden")) return;
+    if (!event.target.closest("#picker-col-menu")) closePickerColMenu();
+  });
+  $("picker-check-all").addEventListener("change", (e) => {
+    if (!filePickerState || filePickerState.singleSelect) return;
+    const q = ($("picker-search").value || "").trim().toLowerCase();
+    const visibleFiles = (filePickerState.listing?.files || []).filter(
+      (f) => !q || f.name.toLowerCase().includes(q),
+    );
+    if (e.target.checked) {
+      for (const f of visibleFiles) {
+        if (!filePickerState.selectedSet.has(f.path)) {
+          filePickerState.selectedSet.add(f.path);
+          filePickerState.selected.push(f.path);
+        }
+      }
+    } else {
+      const rmSet = new Set(visibleFiles.map((f) => f.path));
+      filePickerState.selected = filePickerState.selected.filter((p) => !rmSet.has(p));
+      for (const p of rmSet) filePickerState.selectedSet.delete(p);
+    }
+    renderPickerSelectedTray();
+    renderPickerRows();
+  });
+  $("picker-selected-clear").addEventListener("click", () => {
+    if (!filePickerState) return;
+    filePickerState.selected = [];
+    filePickerState.selectedSet.clear();
+    renderPickerSelectedTray();
+    renderPickerRows();
+  });
+  $("picker-cancel").addEventListener("click", cancelFilePicker);
+  $("picker-confirm").addEventListener("click", confirmFilePicker);
 
   $("img-edit-page").addEventListener("mousedown", (event) => {
     if (!imageEditState || !imageEditState.cropEnabled || imageEditState.previewResult || event.button !== 0 || event.ctrlKey) return;
@@ -7042,6 +9112,8 @@ const booted = ready.then(async (bridge) => {
     } else if (state.view === "crop-viewer") {
       layoutCropPage();
       renderCropOverlay();
+    } else if (state.view === "organize-viewer") {
+      setOrganizeZoom(organizeState?.zoom || 1);
     } else if (state.view === "image-editor") {
       renderImageEditorCanvasAndOverlay();
     } else if (state.view === "pdf-viewer") {
@@ -7051,12 +9123,34 @@ const booted = ready.then(async (bridge) => {
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (pendingDeletePipeline) {
+        closePipelineDeleteConfirm();
+        return;
+      }
       if (!$("minimize-menu").classList.contains("hidden")) {
         closeMinimizeMenu();
         return;
       }
+      if (state.view === "file-picker") {
+        const colMenu = $("picker-col-menu");
+        if (colMenu && !colMenu.classList.contains("hidden")) {
+          closePickerColMenu();
+          return;
+        }
+        const typesPop = $("picker-types-popover");
+        if (typesPop && !typesPop.classList.contains("hidden")) {
+          typesPop.classList.add("hidden");
+          $("picker-types-btn").classList.remove("open");
+          $("picker-types-btn").setAttribute("aria-expanded", "false");
+          return;
+        }
+      }
       if (state.view === "main" && homeEditMode) {
         cancelHomeReorder();
+        return;
+      }
+      if (BACK_ON_MINIMIZE_VIEWS.has(state.view)) {
+        goBack();
         return;
       }
       minimizeWindow({ viewer: card.classList.contains("viewer-mode") });
@@ -7067,6 +9161,7 @@ const booted = ready.then(async (bridge) => {
         : state.view === "word-redact-viewer" ? applyWordRedactZoom
         : state.view === "excel-redact-viewer" ? applyExcelRedactZoom
         : state.view === "crop-viewer" ? setCropZoom
+        : state.view === "organize-viewer" ? setOrganizeZoom
         : state.view === "image-editor" ? setImageEditorZoom
         : state.view === "pdf-viewer" ? setPdfViewerZoom
         : state.view === "compare-viewer" ? applyCompareZoom
@@ -7078,6 +9173,7 @@ const booted = ready.then(async (bridge) => {
         : state.view === "word-redact-viewer" ? (wordRedactState?.zoom || 1)
         : state.view === "excel-redact-viewer" ? (excelRedactState?.zoom || 1)
         : state.view === "crop-viewer" ? (cropState?.zoom || 1)
+        : state.view === "organize-viewer" ? (organizeState?.zoom || 1)
         : state.view === "image-editor" ? (imageEditState?.zoom || 1)
         : state.view === "pdf-viewer" ? (pdfViewerState?.zoom || 1)
         : state.view === "word-viewer" ? wordZoom
@@ -7225,21 +9321,33 @@ const booted = ready.then(async (bridge) => {
     if (!saved || !saved.steps.length) return;
     const firstId = saved.steps[0].op_id;
     const firstMeta = pipelineState.opById[firstId];
-    const chosen = await api.pick_pipeline_inputs(firstId);
-    if (!chosen || !chosen.length) return;
-    if (firstMeta && firstMeta.multiple) {
-      const seen = new Set(pipelineUseState.inputPaths);
-      for (const path of chosen) {
-        if (!seen.has(path)) {
-          pipelineUseState.inputPaths.push(path);
-          seen.add(path);
-        }
-      }
-    } else {
-      pipelineUseState.inputPaths = [chosen[0]];
-    }
-    renderPipelineUseFiles();
-    await validatePipelineUseUi();
+    const allowMultiple = pipelineAllowsMultipleInputs(firstMeta);
+    const restorePipelineUse = async () => {
+      card.classList.remove("viewer-mode");
+      setHeader(saved.name, "pink", { back: true, depth: 3 });
+      showView("pipeline-use");
+      renderPipelineUseFiles();
+      await validatePipelineUseUi();
+      fit();
+    };
+    await openFilePicker(
+      { id: firstMeta ? firstId : "__pipeline__", label: saved.name, color: "pink" },
+      {
+        initialPaths: [...pipelineUseState.inputPaths],
+        singleSelect: !allowMultiple,
+        customExts: firstMeta ? null : PIPELINE_DEFAULT_EXTS,
+        title: saved.name,
+        color: "pink",
+        depth: 4,
+        onConfirm: async (chosen) => {
+          pipelineUseState.inputPaths = allowMultiple ? chosen : chosen.slice(0, 1);
+          await restorePipelineUse();
+        },
+        onCancel: async () => {
+          if (state.view === "file-picker") await restorePipelineUse();
+        },
+      },
+    );
   });
   $("pipeline-use-run").addEventListener("click", processPipelineUse);
   $("about-update-btn").addEventListener("click", async () => {
@@ -7248,6 +9356,11 @@ const booted = ready.then(async (bridge) => {
     if (started) pollUpdateDownload();
   });
   $("about-update-link").addEventListener("click", () => api.open_release_page());
+  $("pipeline-delete").addEventListener("click", () => {
+    if (!pipelineState.editingId) return;
+    const name = $("pipeline-name-input").value.trim() || pipelineState.name || "Pipeline";
+    askPipelineDeleteConfirm({ id: pipelineState.editingId, name });
+  });
   $("pipeline-delete-cancel").addEventListener("click", closePipelineDeleteConfirm);
   $("pipeline-delete-confirm").addEventListener("click", (event) => {
     if (event.target === $("pipeline-delete-confirm")) {
@@ -7263,17 +9376,445 @@ const booted = ready.then(async (bridge) => {
       closePipelineDeleteConfirm();
       await openPipelineList();
     } catch (error) {
+      const targetErr = state.view === "pipeline" ? $("pipeline-error") : $("pipeline-list-error");
       closePipelineDeleteConfirm();
-      $("pipeline-list-error").textContent = error.message || String(error);
-    }
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && pendingDeletePipeline) {
-      closePipelineDeleteConfirm();
+      if (targetErr) targetErr.textContent = error.message || String(error);
     }
   });
 
   applySettings(await api.get_settings());
   await window.refreshUpdateUi();
+  bindExternalFileDrop();
   renderMain();
 });
+
+function fileExtLower(fullPath) {
+  const base = String(fullPath || "").split(/[\\/]/).pop() || "";
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot).toLowerCase() : "";
+}
+
+function partitionDroppedPaths(paths, allowedExts) {
+  if (!Array.isArray(allowedExts)) {
+    return { accepted: [...paths], rejected: [] };
+  }
+  const allowed = new Set(allowedExts.map((e) => {
+    const s = String(e || "").trim().toLowerCase();
+    return s.startsWith(".") ? s : `.${s}`;
+  }).filter(Boolean));
+  if (!allowed.size || allowed.has(".*") || allowed.has("*")) {
+    return allowed.size ? { accepted: [...paths], rejected: [] } : { accepted: [], rejected: [...paths] };
+  }
+  const accepted = [];
+  const rejected = [];
+  for (const p of paths) {
+    if (allowed.has(fileExtLower(p))) accepted.push(p);
+    else rejected.push(p);
+  }
+  return { accepted, rejected };
+}
+
+function formatExtList(exts) {
+  if (!Array.isArray(exts) || !exts.length) return "";
+  return exts.slice(0, 6).join(", ") + (exts.length > 6 ? "…" : "");
+}
+
+function isExternalFileDrag(event) {
+  const types = event?.dataTransfer?.types;
+  if (!types) return false;
+  return Array.from(types).includes("Files");
+}
+
+function currentViewAcceptsFileDrop() {
+  return state.view === "file-picker"
+    || state.view === "form"
+    || state.view === "pipeline-use";
+}
+
+function bindExternalFileDrop() {
+  let dragDepth = 0;
+  const overlay = $("drop-overlay");
+  const overlayIcon = $("drop-overlay-icon");
+  const overlayText = $("drop-overlay-text");
+  if (overlayIcon) setIcon(overlayIcon, "download");
+
+  const hideOverlay = () => {
+    dragDepth = 0;
+    if (overlay) overlay.classList.add("hidden");
+  };
+
+  const showOverlay = () => {
+    if (!overlay || !currentViewAcceptsFileDrop()) return;
+    if (overlayText) {
+      const isSingle = state.view === "file-picker" && filePickerState?.singleSelect;
+      overlayText.textContent = isSingle ? "Solte o arquivo aqui" : "Solte os arquivos aqui";
+    }
+    overlay.classList.remove("hidden");
+  };
+
+  document.addEventListener("dragenter", (event) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    if (!currentViewAcceptsFileDrop()) return;
+    dragDepth += 1;
+    showOverlay();
+  });
+
+  document.addEventListener("dragover", (event) => {
+    if (!isExternalFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = currentViewAcceptsFileDrop() ? "copy" : "none";
+    }
+    if (currentViewAcceptsFileDrop()) {
+      showOverlay();
+    } else {
+      hideOverlay();
+    }
+  });
+
+  document.addEventListener("dragleave", (event) => {
+    if (dragDepth <= 0) return;
+    dragDepth -= 1;
+    if (dragDepth === 0 || !event.relatedTarget) {
+      hideOverlay();
+    }
+  });
+
+  document.addEventListener("drop", (event) => {
+    hideOverlay();
+    if (isExternalFileDrag(event)) {
+      event.preventDefault();
+    }
+  });
+
+  window.addEventListener("blur", hideOverlay);
+
+  window.onPickerWindowResult = async (payload) => {
+    const pending = externalPickerPending;
+    if (!pending) return;
+    if (payload?.requestId && pending.requestId !== payload.requestId) return;
+    externalPickerPending = null;
+    if (payload?.action === "confirm") {
+      const paths = Array.isArray(payload.paths) ? payload.paths : [];
+      if (pending.onConfirm) await pending.onConfirm(paths);
+    } else if (pending.onCancel) {
+      await pending.onCancel();
+    }
+  };
+
+  // Allow dragging file rows directly from the separate picker window (or docked explorer) onto #view-form / #view-pipeline-use
+  const parseDraggedPickerPaths = async (event) => {
+    let paths = [];
+    try {
+      const rawCustom = event.dataTransfer?.getData("application/x-easyfiles-path");
+      if (rawCustom) {
+        const parsed = JSON.parse(rawCustom);
+        if (Array.isArray(parsed)) paths = parsed.map((p) => String(p || "").trim()).filter(Boolean);
+      }
+    } catch {
+      // ignore
+    }
+    if (!paths.length) {
+      try {
+        const txt = event.dataTransfer?.getData("text/plain") || "";
+        if (txt.startsWith("easyfiles-paths:")) {
+          const parsed = JSON.parse(txt.slice("easyfiles-paths:".length));
+          if (Array.isArray(parsed)) paths = parsed.map((p) => String(p || "").trim()).filter(Boolean);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!paths.length && api && typeof api.take_drag_paths === "function") {
+      const shared = await api.take_drag_paths();
+      if (Array.isArray(shared) && shared.length) paths = shared;
+    }
+    return paths;
+  };
+
+  const canAcceptPickerDrop = (event) => {
+    const types = event?.dataTransfer?.types ? Array.from(event.dataTransfer.types) : [];
+    if (types.includes("application/x-easyfiles-path")) return true;
+    return Boolean(externalPickerPending && types.includes("text/plain"));
+  };
+
+  const showPickerDropOverlay = (multi = true) => {
+    if (!overlay) return;
+    if (overlayText) {
+      overlayText.textContent = multi ? "Solte os arquivos aqui" : "Solte o arquivo aqui";
+    }
+    overlay.classList.remove("hidden");
+  };
+
+  const viewForm = $("view-form");
+  if (viewForm) {
+    const clearFormDrop = () => {
+      viewForm.classList.remove("picker-drop-active");
+      hideOverlay();
+    };
+
+    viewForm.addEventListener("dragover", (event) => {
+      if (!canAcceptPickerDrop(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      viewForm.classList.add("picker-drop-active");
+      showPickerDropOverlay(Boolean(state.op && (state.op.multiple || state.op.batch_capable)));
+    });
+    viewForm.addEventListener("dragleave", (event) => {
+      if (!viewForm.contains(event.relatedTarget)) {
+        clearFormDrop();
+      }
+    });
+    viewForm.addEventListener("drop", async (event) => {
+      clearFormDrop();
+      if (!canAcceptPickerDrop(event) || !state.op) return;
+      event.preventDefault();
+      const droppedPaths = await parseDraggedPickerPaths(event);
+      if (!droppedPaths.length) return;
+      const allowedExts = Array.isArray(state.op.allowed_exts) && state.op.allowed_exts.length
+        ? state.op.allowed_exts
+        : null;
+      const { accepted, rejected } = partitionDroppedPaths(droppedPaths, allowedExts);
+      if (!accepted.length) {
+        const suffix = allowedExts?.length ? ` Permitido: ${formatExtList(allowedExts)}` : "";
+        $("error").textContent = `Arquivo incompatível.${suffix}`;
+        return;
+      }
+      const ready = api.authorize_paths ? await api.authorize_paths(accepted) : accepted;
+      const existing = new Set((state.fileItems || []).map((i) => i.path));
+      for (const p of ready) {
+        if (!existing.has(p)) {
+          state.fileItems.push({ path: p, checked: true });
+          existing.add(p);
+        }
+        if (filePickerState && !filePickerState.selectedSet.has(p)) {
+          filePickerState.selectedSet.add(p);
+          filePickerState.selected.push(p);
+        }
+      }
+      syncCheckedPaths();
+      if (typeof state.refreshFormFiles === "function") {
+        state.refreshFormFiles();
+      }
+      if (externalPickerPending) {
+        api.sync_picker_selection?.(state.fileItems.map((i) => i.path));
+      }
+      if (filePickerState) {
+        renderPickerSelectedTray();
+        renderPickerRows();
+        syncPickerPreviewToggleBtn();
+      }
+      if (rejected.length) {
+        const names = rejected.map((p) => p.split(/[\\/]/).pop()).slice(0, 3).join(", ");
+        $("error").textContent = `Ignorado(s) por tipo incompatível: ${names}`;
+      } else {
+        $("error").textContent = "";
+      }
+    });
+  }
+
+  const viewPipeUse = $("view-pipeline-use");
+  if (viewPipeUse) {
+    const clearPipeDrop = () => {
+      viewPipeUse.classList.remove("picker-drop-active");
+      hideOverlay();
+    };
+    viewPipeUse.addEventListener("dragover", (event) => {
+      if (!canAcceptPickerDrop(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      viewPipeUse.classList.add("picker-drop-active");
+      const firstId = pipelineUseState.record?.steps[0]?.op_id;
+      const firstMeta = firstId ? pipelineState.opById[firstId] : null;
+      showPickerDropOverlay(pipelineAllowsMultipleInputs(firstMeta));
+    });
+    viewPipeUse.addEventListener("dragleave", (event) => {
+      if (!viewPipeUse.contains(event.relatedTarget)) clearPipeDrop();
+    });
+    viewPipeUse.addEventListener("drop", async (event) => {
+      clearPipeDrop();
+      if (!canAcceptPickerDrop(event) || !pipelineUseState.record) return;
+      event.preventDefault();
+      const droppedPaths = await parseDraggedPickerPaths(event);
+      if (!droppedPaths.length) return;
+      const firstId = pipelineUseState.record.steps[0]?.op_id;
+      const firstMeta = firstId ? pipelineState.opById[firstId] : null;
+      const opInfo = firstId ? operations[firstId] : null;
+      const allowedExts = Array.isArray(opInfo?.allowed_exts) && opInfo.allowed_exts.length
+        ? opInfo.allowed_exts
+        : PIPELINE_DEFAULT_EXTS;
+      const { accepted, rejected } = partitionDroppedPaths(droppedPaths, allowedExts);
+      const errEl = $("pipeline-use-error");
+      if (!accepted.length) {
+        errEl.textContent = `Arquivo incompatível. Permitido: ${formatExtList(allowedExts)}`;
+        return;
+      }
+      const ready = api.authorize_paths ? await api.authorize_paths(accepted) : accepted;
+      const allowMultiple = pipelineAllowsMultipleInputs(firstMeta);
+      if (allowMultiple) {
+        const seen = new Set(pipelineUseState.inputPaths);
+        for (const p of ready) {
+          if (!seen.has(p)) {
+            pipelineUseState.inputPaths.push(p);
+            seen.add(p);
+          }
+        }
+      } else {
+        pipelineUseState.inputPaths = [ready[0]];
+      }
+      renderPipelineUseFiles();
+      await validatePipelineUseUi();
+      if (externalPickerPending) {
+        api.sync_picker_selection?.([...pipelineUseState.inputPaths]);
+      }
+      if (rejected.length) {
+        const names = rejected.map((p) => p.split(/[\\/]/).pop()).slice(0, 3).join(", ");
+        errEl.textContent = `Ignorado(s) por tipo incompatível: ${names}`;
+      }
+    });
+  }
+
+  window.onExternalFilesDropped = async (payload) => {
+    hideOverlay();
+    const paths = Array.isArray(payload)
+      ? payload
+      : (Array.isArray(payload?.paths) ? payload.paths : []);
+    const droppedCount = Number(payload?.droppedCount ?? paths.length);
+    if (!currentViewAcceptsFileDrop()) return;
+
+    if (!paths.length) {
+      const msg = droppedCount > 0
+        ? "Apenas arquivos podem ser soltos aqui."
+        : "Não foi possível ler o arquivo arrastado.";
+      if (state.view === "file-picker") {
+        $("picker-error").textContent = msg;
+        $("picker-error").classList.remove("hidden");
+      } else if (state.view === "form") {
+        $("error").textContent = msg;
+      } else if (state.view === "pipeline-use") {
+        $("pipeline-use-error").textContent = msg;
+      }
+      return;
+    }
+
+    if (state.view === "file-picker" && filePickerState) {
+      const opAllowed = Array.isArray(filePickerState.listing?.allowed_exts) && filePickerState.listing.allowed_exts.length
+        ? filePickerState.listing.allowed_exts
+        : null;
+      const allowedExts = filePickerState.initialCustomExts
+        ? filePickerState.initialCustomExts
+        : opAllowed;
+      const { accepted, rejected } = partitionDroppedPaths(paths, allowedExts);
+      const errEl = $("picker-error");
+
+      if (!accepted.length) {
+        const suffix = allowedExts?.length ? ` Permitido: ${formatExtList(allowedExts)}` : "";
+        errEl.textContent = `Arquivo incompatível.${suffix}`;
+        errEl.classList.remove("hidden");
+        return;
+      }
+
+      if (filePickerState.singleSelect) {
+        filePickerState.selected = [accepted[0]];
+        filePickerState.selectedSet = new Set([accepted[0]]);
+      } else {
+        for (const p of accepted) {
+          if (!filePickerState.selectedSet.has(p)) {
+            filePickerState.selectedSet.add(p);
+            filePickerState.selected.push(p);
+          }
+        }
+      }
+
+      if (rejected.length) {
+        const names = rejected.map((p) => p.split(/[\\/]/).pop()).slice(0, 3).join(", ");
+        errEl.textContent = `Ignorado(s) por tipo incompatível: ${names}`;
+        errEl.classList.remove("hidden");
+      } else {
+        errEl.textContent = "";
+        errEl.classList.add("hidden");
+      }
+
+      renderPickerSelectedTray();
+      renderPickerRows();
+      syncPickerPreviewToggleBtn();
+
+      const firstPath = accepted[0];
+      const firstName = firstPath.split(/[\\/]/).pop() || firstPath;
+      openPickerPreview({
+        path: firstPath,
+        name: firstName,
+        ext: fileExtLower(firstPath),
+        size: "",
+        created: "",
+      });
+      return;
+    }
+
+    if (state.view === "form" && state.op) {
+      const allowedExts = Array.isArray(state.op.allowed_exts) && state.op.allowed_exts.length
+        ? state.op.allowed_exts
+        : null;
+      const { accepted, rejected } = partitionDroppedPaths(paths, allowedExts);
+      if (!accepted.length) {
+        const suffix = allowedExts?.length ? ` Permitido: ${formatExtList(allowedExts)}` : "";
+        $("error").textContent = `Arquivo incompatível.${suffix}`;
+        return;
+      }
+      const existing = new Set((state.fileItems || []).map((i) => i.path));
+      for (const p of accepted) {
+        if (!existing.has(p)) {
+          state.fileItems.push({ path: p, checked: true });
+          existing.add(p);
+        }
+      }
+      syncCheckedPaths();
+      if (typeof state.refreshFormFiles === "function") {
+        state.refreshFormFiles();
+      } else {
+        fit();
+      }
+      if (rejected.length) {
+        const names = rejected.map((p) => p.split(/[\\/]/).pop()).slice(0, 3).join(", ");
+        $("error").textContent = `Ignorado(s) por tipo incompatível: ${names}`;
+      } else {
+        $("error").textContent = "";
+      }
+      return;
+    }
+
+    if (state.view === "pipeline-use" && pipelineUseState.record) {
+      const firstId = pipelineUseState.record.steps[0]?.op_id;
+      const firstMeta = firstId ? pipelineState.opById[firstId] : null;
+      const opInfo = firstId ? operations[firstId] : null;
+      const allowedExts = Array.isArray(opInfo?.allowed_exts) && opInfo.allowed_exts.length
+        ? opInfo.allowed_exts
+        : PIPELINE_DEFAULT_EXTS;
+      const { accepted, rejected } = partitionDroppedPaths(paths, allowedExts);
+      const errEl = $("pipeline-use-error");
+      if (!accepted.length) {
+        errEl.textContent = `Arquivo incompatível. Permitido: ${formatExtList(allowedExts)}`;
+        return;
+      }
+      const allowMultiple = pipelineAllowsMultipleInputs(firstMeta);
+      if (allowMultiple) {
+        const seen = new Set(pipelineUseState.inputPaths);
+        for (const p of accepted) {
+          if (!seen.has(p)) {
+            pipelineUseState.inputPaths.push(p);
+            seen.add(p);
+          }
+        }
+      } else {
+        pipelineUseState.inputPaths = [accepted[0]];
+      }
+      renderPipelineUseFiles();
+      await validatePipelineUseUi();
+      if (rejected.length) {
+        const names = rejected.map((p) => p.split(/[\\/]/).pop()).slice(0, 3).join(", ");
+        errEl.textContent = `Ignorado(s) por tipo incompatível: ${names}`;
+      }
+    }
+  };
+}

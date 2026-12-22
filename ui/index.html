@@ -230,6 +230,101 @@
       </form>
     </section>
 
+    <section id="view-file-picker" class="view viewer-view hidden" aria-label="Explorador de arquivos">
+      <div class="picker-toolbar">
+        <div class="picker-nav">
+          <button id="picker-back" class="icon-btn" type="button" title="Pasta anterior" aria-label="Pasta anterior"></button>
+          <button id="picker-up" class="icon-btn" type="button" title="Subir pasta" aria-label="Subir pasta"></button>
+        </div>
+        <div class="picker-path-wrap">
+          <div id="picker-breadcrumbs" class="picker-breadcrumbs" title="Clique para digitar um caminho"></div>
+          <input id="picker-path-input" class="picker-path-input hidden" type="text" autocomplete="off" spellcheck="false" aria-label="Caminho da pasta">
+        </div>
+        <div class="picker-filter-wrap">
+          <input id="picker-search" class="picker-search" type="search" placeholder="Filtrar nesta pasta…" aria-label="Filtrar nesta pasta">
+          <div class="picker-types-wrap">
+            <button id="picker-types-btn" class="picker-types-btn" type="button" aria-expanded="false" aria-haspopup="true" title="Escolher tipos de arquivo exibidos">
+              <span id="picker-types-icon" class="fa" aria-hidden="true"></span>
+              <span>Tipos</span>
+              <span id="picker-types-badge" class="picker-types-badge"></span>
+            </button>
+            <div id="picker-types-popover" class="picker-types-popover hidden" role="menu" aria-label="Tipos de arquivo visíveis">
+              <div class="picker-types-head">
+                <span>Tipos visíveis</span>
+                <div class="picker-types-actions">
+                  <button id="picker-types-all" class="link-btn" type="button">Todos</button>
+                  <button id="picker-types-default" class="link-btn" type="button">Padrão</button>
+                </div>
+              </div>
+              <div id="picker-types-grid" class="picker-types-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="picker-body" class="picker-body">
+        <aside id="picker-places" class="picker-places" aria-label="Acesso rápido"></aside>
+        <div id="picker-main" class="picker-main">
+          <div id="picker-list-head" class="picker-list-head" title="Botão direito para ocultar ou mostrar colunas">
+            <label class="picker-col-check picker-check-all-label" title="Marcar/desmarcar todos os arquivos visíveis desta pasta">
+              <input id="picker-check-all" type="checkbox" aria-label="Selecionar todos os arquivos desta pasta">
+              <span>Todos</span>
+            </label>
+            <div class="picker-head-cell picker-col-name">
+              <button class="picker-sort-btn active" type="button" data-sort="name">Nome <span class="sort-ind">▲</span></button>
+            </div>
+            <div class="picker-head-cell picker-col-type" data-col="type">
+              <button class="picker-sort-btn" type="button" data-sort="type">Tipo <span class="sort-ind"></span></button>
+            </div>
+            <div class="picker-head-cell picker-col-size" data-col="size">
+              <button class="picker-sort-btn" type="button" data-sort="size">Tamanho <span class="sort-ind"></span></button>
+            </div>
+            <div class="picker-head-cell picker-col-date" data-col="created">
+              <button class="picker-sort-btn" type="button" data-sort="created">Criado <span class="sort-ind"></span></button>
+            </div>
+          </div>
+          <div id="picker-col-menu" class="picker-col-menu hidden" role="menu" aria-label="Colunas visíveis">
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="type" checked><span>Tipo</span></label>
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="size" checked><span>Tamanho</span></label>
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="created" checked><span>Criado</span></label>
+            <div class="picker-col-menu-sep"></div>
+            <button id="picker-col-reset" class="picker-col-menu-reset" type="button">Restaurar colunas</button>
+          </div>
+          <div id="picker-list" class="picker-list" role="listbox" aria-multiselectable="true"></div>
+          <p id="picker-error" class="picker-error hidden" role="alert"></p>
+        </div>
+
+        <div id="picker-preview-splitter" class="pipeline-splitter picker-preview-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar largura da pré-visualização"></div>
+        <aside id="picker-preview" class="picker-preview" aria-label="Pré-visualização do arquivo">
+          <div class="picker-preview-head">
+            <div class="picker-preview-title-wrap">
+              <span id="picker-preview-icon" class="fa picker-preview-icon" aria-hidden="true"></span>
+              <span id="picker-preview-title" class="picker-preview-title">Pré-visualização</span>
+            </div>
+            <button id="picker-preview-close" class="icon-btn" type="button" title="Fechar pré-visualização" aria-label="Fechar pré-visualização">×</button>
+          </div>
+          <div id="picker-preview-body" class="picker-preview-body"></div>
+          <div class="picker-preview-foot">
+            <div id="picker-preview-meta" class="picker-preview-meta"></div>
+            <button id="picker-preview-toggle" class="btn ghost btn-sm" type="button">Marcar</button>
+          </div>
+        </aside>
+      </div>
+
+      <div id="picker-selected-bar" class="picker-selected-bar hidden">
+        <div id="picker-selected-chips" class="picker-selected-chips"></div>
+        <button id="picker-selected-clear" class="link-btn" type="button">Limpar</button>
+      </div>
+
+      <div class="viewer-footer">
+        <span id="picker-summary" class="viewer-tip">Marque os arquivos desejados em quantas pastas precisar</span>
+        <div class="actions">
+          <button id="picker-cancel" class="btn ghost" type="button">Cancelar</button>
+          <button id="picker-confirm" class="btn primary" type="button" disabled>Selecionar</button>
+        </div>
+      </div>
+    </section>
+
     <section id="view-sign-viewer" class="view viewer-view hidden">
       <div class="viewer-toolbar">
         <div class="viewer-nav">
@@ -394,6 +489,50 @@
           <button id="crop-viewer-back" class="btn ghost" type="button">Voltar</button>
           <button id="crop-viewer-close" class="btn ghost" type="button">Fechar</button>
           <button id="crop-viewer-apply" class="btn primary" type="button">Recortar PDF</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-organize-viewer" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-nav">
+          <button id="organize-prev" class="icon-btn" type="button" aria-label="Página anterior"></button>
+          <span id="organize-page-label" class="viewer-page-label">Página 1 / 1</span>
+          <button id="organize-next" class="icon-btn" type="button" aria-label="Próxima página"></button>
+        </div>
+        <div class="viewer-zoom" role="group" aria-label="Zoom">
+          <button id="organize-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+          <button id="organize-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+          <button id="organize-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+        </div>
+        <div class="viewer-meta">
+          <button id="organize-all" class="btn ghost btn-sm" type="button">Todas</button>
+          <button id="organize-none" class="btn ghost btn-sm" type="button">Nenhuma</button>
+          <button id="organize-invert" class="btn ghost btn-sm" type="button">Inverter</button>
+          <span id="organize-count" class="viewer-count">0 / 0</span>
+        </div>
+      </div>
+      <div class="organize-workspace">
+        <div id="organize-stage" class="viewer-stage organize-stage">
+          <div id="organize-page" class="viewer-page">
+            <img id="organize-img" class="viewer-img" alt="Pré-visualização da página" draggable="false">
+          </div>
+        </div>
+        <aside class="organize-sidebar" aria-label="Sequência de páginas">
+          <div class="organize-sidebar-head">
+            <span>Sequência do PDF</span>
+            <span id="organize-sidebar-count" class="organize-sidebar-count"></span>
+          </div>
+          <div id="organize-list" class="organize-list"></div>
+        </aside>
+      </div>
+      <p id="organize-error" class="error" role="alert"></p>
+      <div class="viewer-footer">
+        <span class="viewer-tip">Arraste as páginas na coluna direita para reordenar • Desmarque a caixa para excluir do PDF</span>
+        <div class="actions">
+          <button id="organize-viewer-back" class="btn ghost" type="button">Voltar</button>
+          <button id="organize-viewer-close" class="btn ghost" type="button">Fechar</button>
+          <button id="organize-viewer-apply" class="btn primary" type="button">Organizar PDF</button>
         </div>
       </div>
     </section>
@@ -569,17 +708,6 @@
     <section id="view-pipeline-list" class="view hidden">
       <p id="pipeline-list-error" class="error" role="alert"></p>
       <div id="pipeline-list" class="list"></div>
-      <div id="pipeline-delete-confirm" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="pipeline-delete-title">
-        <div class="pipeline-confirm-dialog">
-          <div id="pipeline-delete-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
-          <p id="pipeline-delete-title" class="pipeline-confirm-title"></p>
-          <p class="pipeline-confirm-note">Esta ação exclui o pipeline permanentemente.</p>
-          <div class="pipeline-confirm-actions">
-            <button id="pipeline-delete-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
-            <button id="pipeline-delete-ok" class="btn danger btn-sm" type="button">Excluir</button>
-          </div>
-        </div>
-      </div>
     </section>
 
     <section id="view-pipeline-use" class="view hidden">
@@ -601,6 +729,7 @@
         <div class="field-label"><span>Nome em Downloads</span></div>
         <input id="pipeline-use-output" type="text" placeholder="Padrão da última etapa">
       </div>
+      <p id="pipeline-use-manual-notice" class="pipeline-manual-notice hidden" role="status"></p>
       <p id="pipeline-use-error" class="error" role="alert"></p>
       <div class="actions">
         <button id="pipeline-use-run" class="btn primary" type="button" disabled>Processar</button>
@@ -649,6 +778,7 @@
             <p id="pipeline-error" class="error" role="alert"></p>
             <p id="pipeline-save-msg" class="pipeline-save-msg hidden" role="status"></p>
             <div class="actions">
+              <button id="pipeline-delete" class="btn danger hidden" type="button">Remover</button>
               <button id="pipeline-clear" class="btn ghost" type="button">Limpar</button>
               <button id="pipeline-save" class="btn primary" type="button" disabled>Salvar pipeline</button>
             </div>
@@ -669,6 +799,7 @@
 
     <section id="view-progress" class="view hidden">
       <p id="progress-text" class="message">Processando…</p>
+      <p id="progress-files" class="progress-files hidden" role="status"></p>
       <div class="progress"><div class="progress-fill"></div></div>
     </section>
 
@@ -678,12 +809,35 @@
         <p id="result-text" class="message"></p>
       </div>
       <p id="open-error" class="error" role="alert"></p>
-      <div class="actions">
+      <div class="actions result-actions">
         <button id="back-result" class="btn ghost" type="button">Voltar</button>
         <button id="close-result" class="btn ghost" type="button">Fechar</button>
+        <button id="repair-retry-result" class="btn primary btn-repair hidden" type="button" title="Tentar reparar o PDF e processar novamente">
+          <span id="repair-retry-icon" class="fa" aria-hidden="true"></span>
+          <span>Reparar</span>
+        </button>
         <button id="open-result" class="btn primary hidden" type="button">Abrir</button>
       </div>
     </section>
+
+    <div id="pipeline-delete-confirm" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="pipeline-delete-title">
+      <div class="pipeline-confirm-dialog">
+        <div id="pipeline-delete-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
+        <p id="pipeline-delete-title" class="pipeline-confirm-title"></p>
+        <p class="pipeline-confirm-note">Esta ação exclui o pipeline permanentemente.</p>
+        <div class="pipeline-confirm-actions">
+          <button id="pipeline-delete-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
+          <button id="pipeline-delete-ok" class="btn danger btn-sm" type="button">Excluir</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+      <div class="drop-overlay-box">
+        <span id="drop-overlay-icon" class="fa drop-overlay-icon"></span>
+        <span id="drop-overlay-text" class="drop-overlay-text">Solte o arquivo aqui</span>
+      </div>
+    </div>
 
     <p id="hint" class="hint"></p>
   </main>

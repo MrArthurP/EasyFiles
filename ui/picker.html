@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Selecionar arquivos — EasyFiles</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="picker-window-body">
+  <main id="card" class="card viewer-mode picker-window-card" data-color="multi">
+    <div class="accent"></div>
+    <header class="topbar">
+      <div class="bar-side"></div>
+      <h1 id="title" class="title">Selecionar arquivos</h1>
+      <div class="bar-side end">
+        <button id="minimize" class="icon-btn" type="button" title="Fechar seletor" aria-label="Fechar seletor">
+          <span id="minimize-icon" class="fa" aria-hidden="true"></span>
+        </button>
+      </div>
+    </header>
+
+    <section id="view-file-picker" class="view viewer-view" aria-label="Explorador de arquivos">
+      <div class="picker-toolbar">
+        <div class="picker-nav">
+          <button id="picker-back" class="icon-btn" type="button" title="Pasta anterior" aria-label="Pasta anterior"></button>
+          <button id="picker-up" class="icon-btn" type="button" title="Subir pasta" aria-label="Subir pasta"></button>
+        </div>
+        <div class="picker-path-wrap">
+          <div id="picker-breadcrumbs" class="picker-breadcrumbs" title="Clique para digitar um caminho"></div>
+          <input id="picker-path-input" class="picker-path-input hidden" type="text" autocomplete="off" spellcheck="false" aria-label="Caminho da pasta">
+        </div>
+        <div class="picker-filter-wrap">
+          <input id="picker-search" class="picker-search" type="search" placeholder="Filtrar nesta pasta…" aria-label="Filtrar nesta pasta">
+          <div class="picker-types-wrap">
+            <button id="picker-types-btn" class="picker-types-btn" type="button" aria-expanded="false" aria-haspopup="true" title="Escolher tipos de arquivo exibidos">
+              <span id="picker-types-icon" class="fa" aria-hidden="true"></span>
+              <span>Tipos</span>
+              <span id="picker-types-badge" class="picker-types-badge"></span>
+            </button>
+            <div id="picker-types-popover" class="picker-types-popover hidden" role="menu" aria-label="Tipos de arquivo visíveis">
+              <div class="picker-types-head">
+                <span>Tipos visíveis</span>
+                <div class="picker-types-actions">
+                  <button id="picker-types-all" class="link-btn" type="button">Todos</button>
+                  <button id="picker-types-default" class="link-btn" type="button">Padrão</button>
+                </div>
+              </div>
+              <div id="picker-types-grid" class="picker-types-grid"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="picker-body" class="picker-body">
+        <aside id="picker-places" class="picker-places" aria-label="Acesso rápido"></aside>
+        <div id="picker-main" class="picker-main">
+          <div id="picker-list-head" class="picker-list-head" title="Botão direito para ocultar ou mostrar colunas">
+            <label class="picker-col-check picker-check-all-label" title="Marcar/desmarcar todos os arquivos visíveis desta pasta">
+              <input id="picker-check-all" type="checkbox" aria-label="Selecionar todos os arquivos desta pasta">
+              <span>Todos</span>
+            </label>
+            <div class="picker-head-cell picker-col-name">
+              <button class="picker-sort-btn active" type="button" data-sort="name">Nome <span class="sort-ind">▲</span></button>
+            </div>
+            <div class="picker-head-cell picker-col-type" data-col="type">
+              <button class="picker-sort-btn" type="button" data-sort="type">Tipo <span class="sort-ind"></span></button>
+            </div>
+            <div class="picker-head-cell picker-col-size" data-col="size">
+              <button class="picker-sort-btn" type="button" data-sort="size">Tamanho <span class="sort-ind"></span></button>
+            </div>
+            <div class="picker-head-cell picker-col-date" data-col="created">
+              <button class="picker-sort-btn" type="button" data-sort="created">Criado <span class="sort-ind"></span></button>
+            </div>
+          </div>
+          <div id="picker-col-menu" class="picker-col-menu hidden" role="menu" aria-label="Colunas visíveis">
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="type" checked><span>Tipo</span></label>
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="size" checked><span>Tamanho</span></label>
+            <label class="picker-col-menu-item"><input type="checkbox" data-col-toggle="created" checked><span>Criado</span></label>
+            <div class="picker-col-menu-sep"></div>
+            <button id="picker-col-reset" class="picker-col-menu-reset" type="button">Restaurar colunas</button>
+          </div>
+          <div id="picker-list" class="picker-list" role="listbox" aria-multiselectable="true"></div>
+          <p id="picker-error" class="picker-error hidden" role="alert"></p>
+        </div>
+
+        <div id="picker-preview-splitter" class="pipeline-splitter picker-preview-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar largura da pré-visualização"></div>
+        <aside id="picker-preview" class="picker-preview" aria-label="Pré-visualização do arquivo">
+          <div class="picker-preview-head">
+            <div class="picker-preview-title-wrap">
+              <span id="picker-preview-icon" class="fa picker-preview-icon" aria-hidden="true"></span>
+              <span id="picker-preview-title" class="picker-preview-title">Pré-visualização</span>
+            </div>
+            <button id="picker-preview-close" class="icon-btn" type="button" title="Fechar pré-visualização" aria-label="Fechar pré-visualização">×</button>
+          </div>
+          <div id="picker-preview-body" class="picker-preview-body"></div>
+          <div class="picker-preview-foot">
+            <div id="picker-preview-meta" class="picker-preview-meta"></div>
+            <button id="picker-preview-toggle" class="btn ghost btn-sm" type="button">Marcar</button>
+          </div>
+        </aside>
+      </div>
+
+      <div id="picker-selected-bar" class="picker-selected-bar hidden">
+        <div id="picker-selected-chips" class="picker-selected-chips"></div>
+        <button id="picker-selected-clear" class="link-btn" type="button">Limpar</button>
+      </div>
+
+      <div class="viewer-footer">
+        <span id="picker-summary" class="viewer-tip">Clique em um arquivo para selecionar ou arraste para a janela do processo</span>
+        <div class="actions">
+          <button id="picker-cancel" class="btn ghost" type="button">Cancelar</button>
+          <button id="picker-confirm" class="btn primary" type="button" disabled>Selecionar</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+      <div class="drop-overlay-box">
+        <span id="drop-overlay-icon" class="fa drop-overlay-icon"></span>
+        <span id="drop-overlay-text" class="drop-overlay-text">Solte os arquivos aqui</span>
+      </div>
+    </div>
+  </main>
+  <script src="picker.js"></script>
+</body>
+</html>
