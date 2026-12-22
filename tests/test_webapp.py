@@ -790,6 +790,16 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn('pink: "#EC4899"', js)
         self.assertIn('"pencil": "f303"', js)
         self.assertIn("pipeline-edit-badge", js)
+        self.assertIn('id="pipeline-delete"', html)
+        self.assertIn("btn danger hidden", html)
+        list_start = js.index("async function openPipelineList(")
+        list_end = js.index("function defaultStepValues(", list_start)
+        self.assertNotIn("askPipelineDeleteConfirm", js[list_start:list_end])
+        self.assertIn('deleteBtn.classList.toggle("hidden", !pipelineState.editingId)', js)
+        self.assertIn("PIPELINE_MINI_FLOW_LIMIT", js)
+        self.assertIn("buildPipelineMiniFlow", js)
+        self.assertIn(".pipeline-mini-flow", css)
+        self.assertIn(".pipeline-mini-step", css)
         self.assertIn("askPipelineDeleteConfirm", js)
         self.assertIn("closePipelineDeleteConfirm", js)
         self.assertIn("hasDuplicatePipelineIdentity", js)
@@ -804,6 +814,20 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("pickRandomPipelineIcon", js)
         self.assertIn("openPipeline", js)
         self.assertIn("renderPipelineCropEditor", js)
+        self.assertIn("renderPipelineManualModeEditor", js)
+        self.assertIn("INTERACTIVE_PIPELINE_OPS", js)
+        self.assertIn("PIPELINE_MANUAL_NOTICE", js)
+        self.assertIn("pipeline-use-manual-notice", html)
+        self.assertIn("openManualViewerForPipelineStep", js)
+        self.assertIn("resumePipelineFromManualStep", js)
+        self.assertIn("api.start_pipeline_segment(", js)
+        self.assertIn("api.cancel_pipeline_session", js)
+        self.assertIn('id="progress-files"', html)
+        self.assertIn("pipelineAllowsMultipleInputs", js)
+        self.assertIn("job.files_label", js)
+        self.assertNotIn("esta etapa deve ser a 1ª do pipeline", js)
+        self.assertIn("if (card.classList.contains(\"viewer-mode\")) return;", js)
+        self.assertIn(".pipeline-run-bar .actions", css)
         self.assertIn("bindPipelineSplitter", js)
         self.assertIn("bindViewerWindowDrag", js)
         self.assertNotIn("pipe-item-add", js)
@@ -1145,7 +1169,7 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn('"trash-can"', js)
         self.assertIn("excel_compare", js)
         self.assertIn(
-            '["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"]',
+            '["organize", "optimize", "edit", "security", "extract", "conversor", "pipeline", "visualizar"]',
             js,
         )
 
@@ -1158,20 +1182,20 @@ class OpenResultTests(unittest.TestCase):
             self.assertEqual(initial["settings"]["home_hidden"], [])
             self.assertEqual(
                 initial["default_home_order"],
-                ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"],
+                ["organize", "optimize", "edit", "security", "extract", "conversor", "pipeline", "visualizar"],
             )
 
             updated = api.set_settings({
                 "home_mode": "Personalizado",
-                "home_order": ["extract", "pipeline", "pdf"],
-                "home_hidden": ["images", "excel"],
+                "home_order": ["extract", "pipeline", "security"],
+                "home_hidden": ["optimize", "edit"],
             })
             self.assertEqual(updated["settings"]["home_mode"], "Personalizado")
             self.assertEqual(
                 updated["settings"]["home_order"],
-                ["extract", "pipeline", "pdf", "word", "powerpoint", "excel", "json", "conversor", "visualizar", "images"],
+                ["extract", "pipeline", "security", "organize", "optimize", "edit", "conversor", "visualizar"],
             )
-            self.assertEqual(updated["settings"]["home_hidden"], ["images", "excel"])
+            self.assertEqual(updated["settings"]["home_hidden"], ["optimize", "edit"])
 
             with self.assertRaisesRegex(ValueError, "tela de início"):
                 api.set_setting("home_mode", "Outro")
@@ -1198,7 +1222,7 @@ class OpenResultTests(unittest.TestCase):
             self.assertEqual(api.pick_viewer_file(), str(sample_pdf))
 
             usage = api.get_settings()["settings"]["home_usage"]
-            self.assertEqual(usage["pdf"], 1)
+            self.assertEqual(usage["edit"], 1)
             self.assertEqual(usage["visualizar"], 1)
 
     def test_language_setting_i18n_and_multilingual_anonymizer(self):
@@ -1213,15 +1237,18 @@ class OpenResultTests(unittest.TestCase):
             self.assertEqual(updated["settings"]["language"], "en")
             en_cat = api.get_catalog()
             en_names = {item["id"]: item["label"] for item in en_cat}
-            self.assertEqual(en_names["images"], "Images")
+            self.assertEqual(en_names["organize"], "Organize")
+            self.assertEqual(en_names["optimize"], "Optimize")
+            self.assertEqual(en_names["edit"], "Edit")
+            self.assertEqual(en_names["security"], "Security")
             self.assertEqual(en_names["extract"], "Extract")
-            self.assertEqual(en_names["conversor"], "Converter")
+            self.assertEqual(en_names["conversor"], "Convert")
             self.assertTrue(any("SSN" in item["label"] for item in api.get_anonymize_entities()))
 
             api.set_setting("language", "es")
             es_cat = {item["id"]: item["label"] for item in api.get_catalog()}
-            self.assertEqual(es_cat["images"], "Imágenes")
-            self.assertEqual(es_cat["conversor"], "Convertidor")
+            self.assertEqual(es_cat["security"], "Seguridad")
+            self.assertEqual(es_cat["conversor"], "Convertir")
             self.assertTrue(any("DNI" in item["label"] for item in api.get_anonymize_entities()))
 
             with self.assertRaisesRegex(ValueError, "idioma inválido"):
@@ -1245,6 +1272,207 @@ class OpenResultTests(unittest.TestCase):
         )
         self.assertTrue(any("12345678A" in "Nombre: Carlos García, DNI 12345678A, Dirección: Calle Mayor 10"[s:e] for s, e, _ in es_spans))
         self.assertTrue(any(cat == "person" for _, _, cat in es_spans))
+
+    def test_cross_folder_file_apis_batch_execution_and_organize_viewer(self):
+        import pymupdf
+        import catalog
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+
+        # UI wiring checks
+        self.assertIn('id="view-organize-viewer"', html)
+        self.assertIn('id="organize-list"', html)
+        self.assertIn('id="organize-all"', html)
+        self.assertIn('id="organize-none"', html)
+        self.assertIn('id="organize-invert"', html)
+        self.assertIn(".file-manager", css)
+        self.assertIn(".organize-page-check", css)
+        self.assertIn("function buildFileManager(", js)
+        self.assertIn("function openOrganizeViewer(", js)
+        self.assertIn("ensureSingleFileForManualViewer", js)
+        self.assertIn("api.get_picker_places(", js)
+        self.assertIn("api.pdf_thumbnails(", js)
+        # Checkboxes live in the in-app file explorer (#view-file-picker), NOT inside the form list.
+        self.assertIn('id="view-file-picker"', html)
+        self.assertIn('id="picker-check-all"', html)
+        self.assertIn('id="picker-types-popover"', html)
+        self.assertIn('id="picker-preview-splitter"', html)
+        self.assertIn('id="picker-preview"', html)
+        self.assertIn('data-sort="created"', html)
+        self.assertIn('data-sort="size"', html)
+        self.assertIn('data-sort="type"', html)
+        self.assertIn("function openFilePicker(", js)
+        self.assertIn("function openPickerPreview(", js)
+        self.assertIn("api.list_picker_dir(", js)
+        self.assertIn("api.preview_picker_file(", js)
+        self.assertIn("api.load_png_image(", js)
+        self.assertIn("function pickSinglePngWithAppPicker(", js)
+        self.assertNotIn("picker-native", html)
+        self.assertNotIn("picker-native", js)
+        for native_call in (
+            "api.pick(",
+            "api.add_files(",
+            "api.pick_viewer_file(",
+            "api.pick_png_image(",
+            "api.pick_signature_image(",
+            "api.pick_pipeline_inputs(",
+        ):
+            self.assertNotIn(native_call, js)
+        self.assertIn("const BACK_ON_MINIMIZE_VIEWS = new Set([", js)
+        self.assertIn("if (BACK_ON_MINIMIZE_VIEWS.has(state.view)) {", js)
+        self.assertNotIn("() => minimizeWindow({ viewer: true })", js)
+        self.assertIn('id="picker-col-menu"', html)
+        self.assertNotIn("picker-col-resizer", html)
+        self.assertIn("applyPickerColumnLayout", js)
+        self.assertIn("organize-thumb-sheet", css)
+        self.assertNotIn("file-manager-check", js)
+
+        api = webapp.WebApi()
+        api._window = Mock()
+        api._window.create_file_dialog.return_value = ["C:/a/doc1.pdf", "C:/a/doc2.pdf"]
+
+        # Catalog metadata flags
+        cat = api.get_catalog()
+        op_meta = {}
+        def _collect(node):
+            for op in node.get("operations", []):
+                op_meta[op["id"]] = op
+            for g in node.get("groups", []):
+                _collect(g)
+        for c in cat:
+            _collect(c)
+        self.assertTrue(op_meta["merge"]["reorderable"])
+        self.assertTrue(op_meta["excel_merge"]["reorderable"])
+        self.assertTrue(op_meta["images_to_pdf"]["reorderable"])
+        self.assertTrue(op_meta["compare"]["pair_only"])
+        self.assertFalse(op_meta["compare"]["batch_capable"])
+        self.assertTrue(op_meta["rotate"]["batch_capable"])
+        self.assertTrue(op_meta["word_to_pdf"]["batch_capable"])
+
+        # pick() and add_files() both allow multiple selection and authorize viewer paths
+        picked = api.pick("rotate")
+        self.assertEqual(picked, ["C:/a/doc1.pdf", "C:/a/doc2.pdf"])
+        api._window.create_file_dialog.assert_called_with(
+            webapp.webview.OPEN_DIALOG, allow_multiple=True, file_types=catalog.OPERATIONS["rotate"].pick.file_types,
+        )
+        added = api.add_files("rotate")
+        self.assertEqual(added, ["C:/a/doc1.pdf", "C:/a/doc2.pdf"])
+
+        # Batch execution across two different folders (including duplicate filenames) + partial warning
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_a = Path(tmp) / "pasta_a"
+            dir_b = Path(tmp) / "pasta_b"
+            out_root = Path(tmp) / "downloads"
+            dir_a.mkdir()
+            dir_b.mkdir()
+            out_root.mkdir()
+            pdf_a = dir_a / "relatorio.pdf"
+            pdf_b = dir_b / "relatorio.pdf"
+            for label, target in (("A", pdf_a), ("B", pdf_b)):
+                d = pymupdf.open()
+                p = d.new_page()
+                p.insert_text((72, 72), f"Doc {label} Page 1")
+                p2 = d.new_page()
+                p2.insert_text((72, 72), f"Doc {label} Page 2")
+                p3 = d.new_page()
+                p3.insert_text((72, 72), f"Doc {label} Page 3")
+                d.save(target)
+                d.close()
+
+            # pdf_thumbnails renders all pages in one call
+            thumbs = api.pdf_thumbnails(str(pdf_a), max_width=140)
+            self.assertEqual(thumbs["page_count"], 3)
+            self.assertEqual(len(thumbs["pages"]), 3)
+            self.assertTrue(thumbs["pages"][0]["src"].startswith("data:image/png;base64,"))
+
+            # File explorer APIs: places, filtered listing, show_all, and authorize_paths
+            places = api.get_picker_places()
+            self.assertTrue(len(places) >= 1)
+            (dir_a / "subpasta").mkdir()
+            (dir_a / "notas.txt").write_text("ignorar no filtro pdf", encoding="utf-8")
+            (dir_a / ".oculto.pdf").write_bytes(b"hidden")
+
+            listing = api.list_picker_dir(str(dir_a), "merge", False)
+            self.assertEqual([f["name"] for f in listing["folders"]], ["subpasta"])
+            self.assertEqual([f["name"] for f in listing["files"]], ["relatorio.pdf"])
+            self.assertTrue(listing["breadcrumbs"])
+
+            listing_all = api.list_picker_dir(str(dir_a), "merge", True)
+            self.assertEqual(sorted(f["name"] for f in listing_all["files"]), ["notas.txt", "relatorio.pdf"])
+            self.assertIn("size_bytes", listing["files"][0])
+            self.assertIn("created_ts", listing["files"][0])
+            self.assertIn("created", listing["files"][0])
+
+            listing_txt = api.list_picker_dir(str(dir_a), "merge", False, [".txt"])
+            self.assertEqual([f["name"] for f in listing_txt["files"]], ["notas.txt"])
+
+            # Virtual picker IDs (viewer / png / pipeline) work cleanly with custom_exts
+            listing_viewer = api.list_picker_dir(str(dir_a), "__viewer__", False, [".pdf", ".txt"])
+            self.assertEqual(sorted(f["name"] for f in listing_viewer["files"]), ["notas.txt", "relatorio.pdf"])
+
+            png_file = dir_a / "assinatura.png"
+            from PIL import Image
+            Image.new("RGBA", (32, 16), (255, 0, 0, 255)).save(png_file)
+            listing_png = api.list_picker_dir(str(dir_a), "__png__", False, [".png"])
+            self.assertEqual([f["name"] for f in listing_png["files"]], ["assinatura.png"])
+            loaded_png = api.load_png_image(str(png_file))
+            self.assertEqual(loaded_png["name"], "assinatura.png")
+            self.assertTrue(loaded_png["preview"].startswith("data:image/png;base64,"))
+            self.assertEqual(api.load_png_image(str(dir_a / "nao_existe.png"))["path"], "")
+
+            with patch.object(webapp.app_settings, "record_home_usage") as mock_usage:
+                api.record_viewer_usage()
+                mock_usage.assert_called_once_with("visualizar")
+
+            file_types = api.get_picker_file_types()
+            type_ids = {t["id"] for t in file_types}
+            self.assertTrue({"pdf", "word", "powerpoint", "excel", "images", "csv", "json", "txt", "markdown", "html", "references"}.issubset(type_ids))
+
+            pdf_prev = api.preview_picker_file(str(pdf_a))
+            self.assertEqual(pdf_prev["kind"], "image")
+            self.assertTrue(pdf_prev["src"].startswith("data:image/png;base64,"))
+            self.assertIn("3", pdf_prev["meta"])
+
+            txt_prev = api.preview_picker_file(str(dir_a / "notas.txt"))
+            self.assertEqual(txt_prev["kind"], "html")
+
+            bin_path = dir_a / "dados.bin"
+            bin_path.write_bytes(b"\x00\x01\x02")
+            bin_prev = api.preview_picker_file(str(bin_path))
+            self.assertEqual(bin_prev["kind"], "info")
+
+            auth = api.authorize_paths([str(pdf_a), str(pdf_a), str(dir_b / "inexistente.pdf")])
+            self.assertEqual(auth, [str(pdf_a)])
+            self.assertIn(str(pdf_a), api._viewed_paths)
+
+            # Batch rotate: 2 valid PDFs + 1 missing file -> succeeds with folder + warning
+            missing = dir_b / "faltando.pdf"
+            with patch.object(webapp.app_settings, "download_dir", return_value=out_root):
+                api._job = {"state": "running", "message": "", "percent": 0}
+                api._work(
+                    catalog.OPERATIONS["rotate"],
+                    [str(pdf_a), str(pdf_b), str(missing)],
+                    {"degrees": "90", "pages": "", "name": "lote_girado.pdf"},
+                )
+            job = api.job_status()
+            self.assertEqual(job["state"], "done")
+            batch_dir = Path(job["path"])
+            self.assertTrue(batch_dir.is_dir())
+            saved_pdfs = sorted(batch_dir.glob("*.pdf"))
+            self.assertEqual(len(saved_pdfs), 2)
+            self.assertIn("warnings", job)
+            self.assertTrue(any("faltando.pdf" in w for w in job["warnings"]))
+
+            # compare rejects > 2 files in batch branch
+            api._job = {"state": "running", "message": "", "percent": 0}
+            api._work(
+                catalog.OPERATIONS["compare"],
+                [str(pdf_a), str(pdf_b), str(pdf_a)],
+                {"name": "diff.html"},
+            )
+            self.assertEqual(api.job_status()["state"], "error")
 
     def test_viewer_window_drag_helpers(self):
         import types
@@ -1274,6 +1502,211 @@ class OpenResultTests(unittest.TestCase):
             self.assertEqual(api_native.start_window_drag(), [400, 120])
             api_native.drag_window(40, 20)
         user32.SetWindowPos.assert_called_once_with(54321, 0, 450, 145, 0, 0, 0x0001 | 0x0004 | 0x0010)
+
+    def test_pdf_error_offers_repair_and_retry(self):
+        import time
+        import pymupdf
+        import catalog
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('id="repair-retry-result"', html)
+        self.assertIn('id="repair-retry-icon"', html)
+        self.assertIn(".btn-repair", css)
+        self.assertIn("function repairAndRetryLastOperation(", js)
+        self.assertIn("api.start_repair_and_retry(", js)
+        self.assertIn("api.start_repair_and_retry_pipeline(", js)
+        self.assertIn('"screwdriver-wrench"', js)
+
+        api = webapp.WebApi()
+        api.attach(Mock())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "quebrado.pdf"
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            doc = pymupdf.open()
+            doc.new_page().insert_text((72, 72), "Pagina valida")
+            doc.save(pdf_path)
+            doc.close()
+
+            # Password / validation / repair-itself errors do NOT offer auto-repair
+            self.assertFalse(webapp._is_repairable_pdf_error("repair", [str(pdf_path)], ValueError("corrupt xref")))
+            self.assertFalse(webapp._is_repairable_pdf_error("unlock", [str(pdf_path)], ValueError("senha incorreta")))
+            self.assertFalse(webapp._is_repairable_pdf_error("rotate", [str(pdf_path)], ValueError("selecione ao menos um arquivo")))
+            self.assertFalse(webapp._is_repairable_pdf_error("rotate", [str(Path(tmp) / "a.docx")], RuntimeError("boom")))
+            # Real PDF failure DOES offer auto-repair
+            self.assertTrue(webapp._is_repairable_pdf_error("rotate", [str(pdf_path)], RuntimeError("xref broken")))
+
+            # _work sets can_repair_pdf on repairable error
+            with patch.object(webapp.operations, "rotate_pdf", side_effect=RuntimeError("xref broken")):
+                api._job = {"state": "running", "message": "", "percent": 0}
+                api._work(catalog.OPERATIONS["rotate"], [str(pdf_path)], {"degrees": "90", "name": "girado.pdf"})
+                job = api.job_status()
+                self.assertEqual(job["state"], "error")
+                self.assertTrue(job.get("can_repair_pdf"))
+
+            # start_repair_and_retry repairs to a temp file and retries successfully
+            repaired_seen = {}
+            out_file = out_dir / "girado.pdf"
+            def _fake_rotate(src, name, degrees, pages):
+                repaired_seen["path"] = Path(src)
+                self.assertNotEqual(Path(src).resolve(), pdf_path.resolve())
+                self.assertTrue(Path(src).is_file())
+                out_file.write_bytes(b"%PDF-1.4")
+                return out_file
+
+            with patch.object(webapp.operations, "rotate_pdf", side_effect=_fake_rotate):
+                self.assertTrue(api.start_repair_and_retry("rotate", [str(pdf_path)], {"degrees": "90", "pages": "", "name": "girado.pdf"}))
+                deadline = time.time() + 5
+                while api.job_status().get("state") == "running" and time.time() < deadline:
+                    time.sleep(0.05)
+                job = api.job_status()
+                self.assertEqual(job["state"], "done", job.get("message"))
+                self.assertTrue(job.get("repaired"))
+                self.assertEqual(job["path"], str(out_file))
+                # Temp repaired copy was cleaned up automatically
+                self.assertFalse(repaired_seen["path"].exists())
+
+            # If retry still fails, button is hidden (can_repair_pdf=False, repair_attempted=True)
+            with patch.object(webapp.operations, "rotate_pdf", side_effect=RuntimeError("ainda danificado")):
+                self.assertTrue(api.start_repair_and_retry("rotate", [str(pdf_path)], {"degrees": "90", "pages": "", "name": "girado.pdf"}))
+                deadline = time.time() + 5
+                while api.job_status().get("state") == "running" and time.time() < deadline:
+                    time.sleep(0.05)
+                job = api.job_status()
+                self.assertEqual(job["state"], "error")
+                self.assertFalse(job.get("can_repair_pdf"))
+                self.assertTrue(job.get("repair_attempted"))
+
+    def test_external_file_drag_and_drop_binding_and_filtering(self):
+        import types
+
+        html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="drop-overlay"', html)
+        self.assertIn(".drop-overlay", css)
+        self.assertIn("pointer-events: none;", css[css.index(".drop-overlay") : css.index(".drop-overlay-box")])
+        self.assertIn("function bindExternalFileDrop(", js)
+        self.assertIn("window.onExternalFilesDropped", js)
+        self.assertIn("partitionDroppedPaths", js)
+        self.assertIn("state.refreshFormFiles", js)
+        self.assertIn("open_picker_window", js)
+        self.assertIn("window.onPickerWindowResult", js)
+        self.assertIn("easyfiles-paths:", js)
+        self.assertIn("togglePickerFileSelection(file.path, nextChecked);", js)
+
+        picker_html = (_ROOT / "ui" / "picker.html").read_text(encoding="utf-8")
+        picker_js = (_ROOT / "ui" / "picker.js").read_text(encoding="utf-8")
+        self.assertIn('id="view-file-picker"', picker_html)
+        self.assertIn('class="bar-side end"', picker_html)
+        self.assertIn("picker.js", picker_html)
+        self.assertIn("toggleFileSelection(file.path, nextChecked);", picker_js)
+        self.assertIn("easyfiles-paths:", picker_js)
+        self.assertIn("api.set_drag_paths", picker_js)
+        self.assertIn(".picker-window-card", css)
+        self.assertNotIn(".card.picker-docked-form", css)
+
+        class _EventList:
+            def __init__(self):
+                self.handlers = []
+            def __iadd__(self, h):
+                self.handlers.append(h)
+                return self
+
+        # Standalone picker window API: opens separate window without touching the main window
+        main_win = Mock()
+        main_win.width = 260
+        picker_win = Mock()
+        picker_win.native = None
+        picker_win.events = types.SimpleNamespace(
+            shown=_EventList(),
+            loaded=_EventList(),
+            closing=_EventList(),
+        )
+        p_api = webapp.WebApi()
+        p_api._window = main_win
+        p_api._ui_base_url = "http://127.0.0.1:5000/ui"
+        with patch.object(webapp.webview, "create_window", return_value=picker_win) as mock_cw:
+            self.assertTrue(p_api.open_picker_window({
+                "request_id": "picker-1",
+                "op_id": "merge",
+                "title": "Juntar PDFs",
+                "color": "pdf",
+                "single_select": False,
+                "initial_paths": [],
+            }))
+            mock_cw.assert_called_once()
+            self.assertTrue(mock_cw.call_args.kwargs["url"].endswith("/picker.html"))
+            self.assertFalse(mock_cw.call_args.kwargs["hidden"])
+            # Main corner window was never hidden or resized
+            main_win.hide.assert_not_called()
+            main_win.resize.assert_not_called()
+            # Drag path handoff works cleanly
+            p_api.set_drag_paths(["C:/a/doc.pdf"])
+            self.assertEqual(p_api.take_drag_paths(), ["C:/a/doc.pdf"])
+            self.assertEqual(p_api.take_drag_paths(), [])
+            # Reusing existing picker window moves/shows/resets instead of creating a second one
+            self.assertTrue(p_api.open_picker_window({"request_id": "picker-2", "op_id": "rotate"}))
+            self.assertEqual(mock_cw.call_count, 1)
+            picker_win.show.assert_called_once()
+            picker_win.evaluate_js.assert_called_once()
+            # Confirm hides picker and notifies main window
+            p_api._picker_api.confirm([])
+            picker_win.hide.assert_called()
+            main_win.evaluate_js.assert_called()
+            self.assertIn("window.onPickerWindowResult", main_win.evaluate_js.call_args[0][0])
+
+        # Catalog operations expose allowed_exts for exact drop validation
+        api = webapp.WebApi()
+        cat = api.get_catalog()
+        op_map = {}
+        def _walk(node):
+            for op in node.get("operations", []):
+                op_map[op["id"]] = op
+            for child in node.get("groups", []):
+                _walk(child)
+        for c in cat:
+            _walk(c)
+        self.assertEqual(op_map["rotate"]["allowed_exts"], [".pdf"])
+        self.assertIn(".docx", op_map["word_redact"]["allowed_exts"])
+        self.assertIn(".xlsx", op_map["excel_redact"]["allowed_exts"])
+
+        # _bind_drop_handlers registers DOMEventHandler on document.events.drop and dispatches authorized paths
+        drop_event = _EventList()
+        fake_window = Mock()
+        fake_window.native = None
+        fake_window.dom = types.SimpleNamespace(
+            document=types.SimpleNamespace(events=types.SimpleNamespace(drop=drop_event))
+        )
+        api.attach(fake_window)
+        api._bind_drop_handlers(fake_window)
+        self.assertEqual(len(drop_event.handlers), 1)
+        # Re-binding does not duplicate listeners
+        api._bind_drop_handlers(fake_window)
+        self.assertEqual(len(drop_event.handlers), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dropped = Path(tmp) / "arrastado.pdf"
+            dropped.write_bytes(b"%PDF-1.4")
+            handler = drop_event.handlers[0]
+            self.assertTrue(handler.prevent_default)
+            self.assertFalse(handler.stop_propagation)
+
+            # Empty internal drag is ignored completely
+            handler.callback({"dataTransfer": {"files": []}})
+            fake_window.evaluate_js.assert_not_called()
+
+            # Real external file drop authorizes path and dispatches payload to JS
+            handler.callback({"dataTransfer": {"files": [{"name": "arrastado.pdf", "pywebviewFullPath": str(dropped)}]}})
+            self.assertIn(str(dropped), api._viewed_paths)
+            fake_window.evaluate_js.assert_called_once()
+            js_call = fake_window.evaluate_js.call_args[0][0]
+            self.assertIn("window.onExternalFilesDropped", js_call)
+            self.assertIn("arrastado.pdf", js_call)
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ class AppSettingsTests(unittest.TestCase):
     def test_home_mode_order_and_usage_tracking(self):
         self.assertEqual(
             app_settings.DEFAULT_HOME_ORDER,
-            ["pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "visualizar", "extract", "images"],
+            ["organize", "optimize", "edit", "security", "extract", "conversor", "pipeline", "visualizar"],
         )
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
             initial = app_settings.load()
@@ -67,16 +67,16 @@ class AppSettingsTests(unittest.TestCase):
 
             app_settings.save({
                 "home_mode": "Personalizado",
-                "home_order": ["visualizar", "pdf", "desconhecido", "visualizar"],
-                "home_hidden": ["images", "excel", "desconhecido", "images"],
+                "home_order": ["visualizar", "security", "desconhecido", "visualizar"],
+                "home_hidden": ["optimize", "edit", "desconhecido", "optimize"],
             })
             loaded = app_settings.load()
             self.assertEqual(loaded["home_mode"], "Personalizado")
             self.assertEqual(
                 loaded["home_order"],
-                ["visualizar", "pdf", "word", "powerpoint", "excel", "json", "pipeline", "conversor", "extract", "images"],
+                ["visualizar", "security", "organize", "optimize", "edit", "extract", "conversor", "pipeline"],
             )
-            self.assertEqual(loaded["home_hidden"], ["images", "excel"])
+            self.assertEqual(loaded["home_hidden"], ["optimize", "edit"])
 
             # Attempting to hide all home icons falls back to none hidden
             app_settings.save({"home_hidden": list(app_settings.DEFAULT_HOME_ORDER)})
@@ -88,13 +88,13 @@ class AppSettingsTests(unittest.TestCase):
             app_settings.record_home_usage("pipeline")
             app_settings.record_home_usage("pipeline")
             app_settings.record_home_usage("extract")
-            app_settings.record_home_usage("excel")
+            app_settings.record_home_usage("security")
             app_settings.record_home_usage("desconhecido")
             usage = app_settings.load()["home_usage"]
             self.assertEqual(usage["pipeline"], 2)
             self.assertEqual(usage["extract"], 1)
-            self.assertEqual(usage["excel"], 1)
-            self.assertEqual(usage["pdf"], 0)
+            self.assertEqual(usage["security"], 1)
+            self.assertEqual(usage["organize"], 0)
 
     def test_language_setting_is_validated(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):

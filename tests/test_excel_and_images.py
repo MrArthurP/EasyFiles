@@ -37,8 +37,9 @@ def _make_workbook(path: Path, sheets: dict[str, list[list[object]]]) -> Path:
 class ExcelAndImagesTests(unittest.TestCase):
     def test_catalog_includes_approved_categories_and_excludes_forbidden_excel_ops(self):
         top_ids = [cat.id for cat in catalog.CATEGORIES]
-        self.assertIn("excel", top_ids)
-        self.assertIn("images", top_ids)
+        self.assertEqual(top_ids, ["organize", "optimize", "edit", "security", "extract", "conversor"])
+        self.assertIn("excel_merge", catalog.OPERATIONS)
+        self.assertIn("image_compress", catalog.OPERATIONS)
         self.assertIn("word_strip_metadata", catalog.OPERATIONS)
         self.assertIn("csv_to_excel", catalog.OPERATIONS)
         self.assertIn("json_to_excel", catalog.OPERATIONS)
