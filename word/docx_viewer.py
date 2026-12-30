@@ -474,3 +474,78 @@ def render_docx_preview(source: Path) -> dict:
         "name": source.name,
         "viewer_width": w_px + 64,
     }
+
+
+def render_docx_sections(source: Path, split_mode: str = "Automático") -> dict:
+    """Render each logical section of a ``.docx`` as standalone HTML for the interactive organizer."""
+    import docx_operations
+
+    if source.suffix.lower() != ".docx":
+        raise ValueError("O organizador visual suporta apenas documentos .docx.")
+
+    document = Document(source)
+    raw_sections = docx_operations._docx_sections(document, split_mode)
+    total_sections = max(1, len(raw_sections))
+    w_px = 684
+
+    sections_out: list[dict] = []
+    for idx, elements in enumerate(raw_sections, start=1):
+        list_counters: dict[tuple[str, int], int] = {}
+        body_parts: list[str] = []
+        title_text = ""
+        snippet_text = ""
+        for elem in elements:
+            if elem.tag == qn("w:p"):
+                p = Paragraph(elem, document)
+                raw_t = (p.text or "").strip()
+                if raw_t:
+                    if not title_text:
+                        title_text = raw_t[:54]
+                    elif not snippet_text:
+                        snippet_text = raw_t[:90]
+                p_html, _brk = _paragraph_html(
+                    p, page_num=idx, total_pages=total_sections, list_counters=list_counters,
+                )
+                body_parts.append(p_html)
+            elif elem.tag == qn("w:tbl"):
+                t = Table(elem, document)
+                body_parts.append(_table_html(t, idx, total_sections))
+                if not snippet_text:
+                    snippet_text = "(Tabela)"
+
+        body_html = "".join(body_parts) or "<p>&nbsp;</p>"
+        doc_html = (
+            "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+            "html,body{margin:0;padding:12px;background:#16171C;color:#1A1C23;"
+            "font:10.5pt/1.45 'Segoe UI',Calibri,Arial,sans-serif;"
+            "scrollbar-width:thin;scrollbar-color:#3F4452 transparent;}"
+            "::-webkit-scrollbar{width:7px;height:7px;}"
+            "::-webkit-scrollbar-track{background:transparent;}"
+            "::-webkit-scrollbar-thumb{background:#3F4452;border-radius:999px;}"
+            "::-webkit-scrollbar-thumb:hover{background:#52586A;}"
+            ".word-canvas{display:flex;justify-content:center;}"
+            f".word-page{{box-sizing:border-box;width:{w_px}px;max-width:100%;min-height:420px;"
+            "padding:28px 34px;background:#FFFFFF;color:#1A1C23;box-shadow:0 6px 24px rgba(0,0,0,.45);border-radius:4px;}"
+            "p{margin:0 0 6pt 0;word-wrap:break-word;overflow-wrap:anywhere;}"
+            "h1,h2,h3,h4,h5,h6{margin:10pt 0 5pt 0;color:#111827;line-height:1.25;}"
+            "h1{font-size:17pt;}h2{font-size:13.5pt;}h3{font-size:11.5pt;}"
+            ".list-marker{flex:none;color:#374151;font-weight:600;}"
+            ".doc-table{width:100%;border-collapse:collapse;margin:8pt 0;}"
+            ".doc-table td{border:1px solid #CBD5E1;padding:5px 7px;vertical-align:top;word-wrap:break-word;}"
+            ".doc-link,a{color:#2563EB;text-decoration:underline;}"
+            "img{max-width:100%;height:auto;display:inline-block;}"
+            f"</style></head><body><div class='word-canvas'><article class='word-page'>{body_html}</article></div></body></html>"
+        )
+        sections_out.append({
+            "index": idx,
+            "title": title_text or f"Seção {idx}",
+            "summary": snippet_text,
+            "html": doc_html,
+        })
+
+    return {
+        "name": source.name,
+        "section_count": len(sections_out),
+        "split_mode": split_mode,
+        "sections": sections_out,
+    }

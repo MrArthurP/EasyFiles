@@ -303,3 +303,363 @@ def _save(document: Document, output_name: str) -> Path:
     with output_file(with_extension(output_name, ".docx")) as (output, file):
         document.save(file)
     return output
+
+
+def _remap_image_rels(target_doc: Document, source_doc: Document, element) -> None:
+    """Copy image relationships referenced by ``element`` into ``target_doc`` and rewrite rIds."""
+    r_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    id_map: dict[str, str] = {}
+    for node in element.iter():
+        for attr in (f"{r_ns}embed", f"{r_ns}link"):
+            old_rid = node.get(attr)
+            if not old_rid or old_rid not in source_doc.part.rels:
+                continue
+            rel = source_doc.part.rels[old_rid]
+            if rel.reltype != RT.IMAGE or rel.is_external:
+                continue
+            if old_rid not in id_map:
+                import io
+
+                new_rid, _ = target_doc.part.get_or_add_image(io.BytesIO(rel.target_part.blob))
+                id_map[old_rid] = new_rid
+            node.set(attr, id_map[old_rid])
+
+
+def _body_elements(document: Document) -> list:
+    body = document.element.body
+    return [child for child in list(body) if child.tag != qn("w:sectPr")]
+
+
+def _set_body_elements(document: Document, elements: list) -> None:
+    body = document.element.body
+    sect_pr = body.find(qn("w:sectPr"))
+    for child in list(body):
+        if child.tag != qn("w:sectPr"):
+            body.remove(child)
+    for elem in elements:
+        if sect_pr is not None:
+            body.insert(body.index(sect_pr), elem)
+        else:
+            body.append(elem)
+
+
+WORD_SPLIT_MODES: tuple[str, ...] = (
+    "Automático",
+    "Páginas do Word",
+    "Quebra de página",
+    "Quebra de seção",
+    "Título 1",
+    "Título 2",
+    "Título 3",
+    "Qualquer título (1-3)",
+    "Por tabela",
+    "Por parágrafo",
+    "Linha em branco",
+)
+
+
+def _heading_level(elem, document: Document) -> int:
+    if elem.tag != qn("w:p"):
+        return 0
+    p = Paragraph(elem, document)
+    style_name = (p.style.name or "").strip().lower() if p.style else ""
+    for lvl in (1, 2, 3):
+        if style_name in (f"heading {lvl}", f"título {lvl}", f"titulo {lvl}"):
+            return lvl
+    return 0
+
+
+def _has_explicit_page_break(elem) -> bool:
+    if elem.tag != qn("w:p"):
+        return False
+    for br in elem.iter(qn("w:br")):
+        if br.get(qn("w:type")) == "page":
+            return True
+    ppr = elem.find(qn("w:pPr"))
+    if ppr is not None:
+        if ppr.find(qn("w:pageBreakBefore")) is not None:
+            return True
+        if ppr.find(qn("w:sectPr")) is not None:
+            return True
+    return False
+
+
+def _split_elements_by_page_break(elements: list, *, include_rendered: bool = False) -> list[list]:
+    import copy
+
+    groups: list[list] = []
+    current: list = []
+    for elem in elements:
+        if elem.tag != qn("w:p"):
+            current.append(elem)
+            continue
+        ppr = elem.find(qn("w:pPr"))
+        starts_new = ppr is not None and ppr.find(qn("w:pageBreakBefore")) is not None
+        if starts_new and current:
+            groups.append(current)
+            current = []
+
+        if include_rendered and any(True for _ in elem.iter(qn("w:lastRenderedPageBreak"))):
+            # Split cleanly at each <w:lastRenderedPageBreak/> so Word's real pagination is preserved.
+            pending_children = []
+            seen_text = False
+            for child in list(elem):
+                if child.tag == qn("w:pPr"):
+                    continue
+                has_lrpb = any(True for _ in child.iter(qn("w:lastRenderedPageBreak")))
+                if has_lrpb and (seen_text or current):
+                    if pending_children:
+                        first_p = copy.deepcopy(elem)
+                        for ch in list(first_p):
+                            if ch.tag != qn("w:pPr"):
+                                first_p.remove(ch)
+                        for pc in pending_children:
+                            first_p.append(copy.deepcopy(pc))
+                        current.append(first_p)
+                        pending_children = []
+                    if current:
+                        groups.append(current)
+                        current = []
+                    seen_text = False
+                pending_children.append(child)
+                if "".join(t.text or "" for t in child.iter(qn("w:t"))).strip():
+                    seen_text = True
+            if pending_children:
+                tail_p = copy.deepcopy(elem)
+                for ch in list(tail_p):
+                    if ch.tag != qn("w:pPr"):
+                        tail_p.remove(ch)
+                for pc in pending_children:
+                    tail_p.append(copy.deepcopy(pc))
+                current.append(tail_p)
+            has_br = any(br.get(qn("w:type")) == "page" for br in elem.iter(qn("w:br")))
+            has_sect = ppr is not None and ppr.find(qn("w:sectPr")) is not None
+            if has_br or has_sect:
+                if current:
+                    groups.append(current)
+                    current = []
+            continue
+
+        current.append(elem)
+        has_br = any(br.get(qn("w:type")) == "page" for br in elem.iter(qn("w:br")))
+        has_sect = ppr is not None and ppr.find(qn("w:sectPr")) is not None
+        if has_br or has_sect:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return [g for g in groups if g]
+
+
+def _split_elements_by_section_break(elements: list) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    for elem in elements:
+        current.append(elem)
+        ppr = elem.find(qn("w:pPr")) if elem.tag == qn("w:p") else None
+        if ppr is not None and ppr.find(qn("w:sectPr")) is not None:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return [g for g in groups if g]
+
+
+def _split_elements_by_heading(elements: list, document: Document, levels: tuple[int, ...] = (1,)) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    allowed = set(levels)
+    for elem in elements:
+        if _heading_level(elem, document) in allowed and current:
+            groups.append(current)
+            current = []
+        current.append(elem)
+    if current:
+        groups.append(current)
+    return [g for g in groups if g]
+
+
+def _split_elements_by_table(elements: list) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    for elem in elements:
+        if elem.tag == qn("w:tbl"):
+            if current:
+                groups.append(current)
+                current = []
+            groups.append([elem])
+        else:
+            current.append(elem)
+    if current:
+        groups.append(current)
+    return [g for g in groups if g]
+
+
+def _split_elements_by_paragraph(elements: list, document: Document) -> list[list]:
+    groups: list[list] = []
+    for elem in elements:
+        if elem.tag == qn("w:tbl"):
+            groups.append([elem])
+        elif elem.tag == qn("w:p"):
+            text = (Paragraph(elem, document).text or "").strip()
+            has_media = any(True for _ in elem.iter(qn("w:drawing")))
+            if text or has_media:
+                groups.append([elem])
+    return groups or ([elements] if elements else [])
+
+
+def _split_elements_by_blank_line(elements: list, document: Document) -> list[list]:
+    groups: list[list] = []
+    current: list = []
+    for elem in elements:
+        if elem.tag == qn("w:p"):
+            text = (Paragraph(elem, document).text or "").strip()
+            has_media = any(True for _ in elem.iter(qn("w:drawing")))
+            if not text and not has_media:
+                if current:
+                    groups.append(current)
+                    current = []
+                continue
+        current.append(elem)
+    if current:
+        groups.append(current)
+    return [g for g in groups if g]
+
+
+def _docx_sections(document: Document, split_mode: str = "Automático") -> list[list]:
+    elements = _body_elements(document)
+    if not elements:
+        return []
+    mode = (split_mode or "Automático").strip()
+    if mode == "Páginas do Word":
+        return _split_elements_by_page_break(elements, include_rendered=True) or [elements]
+    if mode == "Quebra de página":
+        return _split_elements_by_page_break(elements, include_rendered=False) or [elements]
+    if mode == "Quebra de seção":
+        return _split_elements_by_section_break(elements) or [elements]
+    if mode == "Título 1":
+        return _split_elements_by_heading(elements, document, (1,)) or [elements]
+    if mode == "Título 2":
+        return _split_elements_by_heading(elements, document, (2,)) or [elements]
+    if mode == "Título 3":
+        return _split_elements_by_heading(elements, document, (3,)) or [elements]
+    if mode == "Qualquer título (1-3)":
+        return _split_elements_by_heading(elements, document, (1, 2, 3)) or [elements]
+    if mode == "Por tabela":
+        return _split_elements_by_table(elements) or [elements]
+    if mode == "Por parágrafo":
+        return _split_elements_by_paragraph(elements, document) or [elements]
+    if mode == "Linha em branco":
+        return _split_elements_by_blank_line(elements, document) or [elements]
+
+    by_rendered = _split_elements_by_page_break(elements, include_rendered=True)
+    if len(by_rendered) >= 2:
+        return by_rendered
+    by_break = _split_elements_by_page_break(elements, include_rendered=False)
+    if len(by_break) >= 2:
+        return by_break
+    by_heading = _split_elements_by_heading(elements, document, (1,))
+    if len(by_heading) >= 2:
+        return by_heading
+    return [elements]
+
+
+def _append_page_break_elem(target_doc: Document) -> None:
+    p = target_doc.add_paragraph()
+    run = p.add_run()
+    br = OxmlElement("w:br")
+    br.set(qn("w:type"), "page")
+    run._r.append(br)
+
+
+def merge_documents(sources: list[Path], output_name: str) -> Path:
+    """Merge two or more .docx documents in order, preserving styles, tables and images."""
+    import copy
+
+    if len(sources) < 2:
+        raise ValueError("selecione pelo menos 2 documentos Word (.docx) para juntar")
+    base = _open(sources[0])
+    for src in sources[1:]:
+        other = _open(src)
+        _append_page_break_elem(base)
+        body = base.element.body
+        sect_pr = body.find(qn("w:sectPr"))
+        for elem in _body_elements(other):
+            cloned = copy.deepcopy(elem)
+            _remap_image_rels(base, other, cloned)
+            if sect_pr is not None:
+                body.insert(body.index(sect_pr), cloned)
+            else:
+                body.append(cloned)
+    return _save(base, output_name)
+
+
+def split_document(source: Path, folder_name: str, split_mode: str = "Automático") -> Path:
+    """Split a .docx document into one file per section (page breaks or Heading 1)."""
+    import copy
+    from downloads import output_directory
+
+    document = _open(source)
+    sections = _docx_sections(document, split_mode)
+    if not sections:
+        raise ValueError("o documento está vazio")
+    folder = output_directory(folder_name)
+    width = max(2, len(str(len(sections))))
+    for idx, elems in enumerate(sections, start=1):
+        part_doc = _open(source)
+        _set_body_elements(part_doc, [copy.deepcopy(el) for el in elems])
+        dest = folder / f"{source.stem}_parte_{idx:0{width}d}.docx"
+        part_doc.save(dest)
+    return folder
+
+
+def remove_sections(source: Path, output_name: str, sections_spec: str, split_mode: str = "Automático") -> Path:
+    """Remove selected sections from a .docx document."""
+    import copy
+    from page_ranges import parse_pages
+
+    document = _open(source)
+    sections = _docx_sections(document, split_mode)
+    if not sections:
+        raise ValueError("o documento está vazio")
+    if not sections_spec.strip():
+        raise ValueError("informe as seções a remover (ex.: 1, 3-4)")
+    to_remove = set(parse_pages(sections_spec, len(sections)))
+    kept = [elems for idx, elems in enumerate(sections, start=1) if idx not in to_remove]
+    if not kept:
+        raise ValueError("não é possível remover todas as seções do documento")
+    flat = [copy.deepcopy(el) for group in kept for el in group]
+    _set_body_elements(document, flat)
+    return _save(document, output_name)
+
+
+def extract_sections(source: Path, output_name: str, sections_spec: str, split_mode: str = "Automático") -> Path:
+    """Extract selected sections from a .docx document into a new .docx."""
+    import copy
+    from page_ranges import parse_pages
+
+    document = _open(source)
+    sections = _docx_sections(document, split_mode)
+    if not sections:
+        raise ValueError("o documento está vazio")
+    if not sections_spec.strip():
+        raise ValueError("informe as seções a extrair (ex.: 1-2, 4)")
+    selected = parse_pages(sections_spec, len(sections))
+    flat = [copy.deepcopy(el) for idx in selected for el in sections[idx - 1]]
+    _set_body_elements(document, flat)
+    return _save(document, output_name)
+
+
+def organize_sections(source: Path, output_name: str, order_spec: str, split_mode: str = "Automático") -> Path:
+    """Reorder, filter or duplicate sections of a .docx document."""
+    import copy
+    from page_ranges import parse_page_order
+
+    document = _open(source)
+    sections = _docx_sections(document, split_mode)
+    if not sections:
+        raise ValueError("o documento está vazio")
+    order = parse_page_order(order_spec, len(sections))
+    flat = [copy.deepcopy(el) for idx in order for el in sections[idx - 1]]
+    _set_body_elements(document, flat)
+    return _save(document, output_name)
