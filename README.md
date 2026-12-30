@@ -21,6 +21,7 @@ Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows volt
 - [Histórico, Configurações e Informações](#histórico-configurações-e-informações)
 - [Uso via Linha de Comando (CLI)](#uso-via-linha-de-comando-cli)
 - [Informações Técnicas](#informações-técnicas)
+- [Futuras Features](#futuras-features)
 - [Gerar Executável (`.exe`), Instalador e Rodar Testes](#gerar-executável-exe-instalador-e-rodar-testes)
 
 ---
@@ -230,6 +231,16 @@ Todos os scripts individuais também podem ser executados pelo terminal. Se os a
   - `Pillow >= 10.0` (processamento e conversão de imagens)
 - **Persistência de preferências:** `%APPDATA%\EasyFiles\settings.json`.
 - **LibreOffice portátil (quando baixado sob demanda):** `%LOCALAPPDATA%\EasyFiles\libreoffice`.
+
+---
+
+## Futuras Features
+
+Recursos planejados para próximas versões, mantendo o princípio de processamento **100% local e offline**:
+
+- **Tradutor de documentos:** tradução local de arquivos (PDF, Word, PowerPoint, Excel, Markdown, HTML, E-mail e TXT) preservando a estrutura, usando modelos neurais dedicados de tradução (NMT/NLP offline, sem LLMs generativos), com download sob demanda dos pacotes de idiomas.
+- **Versionamento de documentos:** histórico local de versões por arquivo, permitindo acompanhar alterações ao longo do tempo, comparar revisões e restaurar versões anteriores com segurança.
+- **Registro de assinaturas:** registro e verificação local de assinaturas aplicadas aos documentos (metadados, hash/integridade e data/hora) para validar se uma assinatura feita permanece íntegra e autêntica.
 
 ---
 
