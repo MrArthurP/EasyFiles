@@ -101,8 +101,19 @@ class CatalogTests(unittest.TestCase):
         )
         organize = next(c for c in CATEGORIES if c.id == "organize")
         merge_group = next(g for g in organize.groups if g.id == "org_merge")
-        self.assertEqual(merge_group.operations, ("merge", "excel_merge"))
-        self.assertEqual(dict(merge_group.op_colors), {"merge": "pdf", "excel_merge": "excel"})
+        self.assertEqual(merge_group.operations, ("merge", "word_merge", "powerpoint_merge", "excel_merge"))
+        self.assertEqual(
+            dict(merge_group.op_colors),
+            {"merge": "pdf", "word_merge": "word", "powerpoint_merge": "powerpoint", "excel_merge": "excel"},
+        )
+        for gid, expected in (
+            ("org_split", ("split", "word_split", "powerpoint_split", "excel_split")),
+            ("org_remove", ("remove_pages", "word_remove_sections", "powerpoint_remove_slides", "excel_remove_sheets")),
+            ("org_extract", ("extract_pages", "word_extract_sections", "powerpoint_extract_slides", "excel_extract_sheets")),
+            ("org_reorder", ("organize_pages", "word_organize_sections", "powerpoint_organize_slides")),
+        ):
+            grp = next(g for g in organize.groups if g.id == gid)
+            self.assertEqual(grp.operations, expected)
         edit = next(c for c in CATEGORIES if c.id == "edit")
         mark = next(g for g in edit.groups if g.id == "edit_mark")
         self.assertEqual([g.id for g in mark.groups], ["edit_page_numbers", "edit_watermark"])

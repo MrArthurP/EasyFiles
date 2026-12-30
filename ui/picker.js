@@ -744,12 +744,23 @@ async function applyInit(cfg) {
   renderTypesPopover();
   renderSelectedTray();
 
-  let startDir = "";
-  if (deduped.length) {
+  let startDir = String(cfg.initial_dir || "").trim();
+  if (!startDir && deduped.length) {
     const sep = Math.max(deduped[0].lastIndexOf("\\"), deduped[0].lastIndexOf("/"));
     if (sep > 0) startDir = deduped[0].slice(0, sep);
   }
   await loadDir(startDir, false);
+  if (cfg.auto_preview && deduped.length === 1) {
+    const targetPath = deduped[0];
+    const match = (pickerState?.listing?.files || []).find((f) => f.path === targetPath);
+    openPreview(match || {
+      path: targetPath,
+      name: splitName(targetPath),
+      ext: fileExtLower(targetPath),
+      size: "",
+      created: "",
+    });
+  }
 }
 
 window.resetPicker = (cfg) => {

@@ -4152,8 +4152,261 @@ select {
 body.win-resizing iframe,
 body.ctrl-zoom-active #word-frame,
 body.ctrl-zoom-active #compare-frame,
-body.ctrl-zoom-active #eml-preview-frame {
+body.ctrl-zoom-active #eml-preview-frame,
+body.ctrl-zoom-active #organize-frame {
   pointer-events: none;
+}
+
+.organize-item-thumb {
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 26px 7px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  box-sizing: border-box;
+}
+
+.organize-item-thumb-title {
+  font-size: calc(11.5px * var(--text-scale, 1));
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.organize-item-thumb-sub {
+  font-size: calc(10px * var(--text-scale, 1));
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.organize-mini-sheet {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+}
+
+.organize-mini-sheet.is-slide {
+  height: 82px;
+  background: #16171C;
+}
+
+.organize-mini-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 760px;
+  height: 540px;
+  border: 0;
+  pointer-events: none;
+  transform-origin: top left;
+  transform: scale(0.22);
+  background: #FFFFFF;
+}
+
+.organize-mini-sheet.is-slide .organize-mini-frame {
+  width: 820px;
+  height: 462px;
+  transform: scale(0.18);
+  background: #16171C;
+}
+
+.organize-split-select {
+  height: 28px;
+  max-width: 170px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(11px * var(--text-scale, 1));
+  outline: none;
+  cursor: pointer;
+}
+
+.organize-split-select:focus {
+  border-color: var(--accent);
+}
+
+.history-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* ----- custom bounded select dropdown (replaces OS popup that overflows the app card) ----- */
+
+.ef-select {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.ef-select.is-inline {
+  width: auto;
+  flex: 0 1 auto;
+}
+
+.ef-select.hidden {
+  display: none !important;
+}
+
+.ef-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.ef-select-trigger {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12.5px * var(--text-scale, 1));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ef-select.is-inline .ef-select-trigger {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: calc(11px * var(--text-scale, 1));
+  max-width: 175px;
+}
+
+.ef-select-trigger:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.ef-select-trigger:focus-visible,
+.ef-select-trigger.open {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.ef-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ef-select-chevron {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+  transition: transform 0.16s ease;
+}
+
+.ef-select-trigger.open .ef-select-chevron {
+  transform: rotate(180deg);
+}
+
+.ef-select-menu {
+  position: fixed;
+  z-index: 9999;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #1C1E26;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #464B59 transparent;
+}
+
+.ef-select-menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ef-select-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ef-select-menu::-webkit-scrollbar-thumb {
+  background: #464B59;
+  border-radius: 999px;
+}
+
+.ef-select-menu::-webkit-scrollbar-thumb:hover {
+  background: #5E6578;
+}
+
+.ef-select-option {
+  width: 100%;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(12px * var(--text-scale, 1));
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ef-select-option:hover,
+.ef-select-option.focused {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ef-select-option.selected {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.ef-select-option.selected::after {
+  content: "✓";
+  flex: none;
+  font-size: 11px;
+  color: var(--accent);
 }
 
 body.win-resizing {
