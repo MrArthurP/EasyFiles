@@ -543,6 +543,139 @@ def _pdf_to_images(source: Path, folder_name: str, extension: str) -> Path:
 PDF_HTML_MODES = ("Layout fiel", "Texto corrido")
 
 
+def _rgb_to_hex(color, default: str = "444444") -> str:
+    if not color or len(color) < 3:
+        return default
+    r, g, b = (max(0, min(255, int(round(float(c) * 255)))) for c in color[:3])
+    return f"{r:02X}{g:02X}{b:02X}"
+
+
+def _is_dashed_spec(dashes) -> bool:
+    if not dashes:
+        return False
+    text = str(dashes).strip()
+    return bool(text) and not text.startswith("[]")
+
+
+def _extract_pdf_horizontal_lines(page) -> list[dict]:
+    """Extract thin horizontal vector lines and filled thin horizontal bars from a PDF page."""
+    raw: list[dict] = []
+    for dr in page.get_drawings():
+        rect = dr.get("rect")
+        if rect is None:
+            continue
+        x0, y0, x1, y1 = float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1)
+        w = x1 - x0
+        h = y1 - y0
+        if w < 18.0:
+            continue
+        items = dr.get("items") or ()
+        # Pure horizontal line stroke or thin horizontal bar/rectangle
+        if h <= 3.2:
+            stroke_color = dr.get("color")
+            fill_color = dr.get("fill")
+            if stroke_color is None and fill_color is None:
+                continue
+            color = stroke_color if stroke_color is not None else fill_color
+            thickness = max(float(dr.get("width") or 0.0), h if h > 0.25 else 0.75)
+            y = (y0 + y1) / 2.0
+            raw.append({
+                "x0": x0,
+                "x1": x1,
+                "y": y,
+                "width": w,
+                "thickness": min(max(thickness, 0.5), 4.5),
+                "color_hex": _rgb_to_hex(color),
+                "dashed": _is_dashed_spec(dr.get("dashes")),
+            })
+        elif any(it and it[0] == "l" for it in items) and dr.get("color") is not None:
+            lw = max(float(dr.get("width") or 0.75), 0.5)
+            col_hex = _rgb_to_hex(dr.get("color"))
+            dashed = _is_dashed_spec(dr.get("dashes"))
+            for it in items:
+                if it and it[0] == "l" and len(it) >= 3:
+                    p1, p2 = it[1], it[2]
+                    if abs(float(p1.y) - float(p2.y)) <= 1.2 and abs(float(p1.x) - float(p2.x)) >= 18.0:
+                        lx0, lx1 = sorted((float(p1.x), float(p2.x)))
+                        raw.append({
+                            "x0": lx0,
+                            "x1": lx1,
+                            "y": (float(p1.y) + float(p2.y)) / 2.0,
+                            "width": lx1 - lx0,
+                            "thickness": min(lw, 4.5),
+                            "color_hex": col_hex,
+                            "dashed": dashed,
+                        })
+
+    # Deduplicate nearly identical overlapping horizontal segments
+    raw.sort(key=lambda item: (round(item["y"], 1), round(item["x0"], 1), -item["width"]))
+    dedup: list[dict] = []
+    for seg in raw:
+        if any(
+            abs(seg["y"] - prev["y"]) <= 1.5
+            and abs(seg["x0"] - prev["x0"]) <= 2.5
+            and abs(seg["x1"] - prev["x1"]) <= 2.5
+            for prev in dedup
+        ):
+            continue
+        dedup.append(seg)
+    return dedup
+
+
+def _extract_pdf_page_svg(page) -> str:
+    """Render PDF vector strokes and filled rectangles into an inline SVG background layer."""
+    rect = page.rect
+    w_pt = max(1.0, float(rect.width))
+    h_pt = max(1.0, float(rect.height))
+    elements: list[str] = []
+    for dr in page.get_drawings():
+        items = dr.get("items") or ()
+        if not items:
+            continue
+        fill = dr.get("fill")
+        stroke = dr.get("color")
+        if fill is None and stroke is None:
+            continue
+        fill_attr = f"#{_rgb_to_hex(fill)}" if fill is not None else "none"
+        stroke_attr = f"#{_rgb_to_hex(stroke)}" if stroke is not None else "none"
+        stroke_w = max(0.25, float(dr.get("width") or 0.75)) if stroke is not None else 0.0
+        dash_attr = ""
+        if stroke is not None and _is_dashed_spec(dr.get("dashes")):
+            dash_attr = ' stroke-dasharray="3,2"'
+        for it in items:
+            kind = it[0]
+            if kind == "l" and len(it) >= 3 and stroke is not None:
+                p1, p2 = it[1], it[2]
+                elements.append(
+                    f'<line x1="{float(p1.x):.2f}" y1="{float(p1.y):.2f}" '
+                    f'x2="{float(p2.x):.2f}" y2="{float(p2.y):.2f}" '
+                    f'stroke="{stroke_attr}" stroke-width="{stroke_w:.2f}"{dash_attr}/>'
+                )
+            elif kind == "re" and len(it) >= 2:
+                r = it[1]
+                rw = max(0.0, float(r.width))
+                rh = max(0.0, float(r.height))
+                if rw <= 0.0 and rh <= 0.0:
+                    continue
+                sw_part = f' stroke="{stroke_attr}" stroke-width="{stroke_w:.2f}"{dash_attr}' if stroke is not None else ' stroke="none"'
+                elements.append(
+                    f'<rect x="{float(r.x0):.2f}" y="{float(r.y0):.2f}" '
+                    f'width="{rw:.2f}" height="{rh:.2f}" fill="{fill_attr}"{sw_part}/>'
+                )
+    if not elements:
+        return ""
+    return (
+        f'<svg class="ef-pdf-vec" viewBox="0 0 {w_pt:.2f} {h_pt:.2f}" '
+        f'width="{w_pt:.2f}pt" height="{h_pt:.2f}pt" '
+        f'xmlns="http://www.w3.org/2000/svg">'
+        + "".join(elements)
+        + "</svg>"
+    )
+
+
+_HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
 def pdf_to_html(source: Path, name: str, mode: str = "Layout fiel") -> Path:
     """Convert a PDF file into a standalone HTML5 page (fixed visual layout or reflowable text)."""
     import pymupdf
@@ -569,13 +702,14 @@ def pdf_to_html(source: Path, name: str, mode: str = "Layout fiel") -> Path:
             for idx, page in enumerate(document, start=1):
                 rect = page.rect
                 page_html = page.get_text("html") or ""
-                if "<img" in page_html or re.sub(r"<[^>]+>", "", page_html).strip():
+                vec_svg = _extract_pdf_page_svg(page)
+                if not has_content and ("<img" in page_html or vec_svg or _HTML_TAG_STRIP_RE.sub("", page_html).strip()):
                     has_content = True
                 w_pt = max(1.0, float(rect.width))
                 h_pt = max(1.0, float(rect.height))
                 sections.append(
                     f'<section class="ef-pdf-page" data-page="{idx}" '
-                    f'style="width:{w_pt:.2f}pt;min-height:{h_pt:.2f}pt;">\n{page_html}\n</section>'
+                    f'style="width:{w_pt:.2f}pt;min-height:{h_pt:.2f}pt;">\n{vec_svg}\n{page_html}\n</section>'
                 )
         if not has_content:
             raise ValueError(
@@ -593,7 +727,8 @@ def pdf_to_html(source: Path, name: str, mode: str = "Layout fiel") -> Path:
             "  * { box-sizing: border-box; }\n"
             "  body { margin: 0; padding: 24px 12px; background: #1e1f24; display: flex; flex-direction: column; align-items: center; gap: 20px; }\n"
             "  .ef-pdf-page { position: relative; background: #fff; color: #111; box-shadow: 0 8px 28px rgba(0,0,0,0.38); overflow: hidden; max-width: 100%; }\n"
-            "  .ef-pdf-page > div { position: relative !important; width: 100% !important; height: 100% !important; }\n"
+            "  .ef-pdf-vec { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }\n"
+            "  .ef-pdf-page > div { position: relative !important; z-index: 1; width: 100% !important; height: 100% !important; background: transparent !important; }\n"
             "  @media print { body { padding: 0; background: #fff; gap: 0; } .ef-pdf-page { box-shadow: none; page-break-after: always; } }\n"
             "</style>\n"
             f"</head>\n<body>\n{body}\n</body>\n</html>\n"
@@ -727,14 +862,37 @@ def _extract_pdf_pil_image(document, info: dict, inline_blocks: list[dict], pymu
     return None
 
 
+def _line_matches_blank_after(line_bbox, seg: dict) -> bool:
+    """Return True when a horizontal vector segment lies immediately after a text line on its baseline."""
+    _lx0, ly0, lx1, ly1 = (float(v) for v in line_bbox)
+    lh = max(1.0, ly1 - ly0)
+    if not (ly0 + 0.35 * lh <= seg["y"] <= ly1 + 5.0):
+        return False
+    gap = seg["x0"] - lx1
+    return -8.0 <= gap <= 36.0
+
+
+def _inject_md_blanks(line: dict, blanks: list[dict]) -> str:
+    text = "".join(span["text"] for span in line["spans"]).strip()
+    if not text or not blanks:
+        return text
+    matches = [b for b in blanks if _line_matches_blank_after(line["bbox"], b)]
+    if not matches:
+        return text
+    best = min(matches, key=lambda b: abs(b["x0"] - float(line["bbox"][2])))
+    n_chars = max(6, min(48, int(round(best["width"] / 5.2))))
+    return f"{text} {'_' * n_chars}"
+
+
 def pdf_to_markdown(source: Path, name: str) -> Path:
-    """Convert PDF text (headings, bold, bullets), tables and images into Markdown."""
+    """Convert PDF text (headings, bold, bullets), divider lines, blanks, tables and images into Markdown."""
     import pymupdf
 
     sizes: Counter = Counter()
     pages_entries: list[list[tuple[float, float, str, object]]] = []
     with pymupdf.open(source) as document:
         for page in document:
+            page_w = float(page.rect.width)
             entries: list[tuple[float, float, str, object]] = []
             table_rects = []
             for bbox, rows in extract_pdf_page_tables(page, pymupdf):
@@ -745,6 +903,25 @@ def pdf_to_markdown(source: Path, name: str) -> Path:
 
             raw_blocks = page.get_text("dict")["blocks"]
             inline_image_blocks = [block for block in raw_blocks if block["type"] == 1]
+
+            text_lines_bboxes: list[tuple[float, float, float, float]] = []
+            for block in raw_blocks:
+                if block["type"] != 0 or _inside_any_table(block["bbox"], table_rects, pymupdf):
+                    continue
+                for line in block["lines"]:
+                    if "".join(s["text"] for s in line["spans"]).strip():
+                        text_lines_bboxes.append(tuple(float(v) for v in line["bbox"]))
+
+            h_lines = _extract_pdf_horizontal_lines(page)
+            blank_lines: list[dict] = []
+            for seg in h_lines:
+                mid_rect = (seg["x0"], seg["y"] - 1.0, seg["x1"], seg["y"] + 1.0)
+                if _inside_any_table(mid_rect, table_rects, pymupdf):
+                    continue
+                if any(_line_matches_blank_after(lb, seg) for lb in text_lines_bboxes):
+                    blank_lines.append(seg)
+                elif seg["width"] >= 0.52 * page_w:
+                    entries.append((seg["y"], seg["x0"], "md", "---"))
 
             for block in raw_blocks:
                 if block["type"] != 0:
@@ -759,7 +936,7 @@ def pdf_to_markdown(source: Path, name: str) -> Path:
                         text = span["text"].strip()
                         if text:
                             sizes[round(span["size"])] += len(text)
-                entries.append((float(block["bbox"][1]), float(block["bbox"][0]), "text", lines))
+                entries.append((float(block["bbox"][1]), float(block["bbox"][0]), "text", (lines, blank_lines)))
 
             for info in page.get_image_info(xrefs=True):
                 if info.get("width", 0) < 8 or info.get("height", 0) < 8:
@@ -780,9 +957,31 @@ def pdf_to_markdown(source: Path, name: str) -> Path:
 
     body_size = max(1, sizes.most_common(1)[0][0]) if sizes else 12
     items: list[tuple[str, object]] = []
-    for _y, _x, kind, payload in flat_entries:
+    # Merge same-row inline fill-in-the-blank fragments (e.g. "CPF: ____" + "Data nasc.: ____")
+    merged_entries: list[tuple[float, float, str, object]] = []
+    for entry in flat_entries:
+        y, _x, kind, payload = entry
+        if (
+            kind == "text"
+            and merged_entries
+            and merged_entries[-1][2] == "text"
+            and abs(y - merged_entries[-1][0]) <= 3.0
+        ):
+            prev_y, prev_x, _pk, (prev_lines, prev_blanks) = merged_entries[-1]
+            cur_lines, _cur_blanks = payload
+            merged_entries[-1] = (prev_y, prev_x, "text", (prev_lines + cur_lines, prev_blanks))
+        else:
+            merged_entries.append(entry)
+
+    for _y, _x, kind, payload in merged_entries:
         if kind == "text":
-            items.append(("md", _markdown_block(payload, body_size)))
+            lines, blanks = payload
+            md_piece = _markdown_block(lines, body_size, blanks=blanks)
+            # Group consecutive bullet blocks into a single Markdown list
+            if md_piece.startswith("- ") and items and items[-1][0] == "md" and str(items[-1][1]).startswith("- "):
+                items[-1] = ("md", f"{items[-1][1]}\n{md_piece}")
+            else:
+                items.append(("md", md_piece))
         else:
             items.append((kind, payload))
     return _write_markdown_document(name, items)
@@ -917,8 +1116,11 @@ def word_to_markdown(source: Path, name: str) -> Path:
     return _write_markdown_document(name, items)
 
 
-def _markdown_block(lines: list[dict], body_size: int) -> str:
-    text = " ".join("".join(span["text"] for span in line["spans"]).strip() for line in lines)
+def _markdown_block(lines: list[dict], body_size: int, blanks: list[dict] | None = None) -> str:
+    if blanks:
+        text = " ".join(_inject_md_blanks(line, blanks) for line in lines)
+    else:
+        text = " ".join("".join(span["text"] for span in line["spans"]).strip() for line in lines)
     spans = [span for line in lines for span in line["spans"] if span["text"].strip()]
     ratio = max(span["size"] for span in spans) / body_size
     if ratio >= 1.6:
@@ -1150,6 +1352,85 @@ def html_to_pdf(source: Path, name: str) -> Path:
 
 _WS_RUN_RE = re.compile(r"\s+")
 _HTTP_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+_CSS_TEXT_ALIGN_RE = re.compile(r"text-align\s*:\s*(left|center|right|justify)", re.IGNORECASE)
+
+
+def _set_paragraph_border(
+    paragraph,
+    side: str = "bottom",
+    color_hex: str = "9CA3AF",
+    sz: int = 6,
+    val: str = "single",
+    space: int = 2,
+) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    p_pr = paragraph._p.get_or_add_pPr()
+    p_bdr = p_pr.find(qn("w:pBdr"))
+    if p_bdr is None:
+        p_bdr = OxmlElement("w:pBdr")
+        p_pr.append(p_bdr)
+    edge = p_bdr.find(qn(f"w:{side}"))
+    if edge is None:
+        edge = OxmlElement(f"w:{side}")
+        p_bdr.append(edge)
+    edge.set(qn("w:val"), val)
+    edge.set(qn("w:sz"), str(max(2, min(48, int(sz)))))
+    edge.set(qn("w:space"), str(max(0, min(31, int(space)))))
+    edge.set(qn("w:color"), color_hex.lstrip("#").upper() or "444444")
+
+
+def _apply_docx_table_borders(
+    table,
+    border_color: str = "CBD5E1",
+    header_fill: str | None = "EEF2F6",
+) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    tbl_pr = table._tbl.tblPr
+    existing = tbl_pr.find(qn("w:tblBorders"))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{side}")
+        el.set(qn("w:val"), "single")
+        el.set(qn("w:sz"), "4")
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), border_color)
+        borders.append(el)
+    tbl_pr.append(borders)
+    if header_fill and table.rows:
+        for cell in table.rows[0].cells:
+            tc_pr = cell._tc.get_or_add_tcPr()
+            old_shd = tc_pr.find(qn("w:shd"))
+            if old_shd is not None:
+                tc_pr.remove(old_shd)
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), header_fill)
+            tc_pr.append(shd)
+
+
+def _html_align_attr(attrs: dict[str, str | None]):
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    raw = ""
+    style = attrs.get("style") or ""
+    m = _CSS_TEXT_ALIGN_RE.search(style)
+    if m:
+        raw = m.group(1).lower()
+    elif attrs.get("align"):
+        raw = str(attrs["align"]).strip().lower()
+    return {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+        "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+    }.get(raw)
 
 
 class _HtmlToWordParser:
@@ -1166,6 +1447,7 @@ class _HtmlToWordParser:
         self.base_dir = base_dir
         self._skip_depth = 0
         self._paragraph = None
+        self._pending_align = None
         self._list_stack: list[str] = []
         self._in_pre = False
         self._in_blockquote = False
@@ -1174,10 +1456,10 @@ class _HtmlToWordParser:
         self._underline = 0
         self._code = 0
         self._in_table = 0
-        self._table_rows: list[list[tuple[bool, str]]] = []
-        self._current_row: list[tuple[bool, str]] | None = None
+        self._table_rows: list[list[tuple[bool, list[tuple[str, int, int, int, int]]]]] = []
+        self._current_row: list[tuple[bool, list[tuple[str, int, int, int, int]]]] | None = None
         self._cell_is_header = False
-        self._cell_parts: list[str] | None = None
+        self._cell_runs: list[tuple[str, int, int, int, int]] | None = None
 
         outer = self
 
@@ -1206,14 +1488,18 @@ class _HtmlToWordParser:
 
     def _finish_paragraph(self) -> None:
         self._paragraph = None
+        self._pending_align = None
 
     def _ensure_paragraph(self, style: str | None = None):
         if self._paragraph is None:
             self._paragraph = self.document.add_paragraph(style=style) if style else self.document.add_paragraph()
+            if self._pending_align is not None:
+                self._paragraph.alignment = self._pending_align
             if self._in_blockquote:
                 from docx.shared import Inches
 
                 self._paragraph.paragraph_format.left_indent = Inches(0.35)
+                _set_paragraph_border(self._paragraph, side="left", color_hex="94A3B8", sz=12, space=6)
         return self._paragraph
 
     def _flush_table(self) -> None:
@@ -1228,12 +1514,26 @@ class _HtmlToWordParser:
         for r_idx, row in enumerate(rows):
             for c_idx in range(cols):
                 cell = table.cell(r_idx, c_idx)
-                is_header, text = row[c_idx] if c_idx < len(row) else (False, "")
+                is_header, runs = row[c_idx] if c_idx < len(row) else (False, [])
                 cell.text = ""
                 p = cell.paragraphs[0]
-                run = p.add_run(text.strip())
-                if is_header:
-                    run.bold = True
+                for seg_idx, (txt, b, it, u, cd) in enumerate(runs):
+                    if seg_idx == 0:
+                        txt = txt.lstrip()
+                    if seg_idx == len(runs) - 1:
+                        txt = txt.rstrip()
+                    if not txt:
+                        continue
+                    run = p.add_run(txt)
+                    if is_header or b:
+                        run.bold = True
+                    if it:
+                        run.italic = True
+                    if u:
+                        run.underline = True
+                    if cd:
+                        run.font.name = "Consolas"
+        _apply_docx_table_borders(table)
 
     def _add_image(self, src: str | None, alt: str | None) -> None:
         from docx.shared import Inches
@@ -1281,14 +1581,25 @@ class _HtmlToWordParser:
                 self._current_row = []
             elif tag in ("th", "td"):
                 self._cell_is_header = tag == "th"
-                self._cell_parts = []
-            elif tag == "br" and self._cell_parts is not None:
-                self._cell_parts.append("\n")
+                self._cell_runs = []
+            elif tag == "br" and self._cell_runs is not None:
+                self._cell_runs.append(("\n", 0, 0, 0, 0))
+            elif tag in ("strong", "b"):
+                self._bold += 1
+            elif tag in ("em", "i"):
+                self._italic += 1
+            elif tag == "u":
+                self._underline += 1
+            elif tag == "code":
+                self._code += 1
             return
         if tag in self._HEADING_TAGS:
             self._finish_paragraph()
             level = int(tag[1])
             self._paragraph = self.document.add_heading("", level=max(1, min(6, level)))
+            align = _html_align_attr(attrs)
+            if align is not None:
+                self._paragraph.alignment = align
         elif tag in ("ul", "ol"):
             self._finish_paragraph()
             self._list_stack.append("List Number" if tag == "ol" else "List Bullet")
@@ -1304,13 +1615,16 @@ class _HtmlToWordParser:
         elif tag == "blockquote":
             self._finish_paragraph()
             self._in_blockquote = True
+            self._pending_align = _html_align_attr(attrs)
         elif tag in self._BLOCK_TAGS:
             self._finish_paragraph()
+            self._pending_align = _html_align_attr(attrs)
         elif tag == "br":
             self._ensure_paragraph().add_run().add_break()
         elif tag == "hr":
             self._finish_paragraph()
-            self.document.add_paragraph("─" * 40)
+            hr_p = self.document.add_paragraph()
+            _set_paragraph_border(hr_p, side="bottom", color_hex="9CA3AF", sz=6, space=2)
         elif tag == "img":
             self._add_image(attrs.get("src"), attrs.get("alt"))
         elif tag in ("strong", "b"):
@@ -1334,13 +1648,21 @@ class _HtmlToWordParser:
                 self._flush_table()
             return
         if self._in_table > 0:
-            if tag in ("th", "td") and self._current_row is not None and self._cell_parts is not None:
-                self._current_row.append((self._cell_is_header, "".join(self._cell_parts)))
-                self._cell_parts = None
+            if tag in ("th", "td") and self._current_row is not None and self._cell_runs is not None:
+                self._current_row.append((self._cell_is_header, self._cell_runs))
+                self._cell_runs = None
             elif tag == "tr" and self._current_row is not None:
-                if any(txt.strip() for _hdr, txt in self._current_row):
+                if any("".join(t for t, *_ in runs).strip() for _hdr, runs in self._current_row):
                     self._table_rows.append(self._current_row)
                 self._current_row = None
+            elif tag in ("strong", "b"):
+                self._bold = max(0, self._bold - 1)
+            elif tag in ("em", "i"):
+                self._italic = max(0, self._italic - 1)
+            elif tag == "u":
+                self._underline = max(0, self._underline - 1)
+            elif tag == "code":
+                self._code = max(0, self._code - 1)
             return
         if tag in self._HEADING_TAGS or tag == "li":
             self._finish_paragraph()
@@ -1369,10 +1691,10 @@ class _HtmlToWordParser:
         if self._skip_depth > 0 or not data:
             return
         if self._in_table > 0:
-            if self._cell_parts is not None:
+            if self._cell_runs is not None:
                 collapsed = _WS_RUN_RE.sub(" ", data)
                 if collapsed:
-                    self._cell_parts.append(collapsed)
+                    self._cell_runs.append((collapsed, self._bold, self._italic, self._underline, self._code))
             return
         if self._in_pre:
             text = data
@@ -1512,16 +1834,20 @@ _MD_IMAGE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
 _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _MD_BULLET_RE = re.compile(r"^[-*+]\s+(.+)$")
 _MD_NUMBER_RE = re.compile(r"^\d+[.)]\s+(.+)$")
+_MD_HR_RE = re.compile(r"^(?:-\s*){3,}$|^(?:\*\s*){3,}$|^(?:_\s*){3,}$")
+_MD_QUOTE_RE = re.compile(r"^>\s?(.*)$")
 _MD_TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$|^\|(?:\s*:?-{3,}:?\s*\|)+$")
 
 
-def _split_md_table_row(line: str) -> list[str]:
+def _split_md_table_row(line: str, *, unescape_pipes: bool = True) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
+    if stripped.endswith("|") and not stripped.endswith("\\|"):
         stripped = stripped[:-1]
-    return [cell.replace(r"\|", "|").strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
+    if unescape_pipes:
+        return [cell.replace(r"\|", "|").strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
+    return [cell.strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
 
 
 def _parse_markdown_blocks(md_text: str) -> list[tuple]:
@@ -1577,6 +1903,19 @@ def _parse_markdown_blocks(md_text: str) -> list[tuple]:
             blocks.append(("list", False, items))
             continue
 
+        if _MD_HR_RE.match(stripped):
+            blocks.append(("hr",))
+            idx += 1
+            continue
+
+        if _MD_QUOTE_RE.match(stripped):
+            quote_lines: list[str] = []
+            while idx < total and (q_m := _MD_QUOTE_RE.match(lines[idx].strip())):
+                quote_lines.append(q_m.group(1))
+                idx += 1
+            blocks.append(("blockquote", " ".join(part for part in quote_lines if part).strip()))
+            continue
+
         if _MD_NUMBER_RE.match(stripped):
             items = []
             while idx < total and (num_m := _MD_NUMBER_RE.match(lines[idx].strip())):
@@ -1593,6 +1932,8 @@ def _parse_markdown_blocks(md_text: str) -> list[tuple]:
                 or cur.startswith("```")
                 or _MD_HEADING_RE.match(cur)
                 or _MD_IMAGE_RE.match(cur)
+                or _MD_HR_RE.match(cur)
+                or _MD_QUOTE_RE.match(cur)
                 or _MD_BULLET_RE.match(cur)
                 or _MD_NUMBER_RE.match(cur)
                 or ("|" in cur and idx + 1 < total and _MD_TABLE_SEP_RE.match(lines[idx + 1].strip()))
@@ -1638,6 +1979,10 @@ def _markdown_to_html_string(md_text: str, title: str = "Documento") -> str:
             parts.append(f"<h{level}>{_md_inline_to_html(text)}</h{level}>")
         elif kind == "paragraph":
             parts.append(f"<p>{_md_inline_to_html(block[1])}</p>")
+        elif kind == "hr":
+            parts.append("<hr>")
+        elif kind == "blockquote":
+            parts.append(f"<blockquote>{_md_inline_to_html(block[1])}</blockquote>")
         elif kind == "code":
             parts.append(f"<pre><code>{html_lib.escape(block[1])}</code></pre>")
         elif kind == "image":
@@ -1663,6 +2008,8 @@ def _markdown_to_html_string(md_text: str, title: str = "Documento") -> str:
         "body{font-family:sans-serif;font-size:11pt;line-height:1.5;color:#111;max-width:860px;margin:24px auto;padding:0 16px;}"
         "h1,h2,h3,h4{margin:12pt 0 6pt 0;}"
         "p{margin:0 0 8pt 0;}"
+        "hr{border:none;border-top:1px solid #cbd5e1;margin:12pt 0;}"
+        "blockquote{margin:8pt 0;padding:4pt 10pt;border-left:3px solid #94a3b8;color:#475569;}"
         "table{border-collapse:collapse;width:100%;margin:10pt 0;}"
         "th,td{border:1px solid #bbb;padding:5px 8px;text-align:left;vertical-align:top;}"
         "th{background:#f2f3f5;}"
@@ -2240,6 +2587,9 @@ def render_text_preview(source: Path) -> dict:
     }
 
 
+_EXCEL_PREVIEW_READONLY_BYTES = 2 * 1024 * 1024
+
+
 def render_excel_preview(source: Path, *, max_rows: int = 800, max_cols: int = 80) -> dict:
     """Render an .xlsx/.xlsm workbook as per-sheet HTML tables for the in-app tab viewer."""
     from openpyxl import load_workbook
@@ -2248,7 +2598,13 @@ def render_excel_preview(source: Path, *, max_rows: int = 800, max_cols: int = 8
     if source.suffix.lower() not in (".xlsx", ".xlsm"):
         raise ValueError("O visualizador interno suporta apenas planilhas .xlsx/.xlsm.")
 
-    workbook = load_workbook(source, data_only=True)
+    use_read_only = False
+    try:
+        use_read_only = source.stat().st_size >= _EXCEL_PREVIEW_READONLY_BYTES
+    except OSError:
+        use_read_only = False
+
+    workbook = load_workbook(source, data_only=True, read_only=use_read_only)
     sheets_out: list[dict] = []
     try:
         for ws in workbook.worksheets:
@@ -2271,7 +2627,8 @@ def render_excel_preview(source: Path, *, max_rows: int = 800, max_cols: int = 8
 
             skip_cells: set[tuple[int, int]] = set()
             span_map: dict[tuple[int, int], tuple[int, int]] = {}
-            for rng in ws.merged_cells.ranges:
+            merged_ranges = () if use_read_only else ws.merged_cells.ranges
+            for rng in merged_ranges:
                 if rng.min_row > max_rows or rng.min_col > max_cols:
                     continue
                 r1, c1 = rng.min_row, rng.min_col
@@ -2463,7 +2820,7 @@ def _append_md_inline_runs(paragraph, text: str) -> None:
 
 
 def markdown_to_word(source: Path, name: str) -> Path:
-    """Convert a Markdown (.md) file (headings, formatting, lists, tables, local images) to .docx."""
+    """Convert a Markdown (.md) file (headings, formatting, rules, quotes, lists, tables, images) to .docx."""
     from docx import Document
     from docx.shared import Inches
 
@@ -2480,6 +2837,14 @@ def markdown_to_word(source: Path, name: str) -> Path:
         elif kind == "paragraph":
             p = document.add_paragraph()
             _append_md_inline_runs(p, block[1])
+        elif kind == "hr":
+            hr_p = document.add_paragraph()
+            _set_paragraph_border(hr_p, side="bottom", color_hex="9CA3AF", sz=6, space=2)
+        elif kind == "blockquote":
+            qp = document.add_paragraph()
+            qp.paragraph_format.left_indent = Inches(0.35)
+            _set_paragraph_border(qp, side="left", color_hex="94A3B8", sz=12, space=6)
+            _append_md_inline_runs(qp, block[1])
         elif kind == "code":
             p = document.add_paragraph()
             run = p.add_run(block[1])
@@ -2498,7 +2863,14 @@ def markdown_to_word(source: Path, name: str) -> Path:
                 for r_idx, row in enumerate(rows):
                     for c_idx in range(cols):
                         val = row[c_idx].replace("<br>", "\n") if c_idx < len(row) else ""
-                        table.cell(r_idx, c_idx).text = val
+                        cell = table.cell(r_idx, c_idx)
+                        cell.text = ""
+                        cp = cell.paragraphs[0]
+                        _append_md_inline_runs(cp, val)
+                        if r_idx == 0:
+                            for r in cp.runs:
+                                r.bold = True
+                _apply_docx_table_borders(table)
         elif kind == "image":
             _k, alt, src = block
             img_path = (source.parent / unquote(src)).resolve()
@@ -2993,19 +3365,10 @@ def format_csv(
     return output
 
 
-def _split_md_table_row(line: str) -> list[str]:
-    stripped = line.strip()
-    if stripped.startswith("|"):
-        stripped = stripped[1:]
-    if stripped.endswith("|") and not stripped.endswith("\\|"):
-        stripped = stripped[:-1]
-    return [cell.strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
-
-
 def _format_md_table_block(block: list[str]) -> list[str]:
-    header = _split_md_table_row(block[0])
-    sep_cells = _split_md_table_row(block[1])
-    data_rows = [_split_md_table_row(line) for line in block[2:]]
+    header = _split_md_table_row(block[0], unescape_pipes=False)
+    sep_cells = _split_md_table_row(block[1], unescape_pipes=False)
+    data_rows = [_split_md_table_row(line, unescape_pipes=False) for line in block[2:]]
     num_cols = max(len(header), len(sep_cells), *(len(r) for r in data_rows), 1)
 
     aligns: list[str] = []
@@ -3122,10 +3485,12 @@ def format_markdown(
         out.append(cleaned)
         i += 1
 
-    while out and out[0] == "":
-        out.pop(0)
-    while out and out[-1] == "":
-        out.pop()
+    lo, hi = 0, len(out)
+    while lo < hi and out[lo] == "":
+        lo += 1
+    while hi > lo and out[hi - 1] == "":
+        hi -= 1
+    out = out[lo:hi]
     rendered = "\n".join(out) + ("\n" if out else "")
     with output_file(with_extension(name, ".md")) as (output, file):
         file.write(rendered.encode("utf-8"))
@@ -3151,10 +3516,12 @@ def format_txt(
             if line == "" and lines and lines[-1] == "":
                 continue
             lines.append(line)
-        while lines and lines[0] == "":
-            lines.pop(0)
-        while lines and lines[-1] == "":
-            lines.pop()
+        lo, hi = 0, len(lines)
+        while lo < hi and lines[lo] == "":
+            lo += 1
+        while hi > lo and lines[hi - 1] == "":
+            hi -= 1
+        lines = lines[lo:hi]
     else:
         lines = raw_lines
 
@@ -3192,6 +3559,463 @@ def _keep_word_spaces() -> None:
     Spans.restore = restore
 
 
+def _norm_match_text(text: str) -> str:
+    return _WS_RUN_RE.sub(" ", text.replace("\u00a0", " ")).strip().casefold()
+
+
+def _cell_clear_top_border(cell) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    tc_pr = cell._tc.get_or_add_tcPr()
+    tc_bdr = tc_pr.find(qn("w:tcBorders"))
+    if tc_bdr is None:
+        return
+    top = tc_bdr.find(qn("w:top"))
+    if top is not None:
+        top.set(qn("w:val"), "none")
+        top.set(qn("w:sz"), "0")
+    else:
+        el = OxmlElement("w:top")
+        el.set(qn("w:val"), "none")
+        el.set(qn("w:sz"), "0")
+        tc_bdr.append(el)
+
+
+def _cell_set_top_border(cell, color_hex: str, sz: int, val: str = "single") -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    tc_pr = cell._tc.get_or_add_tcPr()
+    tc_bdr = tc_pr.find(qn("w:tcBorders"))
+    if tc_bdr is None:
+        tc_bdr = OxmlElement("w:tcBorders")
+        tc_pr.append(tc_bdr)
+    top = tc_bdr.find(qn("w:top"))
+    if top is None:
+        top = OxmlElement("w:top")
+        tc_bdr.append(top)
+    top.set(qn("w:val"), val)
+    top.set(qn("w:sz"), str(max(2, min(48, int(sz)))))
+    top.set(qn("w:space"), "0")
+    top.set(qn("w:color"), color_hex.lstrip("#").upper() or "444444")
+
+
+def _cell_has_visible_top_border(cell) -> bool:
+    from docx.oxml.ns import qn
+
+    tc_pr = cell._tc.tcPr
+    if tc_pr is None:
+        return False
+    tc_bdr = tc_pr.find(qn("w:tcBorders"))
+    if tc_bdr is None:
+        return False
+    top = tc_bdr.find(qn("w:top"))
+    return top is not None and top.get(qn("w:val"), "none") != "none"
+
+
+def _append_inline_blank_after_label(paragraph, label_text: str, blank_width_pt: float) -> bool:
+    """Append visible underscore fill-in-the-blank characters right after a matching label in a paragraph."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.text.run import Run
+
+    full = paragraph.text
+    if full.count("_") >= 5:
+        return False
+    target_norm = _norm_match_text(label_text)
+    if not target_norm:
+        return False
+    # Measure width with regular underscores (renders crisply in Word, LibreOffice, Google Docs & EasyFiles viewer)
+    n_chars = max(6, min(48, int(round(blank_width_pt / 5.4))))
+    blank_str = "_" * n_chars
+
+    # Insert directly after the matching run when possible to preserve original label formatting
+    children = list(paragraph._p)
+    total_children = len(children)
+    for idx, child in enumerate(children):
+        if child.tag != qn("w:r"):
+            continue
+        r_obj = Run(child, paragraph)
+        r_txt = r_obj.text.strip()
+        if r_txt and _norm_match_text(r_txt) == target_norm:
+            if idx + 1 < total_children:
+                nxt = children[idx + 1]
+                if nxt.tag == qn("w:r") and "___" in Run(nxt, paragraph).text:
+                    return False
+            bl_r = OxmlElement("w:r")
+            # Keep same font size/color as label, but non-bold regular stroke so underscores look clean
+            orig_rpr = child.find(qn("w:rPr"))
+            if orig_rpr is not None and len(orig_rpr):
+                import copy
+
+                bl_pr = copy.deepcopy(orig_rpr)
+                for btag in ("w:b", "w:bCs", "w:i", "w:iCs", "w:u"):
+                    old = bl_pr.find(qn(btag))
+                    if old is not None:
+                        bl_pr.remove(old)
+                bl_r.append(bl_pr)
+            bl_t = OxmlElement("w:t")
+            bl_t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            bl_t.text = f" {blank_str}"
+            bl_r.append(bl_t)
+            child.addnext(bl_r)
+            return True
+    return False
+
+
+def _make_compact_rule_paragraph(anchor_el, doc, color_hex: str, sz: int, val: str, left_pt: float = 0.0, right_pt: float = 0.0, after: bool = False):
+    """Insert a ultra-compact empty paragraph carrying a crisp <w:pBdr> horizontal rule (no height bloat)."""
+    from docx.oxml import OxmlElement
+    from docx.shared import Pt
+    from docx.text.paragraph import Paragraph
+
+    rule_p_el = OxmlElement("w:p")
+    if after:
+        anchor_el.addnext(rule_p_el)
+    else:
+        anchor_el.addprevious(rule_p_el)
+    rule_p = Paragraph(rule_p_el, doc)
+    pf = rule_p.paragraph_format
+    pf.left_indent = Pt(round(max(0.0, left_pt), 1))
+    pf.right_indent = Pt(round(max(0.0, right_pt), 1))
+    pf.first_line_indent = Pt(0)
+    pf.space_before = Pt(0)
+    pf.space_after = Pt(0)
+    pf.line_spacing = Pt(1)
+    r = rule_p.add_run("")
+    r.font.size = Pt(1)
+    _set_paragraph_border(rule_p, side="bottom", color_hex=color_hex, sz=sz, val=val, space=0)
+    return rule_p
+
+
+def _enhance_pdf_docx(source: Path, docx_path: Path) -> None:
+    """Post-process pdf2docx output using PyMuPDF geometry to fix alignment, dividers, signature lines and blanks."""
+    import pymupdf
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    pages_meta: list[dict] = []
+    with pymupdf.open(str(source)) as pdf:
+        for page_idx, pdf_page in enumerate(pdf):
+            pw = float(pdf_page.rect.width)
+            ph = float(pdf_page.rect.height)
+            lines: list[dict] = []
+            span_items: list[dict] = []
+            for block in pdf_page.get_text("dict").get("blocks", ()):
+                if block.get("type") != 0:
+                    continue
+                for line in block.get("lines", ()):
+                    l_txt = "".join(s.get("text", "") for s in line.get("spans", ()))
+                    l_norm = _norm_match_text(l_txt)
+                    if not l_norm:
+                        continue
+                    lb = tuple(float(v) for v in line["bbox"])
+                    lines.append({
+                        "page": page_idx,
+                        "bbox": lb,
+                        "text": l_txt,
+                        "norm": l_norm,
+                        "used": False,
+                    })
+                    for s in line.get("spans", ()):
+                        st = s.get("text", "").strip()
+                        if st:
+                            sb = tuple(float(v) for v in s["bbox"])
+                            span_items.append({"bbox": sb, "text": st, "norm": _norm_match_text(st)})
+
+            # Real bordered tables (skip borderless stream groups)
+            table_rects: list[pymupdf.Rect] = []
+            try:
+                finder = pdf_page.find_tables()
+                for t in finder.tables:
+                    if t.row_count >= 2:
+                        table_rects.append(pymupdf.Rect(t.bbox))
+            except Exception:
+                pass
+
+            h_lines = _extract_pdf_horizontal_lines(pdf_page)
+            dividers: list[dict] = []
+            rules: list[dict] = []
+            blanks: list[dict] = []
+            for seg in h_lines:
+                # Check if strictly inside a real bordered grid table
+                inside_tbl = any(
+                    tr.x0 - 2.0 <= seg["x0"] and seg["x1"] <= tr.x1 + 2.0 and tr.y0 - 2.0 <= seg["y"] <= tr.y1 + 2.0
+                    for tr in table_rects
+                )
+                matched_span = None
+                for sp in span_items:
+                    if _line_matches_blank_after(sp["bbox"], seg):
+                        if matched_span is None or abs(seg["x0"] - sp["bbox"][2]) < abs(seg["x0"] - matched_span["bbox"][2]):
+                            matched_span = sp
+                if matched_span is not None and seg["width"] < 0.72 * pw:
+                    blanks.append({**seg, "label": matched_span["text"], "label_norm": matched_span["norm"]})
+                    continue
+                if inside_tbl:
+                    continue
+                if seg["width"] >= 0.52 * pw:
+                    dividers.append(seg)
+                elif seg["width"] >= 45.0:
+                    rules.append(seg)
+
+            # Sort lines by top y for binary-search windowing + O(1) exact-match hash index
+            lines.sort(key=lambda ln: ln["bbox"][1])
+            line_ys = [ln["bbox"][1] for ln in lines]
+            exact_idx: dict[str, list[dict]] = {}
+            for ln in lines:
+                exact_idx.setdefault(ln["norm"], []).append(ln)
+
+            pages_meta.append({
+                "width": pw,
+                "height": ph,
+                "lines": lines,
+                "line_ys": line_ys,
+                "exact_idx": exact_idx,
+                "dividers": dividers,
+                "rules": rules,
+                "blanks": blanks,
+            })
+
+    if not pages_meta:
+        return
+
+    from bisect import bisect_left
+
+    doc = Document(str(docx_path))
+    sec = doc.sections[0]
+    sec_left = float(sec.left_margin.pt) if sec.left_margin else 45.0
+    sec_right = float(sec.right_margin.pt) if sec.right_margin else 45.0
+    sec_pw = float(sec.page_width.pt) if sec.page_width else pages_meta[0]["width"]
+
+    def _find_line_match(text_norm: str, start_page: int, min_y: float) -> dict | None:
+        if not text_norm:
+            return None
+        # O(1) amortized exact match via per-page hash table
+        for p_idx in range(start_page, len(pages_meta)):
+            y_floor = min_y - 6.0 if p_idx == start_page else -10.0
+            candidates = pages_meta[p_idx]["exact_idx"].get(text_norm)
+            if candidates:
+                for ln in candidates:
+                    if not ln["used"] and ln["bbox"][1] >= y_floor:
+                        return ln
+        # Binary-search window (bisect_left) for prefix/substring fallback on wrapped paragraphs
+        for p_idx in range(start_page, len(pages_meta)):
+            meta_p = pages_meta[p_idx]
+            y_floor = min_y - 6.0 if p_idx == start_page else -10.0
+            start_i = bisect_left(meta_p["line_ys"], y_floor)
+            for ln in meta_p["lines"][start_i:]:
+                if ln["used"]:
+                    continue
+                ln_n = ln["norm"]
+                if len(ln_n) >= 12 and text_norm.startswith(ln_n[: min(len(ln_n), 28)]):
+                    return ln
+                if text_norm in ln_n or ln_n in text_norm:
+                    if min(len(text_norm), len(ln_n)) >= max(3, int(0.6 * max(len(text_norm), len(ln_n)))):
+                        return ln
+        return None
+
+    # Map body elements sequentially to PDF page & vertical coordinates
+    cur_page = 0
+    cur_y = -10.0
+    body_items: list[dict] = []
+    for child in list(doc.element.body):
+        tag = child.tag
+        if tag == qn("w:p"):
+            p = Paragraph(child, doc)
+            raw_txt = p.text
+            is_tabbed = "\t" in raw_txt
+            match_key = _norm_match_text(raw_txt.split("\t", 1)[0]) if is_tabbed else _norm_match_text(raw_txt)
+            matched = _find_line_match(match_key, cur_page, cur_y) if match_key else None
+            if matched is not None:
+                matched["used"] = True
+                cur_page = matched["page"]
+                cur_y = matched["bbox"][1]
+                pw = pages_meta[cur_page]["width"]
+                x0, y0, x1, y1 = matched["bbox"]
+                # Extend y1 across wrapped continuation lines of the same multi-line paragraph
+                full_norm = _norm_match_text(raw_txt)
+                if not is_tabbed and len(full_norm) > len(matched["norm"]) + 4:
+                    for extra in pages_meta[cur_page]["lines"]:
+                        if extra["used"] or extra["bbox"][1] < y0 - 1.0:
+                            continue
+                        if extra["bbox"][1] - y1 > 24.0:
+                            break
+                        if len(extra["norm"]) >= 8 and extra["norm"][:20] in full_norm:
+                            extra["used"] = True
+                            y1 = max(y1, extra["bbox"][3])
+                            cur_y = max(cur_y, extra["bbox"][1])
+                # 1. Fix alignment relative to TRUE page center (pdf2docx uses asymmetric section margins!)
+                if not is_tabbed and len(full_norm) <= len(matched["norm"]) + 4:
+                    center_err = abs(((x0 + x1) / 2.0) - (pw / 2.0))
+                    if center_err <= 13.5 and x0 >= 0.14 * pw and (pw - x1) >= 0.14 * pw:
+                        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p.paragraph_format.left_indent = Pt(0)
+                        p.paragraph_format.right_indent = Pt(0)
+                        p.paragraph_format.first_line_indent = Pt(0)
+                    elif x0 >= 0.48 * pw and (pw - x1) <= 0.16 * pw:
+                        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                        p.paragraph_format.left_indent = Pt(0)
+                body_items.append({"kind": "p", "obj": p, "page": cur_page, "y0": y0, "y1": y1, "x0": x0, "x1": x1})
+            else:
+                body_items.append({"kind": "p", "obj": p, "page": cur_page, "y0": None, "y1": None, "x0": None, "x1": None})
+        elif tag == qn("w:tbl"):
+            tbl = Table(child, doc)
+            tbl_y0 = None
+            tbl_y1 = None
+            tbl_page = cur_page
+            for row in tbl.rows:
+                for cell in row.cells:
+                    for cp in cell.paragraphs:
+                        cnorm = _norm_match_text(cp.text)
+                        cm = _find_line_match(cnorm, cur_page, cur_y) if cnorm else None
+                        if cm is not None:
+                            cm["used"] = True
+                            tbl_page = cm["page"]
+                            cur_page = cm["page"]
+                            cur_y = max(cur_y, cm["bbox"][1])
+                            tbl_y0 = cm["bbox"][1] if tbl_y0 is None else min(tbl_y0, cm["bbox"][1])
+                            tbl_y1 = cm["bbox"][3] if tbl_y1 is None else max(tbl_y1, cm["bbox"][3])
+                            # Restore fill-in-the-blank lines inside borderless form tables (e.g. "CPF:", "Data nasc.:", "Nome:", "RG:")
+                            for bl in pages_meta[tbl_page]["blanks"]:
+                                if abs(bl["y"] - cm["bbox"][3]) <= 7.0 or (cm["bbox"][1] <= bl["y"] <= cm["bbox"][3] + 5.0):
+                                    if bl["label_norm"] in cnorm:
+                                        _append_inline_blank_after_label(cp, bl["label"], bl["width"])
+            body_items.append({"kind": "tbl", "obj": tbl, "page": tbl_page, "y0": tbl_y0, "y1": tbl_y1})
+
+    # 2. Restore fill-in-the-blank vector lines on top-level paragraphs too
+    for item in body_items:
+        if item["kind"] != "p":
+            continue
+        p = item["obj"]
+        pnorm = _norm_match_text(p.text)
+        if not pnorm:
+            continue
+        p_meta = pages_meta[item["page"]]
+        for bl in p_meta["blanks"]:
+            if bl["label_norm"] in pnorm:
+                _append_inline_blank_after_label(p, bl["label"], bl["width"])
+
+    inserted_rules = 0
+    # 3. Restore horizontal divider lines (<w:pBdr>) spanning true width without indent clipping
+    used_divider_targets: set[int] = set()
+    for p_idx, meta in enumerate(pages_meta):
+        page_items = [it for it in body_items if it["page"] == p_idx]
+        for dv in meta["dividers"]:
+            dy = dv["y"]
+            sz = max(4, min(36, int(round(dv["thickness"] * 8))))
+            bval = "dashed" if dv["dashed"] else "single"
+            dv_left = max(0.0, dv["x0"] - sec_left)
+            dv_right = max(0.0, (sec_pw - sec_right) - dv["x1"])
+
+            # Check if a table already has a matching horizontal border near this Y (e.g. booktabs or footer row)
+            attached_to_tbl = False
+            for it in page_items:
+                if it["kind"] == "tbl" and it["y0"] is not None and it["y1"] is not None:
+                    if it["y0"] - 8.0 <= dy <= it["y1"] + 6.0:
+                        tbl = it["obj"]
+                        for ri, row in enumerate(tbl.rows):
+                            r_txt = _norm_match_text(" ".join(c.text for c in row.cells))
+                            if any(_cell_has_visible_top_border(c) for c in row.cells):
+                                attached_to_tbl = True
+                                break
+                            if "página" in r_txt or "pagina" in r_txt or "page" in r_txt:
+                                if dy < it["y1"]:
+                                    for c in row.cells:
+                                        _cell_set_top_border(c, dv["color_hex"], sz, bval)
+                                    attached_to_tbl = True
+                                    break
+                        if attached_to_tbl:
+                            break
+            if attached_to_tbl:
+                continue
+
+            above = None
+            below = None
+            for idx_it, it in enumerate(page_items):
+                if it["y0"] is None or it["y1"] is None:
+                    continue
+                if it["y1"] <= dy + 4.0:
+                    above = (idx_it, it)
+                elif it["y0"] >= dy - 4.0 and below is None:
+                    below = (idx_it, it)
+
+            # Reuse an unused empty spacer paragraph strictly between above and below (preferred: zero height bloat!)
+            reused_spacer = False
+            if above and below:
+                for mid_idx in range(above[0] + 1, below[0]):
+                    mid = page_items[mid_idx]
+                    if mid["kind"] == "p" and not mid["obj"].text.strip() and id(mid["obj"]._p) not in used_divider_targets:
+                        mp = mid["obj"]
+                        mp.paragraph_format.left_indent = Pt(round(dv_left, 1))
+                        mp.paragraph_format.right_indent = Pt(round(dv_right, 1))
+                        mp.paragraph_format.first_line_indent = Pt(0)
+                        mp.paragraph_format.line_spacing = Pt(1)
+                        mp.paragraph_format.space_before = Pt(0)
+                        mp.paragraph_format.space_after = Pt(0)
+                        _set_paragraph_border(mp, side="bottom", color_hex=dv["color_hex"], sz=sz, val=bval, space=0)
+                        used_divider_targets.add(id(mp._p))
+                        reused_spacer = True
+                        break
+            if reused_spacer:
+                continue
+
+            # Otherwise insert a compact full-width rule paragraph right after `above` (or before `below`)
+            # so indented text paragraphs NEVER clip the horizontal divider width!
+            if above and (not below or abs(dy - above[1]["y1"]) <= abs(below[1]["y0"] - dy)):
+                anchor = above[1]["obj"]._p if above[1]["kind"] == "p" else above[1]["obj"]._tbl
+                _make_compact_rule_paragraph(anchor, doc, dv["color_hex"], sz, bval, dv_left, dv_right, after=True)
+                inserted_rules += 1
+            elif below:
+                anchor = below[1]["obj"]._p if below[1]["kind"] == "p" else below[1]["obj"]._tbl
+                _make_compact_rule_paragraph(anchor, doc, dv["color_hex"], sz, bval, dv_left, dv_right, after=False)
+                inserted_rules += 1
+
+        # 4. Restore centered signature / narrow horizontal rules (preventing bogus full-width table borders)
+        for rl in meta["rules"]:
+            ry = rl["y"]
+            rx0, rx1 = rl["x0"], rl["x1"]
+            sz = max(4, min(36, int(round(rl["thickness"] * 8))))
+            bval = "dashed" if rl["dashed"] else "single"
+            left_in = max(0.0, rx0 - sec_left)
+            right_in = max(0.0, (sec_pw - sec_right) - rx1)
+
+            def _insert_rule_before(anchor_el) -> None:
+                nonlocal inserted_rules
+                _make_compact_rule_paragraph(anchor_el, doc, rl["color_hex"], sz, bval, left_in, right_in, after=False)
+                inserted_rules += 1
+
+            handled = False
+            for it in page_items:
+                if it["kind"] == "p" and it["y0"] is not None:
+                    if 0 <= it["y0"] - ry <= 28.0 and it["x0"] <= rx1 and it["x1"] >= rx0:
+                        _insert_rule_before(it["obj"]._p)
+                        handled = True
+                        break
+            if not handled:
+                for it in page_items:
+                    if it["kind"] == "tbl" and it["y0"] is not None:
+                        if it["y0"] - 28.0 <= ry <= it["y1"]:
+                            tbl = it["obj"]
+                            row0 = tbl.rows[0]
+                            r0_txt = _norm_match_text(" ".join(c.text for c in row0.cells))
+                            if "assinatura" in r0_txt or "signature" in r0_txt or any(_cell_has_visible_top_border(c) for c in row0.cells):
+                                for c in row0.cells:
+                                    _cell_clear_top_border(c)
+                                _insert_rule_before(tbl._tbl)
+                                break
+
+    if inserted_rules > 0 and sec.bottom_margin and sec.bottom_margin.pt > 10.0:
+        sec.bottom_margin = Pt(max(10.0, sec.bottom_margin.pt - min(8.0, inserted_rules * 2.0)))
+
+    doc.save(str(docx_path))
+
+
 def pdf_to_word(source: Path, name: str) -> Path:
     from pdf2docx import Converter
 
@@ -3204,6 +4028,10 @@ def pdf_to_word(source: Path, name: str) -> Path:
             converter.convert(str(converted))
         finally:
             converter.close()
+        try:
+            _enhance_pdf_docx(source, converted)
+        except Exception:
+            pass
         with converted.open("rb") as source_file, output_file(name) as (output, target):
             shutil.copyfileobj(source_file, target)
     return output
@@ -3935,48 +4763,65 @@ def word_to_txt(source: Path, name: str) -> Path:
 
 
 def word_to_powerpoint(source: Path, name: str) -> Path:
-    """Convert a .docx document into a .pptx presentation (headings start new slides)."""
+    """Convert a .docx document into a .pptx presentation (headings start new slides, keeping tables & images)."""
     from docx import Document
+    from docx.oxml.ns import qn
+    from docx.table import Table
     from pptx import Presentation
     from pptx.util import Inches, Pt
 
     if source.suffix.lower() != ".docx":
         raise ValueError("selecione um arquivo .docx")
     doc = Document(str(source))
-    slides_data: list[tuple[str, list[str]]] = []
-    cur_title = source.stem
-    cur_lines: list[str] = []
+    slides_data: list[dict] = []
+    cur_slide: dict = {"title": source.stem, "bullets": [], "tables": [], "images": []}
 
-    for p in doc.paragraphs:
-        text = p.text.strip()
-        if not text:
+    def _push_slide() -> None:
+        if cur_slide["bullets"] or cur_slide["tables"] or cur_slide["images"] or slides_data or cur_slide["title"] != source.stem:
+            slides_data.append(cur_slide.copy())
+
+    for element in doc.iter_inner_content():
+        if isinstance(element, Table):
+            tbl = [[cell.text.replace("\n", " ").strip() for cell in row.cells] for row in element.rows]
+            if tbl and any(any(c for c in r) for r in tbl):
+                cur_slide["tables"].append(tbl)
             continue
-        style_name = (p.style.name or "").lower() if p.style else ""
-        if style_name.startswith("heading") or style_name == "title":
-            if cur_lines:
-                slides_data.append((cur_title, cur_lines))
-                cur_lines = []
-            elif slides_data or cur_title != source.stem:
-                slides_data.append((cur_title, []))
-            cur_title = text
-        else:
-            cur_lines.append(text)
-    if cur_lines or not slides_data:
-        slides_data.append((cur_title, cur_lines))
+        text = element.text.strip()
+        style_name = (element.style.name or "").lower() if element.style else ""
+        if text and (style_name.startswith("heading") or style_name == "title" or style_name.startswith("título")):
+            if cur_slide["bullets"] or cur_slide["tables"] or cur_slide["images"] or slides_data or cur_slide["title"] != source.stem:
+                _push_slide()
+                cur_slide = {"title": text, "bullets": [], "tables": [], "images": []}
+            else:
+                cur_slide["title"] = text
+        elif text:
+            cur_slide["bullets"].append(text)
+        # Preserve embedded images in paragraphs
+        for blip in element._p.iter(qn("a:blip")):
+            rid = blip.get(qn("r:embed")) or blip.get(qn("r:link"))
+            part = doc.part.related_parts.get(rid) if rid else None
+            if part is not None:
+                cur_slide["images"].append(part.blob)
+
+    if cur_slide["bullets"] or cur_slide["tables"] or cur_slide["images"] or not slides_data:
+        slides_data.append(cur_slide)
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
-    for title_text, bullets in slides_data:
+    for sdata in slides_data:
         slide = prs.slides.add_slide(blank)
-        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.0))
+        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.5), Inches(11.7), Inches(0.95))
         tp = tbox.text_frame.paragraphs[0]
-        tp.text = title_text
+        tp.text = sdata["title"]
         tp.font.size = Pt(28)
         tp.font.bold = True
+        y_cursor = 1.65
+        bullets = sdata["bullets"]
         if bullets:
-            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(1.8), Inches(11.7), Inches(5.0))
+            b_height = 2.6 if (sdata["tables"] or sdata["images"]) else 5.0
+            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(y_cursor), Inches(11.7), Inches(b_height))
             tf = bbox.text_frame
             tf.word_wrap = True
             for idx, line in enumerate(bullets[:18]):
@@ -3984,6 +4829,27 @@ def word_to_powerpoint(source: Path, name: str) -> Path:
                 p.text = f"• {line}" if len(bullets) > 1 else line
                 p.font.size = Pt(16)
                 p.space_after = Pt(6)
+            y_cursor += min(b_height, 0.42 * min(len(bullets), 18) + 0.35)
+        for tbl in sdata["tables"][:1]:
+            cols = max(len(r) for r in tbl)
+            rows_n = min(len(tbl), 10)
+            shape_h = min(3.4, max(1.0, 0.42 * rows_n))
+            tshape = slide.shapes.add_table(rows_n, cols, Inches(0.8), Inches(min(y_cursor, 4.1)), Inches(11.7), Inches(shape_h))
+            for ri in range(rows_n):
+                for ci in range(cols):
+                    cell = tshape.table.cell(ri, ci)
+                    cell.text = tbl[ri][ci] if ci < len(tbl[ri]) else ""
+                    for cp in cell.text_frame.paragraphs:
+                        for cr in cp.runs:
+                            cr.font.size = Pt(12)
+                            if ri == 0:
+                                cr.font.bold = True
+            y_cursor += shape_h + 0.25
+        for img_bytes in sdata["images"][:1]:
+            try:
+                slide.shapes.add_picture(io.BytesIO(img_bytes), Inches(0.8), Inches(min(y_cursor, 4.0)), height=Inches(2.8))
+            except Exception:
+                pass
 
     with output_file(with_extension(name, ".pptx")) as (output, file):
         prs.save(file)
@@ -4091,7 +4957,11 @@ def powerpoint_to_word(source: Path, name: str) -> Path:
             t = doc.add_table(rows=len(tbl), cols=col_n)
             for ri, row in enumerate(tbl):
                 for ci in range(col_n):
-                    t.cell(ri, ci).text = row[ci] if ci < len(row) else ""
+                    cell = t.cell(ri, ci)
+                    cell.text = row[ci] if ci < len(row) else ""
+                    if ri == 0 and cell.paragraphs and cell.paragraphs[0].runs:
+                        cell.paragraphs[0].runs[0].bold = True
+            _apply_docx_table_borders(t)
         if s["notes"]:
             p = doc.add_paragraph()
             run = p.add_run(f"Notas: {s['notes']}")
@@ -4254,48 +5124,62 @@ def markdown_to_txt(source: Path, name: str) -> Path:
 
 
 def markdown_to_powerpoint(source: Path, name: str) -> Path:
-    """Convert a Markdown (.md) file into a .pptx deck (each #/## heading starts a slide)."""
+    """Convert a Markdown (.md) file into a .pptx deck (each #/## heading starts a slide, keeping tables)."""
     from pptx import Presentation
     from pptx.util import Inches, Pt
 
     text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
-    slides_data: list[tuple[str, list[str]]] = []
-    cur_title = source.stem
-    cur_lines: list[str] = []
-    in_fence = False
-    for raw in text.split("\n"):
-        if _FMT_MD_FENCE_RE.match(raw):
-            in_fence = not in_fence
+    slides_data: list[dict] = []
+    cur_slide: dict = {"title": source.stem, "bullets": [], "tables": [], "quotes": [], "code": []}
+
+    def _strip_inline(s: str) -> str:
+        s = _CONV_MD_STRIP_LINK_RE.sub(r"\1", s)
+        s = _CONV_MD_STRIP_EMPH_RE.sub(r"\2", s)
+        return s.strip()
+
+    for block in _parse_markdown_blocks(text):
+        kind = block[0]
+        if kind == "heading" and block[1] <= 2:
+            if cur_slide["bullets"] or cur_slide["tables"] or cur_slide["quotes"] or cur_slide["code"] or slides_data or cur_slide["title"] != source.stem:
+                slides_data.append(cur_slide)
+                cur_slide = {"title": _strip_inline(block[2]), "bullets": [], "tables": [], "quotes": [], "code": []}
+            else:
+                cur_slide["title"] = _strip_inline(block[2])
+        elif kind == "heading":
+            cur_slide["bullets"].append(_strip_inline(block[2]))
+        elif kind == "hr":
             continue
-        line = raw.strip()
-        if not line:
-            continue
-        if not in_fence and re.match(r"^#{1,2}\s+", line):
-            if cur_lines or slides_data or cur_title != source.stem:
-                slides_data.append((cur_title, cur_lines))
-            cur_title = re.sub(r"^#{1,2}\s+", "", line).strip()
-            cur_lines = []
-        else:
-            cleaned = re.sub(r"^[-*+]\s+", "", line)
-            cleaned = _CONV_MD_STRIP_LINK_RE.sub(r"\1", cleaned)
-            cleaned = _CONV_MD_STRIP_EMPH_RE.sub(r"\2", cleaned)
-            cur_lines.append(cleaned)
-    if cur_lines or not slides_data:
-        slides_data.append((cur_title, cur_lines))
+        elif kind == "paragraph":
+            cur_slide["bullets"].append(_strip_inline(block[1]))
+        elif kind == "blockquote":
+            if block[1].strip():
+                cur_slide["quotes"].append(_strip_inline(block[1]))
+        elif kind == "list":
+            for item in block[2]:
+                cur_slide["bullets"].append(_strip_inline(item))
+        elif kind == "table" and block[1]:
+            cur_slide["tables"].append([[_strip_inline(c) for c in r] for r in block[1]])
+        elif kind == "code" and block[1].strip():
+            cur_slide["code"].append(block[1])
+    if cur_slide["bullets"] or cur_slide["tables"] or cur_slide["quotes"] or cur_slide["code"] or not slides_data:
+        slides_data.append(cur_slide)
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
-    for title_text, bullets in slides_data:
+    for sdata in slides_data:
         slide = prs.slides.add_slide(blank)
-        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.0))
+        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.5), Inches(11.7), Inches(0.95))
         tp = tbox.text_frame.paragraphs[0]
-        tp.text = title_text
+        tp.text = sdata["title"]
         tp.font.size = Pt(28)
         tp.font.bold = True
+        y_cursor = 1.65
+        bullets = sdata["bullets"]
         if bullets:
-            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(1.8), Inches(11.7), Inches(5.0))
+            b_h = 2.4 if (sdata["tables"] or sdata["code"]) else 4.2
+            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(y_cursor), Inches(11.7), Inches(b_h))
             tf = bbox.text_frame
             tf.word_wrap = True
             for idx, item in enumerate(bullets[:18]):
@@ -4303,6 +5187,37 @@ def markdown_to_powerpoint(source: Path, name: str) -> Path:
                 p.text = f"• {item}" if len(bullets) > 1 else item
                 p.font.size = Pt(16)
                 p.space_after = Pt(6)
+            y_cursor += min(b_h, 0.40 * min(len(bullets), 18) + 0.3)
+        for q_text in sdata["quotes"][:2]:
+            qb = slide.shapes.add_textbox(Inches(1.1), Inches(min(y_cursor, 5.6)), Inches(11.0), Inches(0.75))
+            qp = qb.text_frame.paragraphs[0]
+            qb.text_frame.word_wrap = True
+            qp.text = f'“{q_text}”'
+            qp.font.italic = True
+            qp.font.size = Pt(15)
+            y_cursor += 0.65
+        for tbl in sdata["tables"][:1]:
+            cols = max(len(r) for r in tbl)
+            rows_n = min(len(tbl), 10)
+            shape_h = min(2.8, max(0.9, 0.40 * rows_n))
+            tshape = slide.shapes.add_table(rows_n, cols, Inches(0.8), Inches(min(y_cursor, 4.3)), Inches(11.7), Inches(shape_h))
+            for ri in range(rows_n):
+                for ci in range(cols):
+                    cell = tshape.table.cell(ri, ci)
+                    cell.text = tbl[ri][ci] if ci < len(tbl[ri]) else ""
+                    for cp in cell.text_frame.paragraphs:
+                        for cr in cp.runs:
+                            cr.font.size = Pt(12)
+                            if ri == 0:
+                                cr.font.bold = True
+            y_cursor += shape_h + 0.2
+        for code_blk in sdata["code"][:1]:
+            cb = slide.shapes.add_textbox(Inches(0.8), Inches(min(y_cursor, 5.5)), Inches(11.7), Inches(1.4))
+            cb.text_frame.word_wrap = True
+            cp = cb.text_frame.paragraphs[0]
+            cp.text = code_blk
+            cp.font.name = "Consolas"
+            cp.font.size = Pt(12)
 
     with output_file(with_extension(name, ".pptx")) as (output, file):
         prs.save(file)
@@ -4318,7 +5233,15 @@ def html_to_markdown(source: Path, name: str) -> Path:
     raw = _read_text_file(source)
     parts: list[str] = []
     skip_tags = {"script", "style", "head", "noscript", "svg"}
-    state = {"skip": 0, "href": None, "in_pre": False, "in_table_row": False, "cells": []}
+    state: dict = {
+        "skip": 0,
+        "href": None,
+        "in_pre": False,
+        "in_table": False,
+        "rows": [],
+        "row": None,
+        "cell": None,
+    }
 
     class _MdParser(HTMLParser):
         def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -4329,6 +5252,22 @@ def html_to_markdown(source: Path, name: str) -> Path:
                 return
             if state["skip"]:
                 return
+            if t == "table":
+                state["in_table"] = True
+                state["rows"] = []
+                return
+            if state["in_table"]:
+                if t == "tr":
+                    state["row"] = []
+                elif t in ("td", "th"):
+                    state["cell"] = []
+                elif t == "br" and state["cell"] is not None:
+                    state["cell"].append(" ")
+                elif t in ("strong", "b") and state["cell"] is not None:
+                    state["cell"].append("**")
+                elif t in ("em", "i") and state["cell"] is not None:
+                    state["cell"].append("*")
+                return
             if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
                 parts.append(f"\n\n{'#' * int(t[1])} ")
             elif t in ("p", "div", "section", "article"):
@@ -4337,6 +5276,8 @@ def html_to_markdown(source: Path, name: str) -> Path:
                 parts.append("\n")
             elif t == "hr":
                 parts.append("\n\n---\n\n")
+            elif t in ("ul", "ol"):
+                parts.append("\n\n")
             elif t == "li":
                 parts.append("\n- ")
             elif t == "blockquote":
@@ -4358,11 +5299,6 @@ def html_to_markdown(source: Path, name: str) -> Path:
                 src = ad.get("src") or ""
                 if src:
                     parts.append(f"![{alt}]({src})")
-            elif t == "tr":
-                state["in_table_row"] = True
-                state["cells"] = []
-            elif t in ("td", "th") and state["in_table_row"]:
-                parts.append(" | ")
 
         def handle_endtag(self, tag: str) -> None:
             t = tag.lower()
@@ -4371,8 +5307,30 @@ def html_to_markdown(source: Path, name: str) -> Path:
                 return
             if state["skip"]:
                 return
-            if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div"):
-                parts.append("\n")
+            if t == "table" and state["in_table"]:
+                table_md = _markdown_table(state["rows"])
+                if table_md:
+                    parts.append(f"\n\n{table_md}\n\n")
+                state["in_table"] = False
+                state["rows"] = []
+                state["row"] = None
+                state["cell"] = None
+                return
+            if state["in_table"]:
+                if t in ("strong", "b") and state["cell"] is not None:
+                    state["cell"].append("**")
+                elif t in ("em", "i") and state["cell"] is not None:
+                    state["cell"].append("*")
+                elif t in ("td", "th") and state["row"] is not None and state["cell"] is not None:
+                    state["row"].append("".join(state["cell"]).strip())
+                    state["cell"] = None
+                elif t == "tr" and state["row"] is not None:
+                    if any(c.strip() for c in state["row"]):
+                        state["rows"].append(state["row"])
+                    state["row"] = None
+                return
+            if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "ul", "ol", "blockquote"):
+                parts.append("\n\n")
             elif t == "pre":
                 state["in_pre"] = False
                 parts.append("\n```\n\n")
@@ -4386,19 +5344,29 @@ def html_to_markdown(source: Path, name: str) -> Path:
                 href = state["href"] or ""
                 state["href"] = None
                 parts.append(f"]({href})" if href else "]")
-            elif t == "tr":
-                state["in_table_row"] = False
-                parts.append(" |\n")
 
         def handle_data(self, data: str) -> None:
             if state["skip"]:
+                return
+            if state["in_table"]:
+                if state["cell"] is not None:
+                    text = _CONV_HTML_WS_RE.sub(" ", data)
+                    if text:
+                        state["cell"].append(text)
                 return
             if state["in_pre"]:
                 parts.append(data)
             else:
                 text = _CONV_HTML_WS_RE.sub(" ", data)
-                if text.strip():
-                    parts.append(text.strip() if (parts and parts[-1].endswith(("\n", " "))) else text)
+                if not text:
+                    return
+                if not text.strip():
+                    if parts and not parts[-1].endswith(("\n", " ")):
+                        parts.append(" ")
+                    return
+                if parts and parts[-1].endswith(("\n", " ")):
+                    text = text.lstrip(" ")
+                parts.append(text)
 
     parser = _MdParser(convert_charrefs=True)
     parser.feed(raw)
