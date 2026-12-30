@@ -331,18 +331,17 @@ class OpenResultTests(unittest.TestCase):
 
     def test_session_history_records_generated_files_and_clears_on_quit(self):
         from catalog import OPERATIONS
+        from dataclasses import replace
 
-        api = webapp.WebApi()
-        window = Mock()
-        api.attach(window)
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory() as temp, patch.dict(webapp.os.environ, {"APPDATA": temp}):
+            api = webapp.WebApi()
+            window = Mock()
+            api.attach(window)
             root = Path(temp)
             out1 = root / "primeiro.pdf"
             out2 = root / "comparacao.html"
             out1.write_bytes(b"pdf")
             out2.write_text("<html>diff</html>", encoding="utf-8")
-
-            from dataclasses import replace
 
             op_pdf = replace(OPERATIONS["repair"], run=lambda paths, values: out1)
             op_cmp = replace(OPERATIONS["compare"], run=lambda paths, values: out2)
@@ -356,9 +355,18 @@ class OpenResultTests(unittest.TestCase):
                 api.open_history_item(str(out1))
                 startfile.assert_called_once_with(out1)
 
+            # History persists across quit() and new WebApi instances
             api.quit()
-            self.assertEqual(api.get_history(), [])
             window.destroy.assert_called_once()
+            self.assertEqual([item["name"] for item in api.get_history()], ["comparacao.html", "primeiro.pdf"])
+
+            restarted = webapp.WebApi()
+            self.assertEqual([item["name"] for item in restarted.get_history()], ["comparacao.html", "primeiro.pdf"])
+            # Explicit clear_history removes records only, leaving files intact on disk
+            restarted.clear_history()
+            self.assertEqual(restarted.get_history(), [])
+            self.assertTrue(out1.is_file())
+            self.assertTrue(out2.is_file())
 
     def test_job_progress_updates_during_office_operation(self):
         import conversions
@@ -813,7 +821,7 @@ class OpenResultTests(unittest.TestCase):
         list_start = js.index("async function openPipelineList(")
         list_end = js.index("function defaultStepValues(", list_start)
         self.assertNotIn("askPipelineDeleteConfirm", js[list_start:list_end])
-        self.assertIn('deleteBtn.classList.toggle("hidden", pipelineState.quickMode || !pipelineState.editingId)', js)
+        self.assertIn('deleteBtn.classList.toggle("hidden", !pipelineState.editingId)', js)
         self.assertIn("PIPELINE_MINI_FLOW_LIMIT", js)
         self.assertIn("buildPipelineMiniFlow", js)
         self.assertIn(".pipeline-mini-flow", css)
@@ -1426,6 +1434,18 @@ class OpenResultTests(unittest.TestCase):
             listing_txt = api.list_picker_dir(str(dir_a), "merge", False, [".txt"])
             self.assertEqual([f["name"] for f in listing_txt["files"]], ["notas.txt"])
 
+            # Wildcard custom_exts (used when opening processed folders) must list every file inside target folder
+            for wildcard in (["*"], [".*"], ["*.*"]):
+                listing_wc = api.list_picker_dir(str(dir_a), "__result__", False, wildcard)
+                self.assertEqual(sorted(f["name"] for f in listing_wc["files"]), ["notas.txt", "relatorio.pdf"])
+                self.assertEqual(Path(listing_wc["current"]).resolve(), dir_a.resolve())
+            pinfo_dir = api.path_info(str(dir_a))
+            self.assertTrue(pinfo_dir["exists"])
+            self.assertTrue(pinfo_dir["is_dir"])
+            p_payload = api._build_picker_payload({"op_id": "__result__", "initial_dir": str(dir_a), "auto_preview": True})
+            self.assertEqual(p_payload["initial_dir"], str(dir_a))
+            self.assertTrue(p_payload["auto_preview"])
+
             # Virtual picker IDs (viewer / png / pipeline) work cleanly with custom_exts
             listing_viewer = api.list_picker_dir(str(dir_a), "__viewer__", False, [".pdf", ".txt"])
             self.assertEqual(sorted(f["name"] for f in listing_viewer["files"]), ["notas.txt", "relatorio.pdf"])
@@ -1624,9 +1644,15 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("function minSignatureSize(", app_js)
         self.assertIn('Próximo arquivo (${fileIdx + 1}/${totalFiles})', app_js)
         self.assertIn('Concluir pipeline (${fileIdx + 1}/${totalFiles})', app_js)
-        self.assertIn("pipe_quick", app_js)
-        self.assertIn("quickMode", app_js)
+        self.assertIn('id="pipeline-use"', index_html)
+        self.assertIn('id="pipeline-unsaved-confirm"', index_html)
+        self.assertIn('id="pipeline-unsaved-cancel"', index_html)
+        self.assertIn('id="pipeline-unsaved-ok"', index_html)
+        self.assertIn("isPipelineDirty", app_js)
+        self.assertIn("askPipelineUnsavedConfirm", app_js)
         self.assertIn('id: "__quick__"', app_js)
+        hub_block = app_js[app_js.index("function openPipelineHub()"):app_js.index("function closePipelineDeleteConfirm()")]
+        self.assertNotIn("pipe_quick", hub_block)
         self.assertIn("def _disable_webview_zoom(", (webapp.BASE / "main" / "webapp.py").read_text(encoding="utf-8"))
         self.assertIn("IsZoomControlEnabled", (webapp.BASE / "main" / "webapp.py").read_text(encoding="utf-8"))
         self.assertIn("activeViewerZoomSpec", app_js)
@@ -1638,6 +1664,54 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn('id="view-eml-editor"', index_html)
         self.assertIn('id="eml-preview-frame"', index_html)
         self.assertIn('id="eml-editor-splitter"', index_html)
+        self.assertIn('id="organize-frame"', index_html)
+        self.assertIn('id="organize-split-mode"', index_html)
+        self.assertIn('id="settings-clear-history"', index_html)
+        self.assertIn('id="history-clear-confirm"', index_html)
+        self.assertIn("openProcessedInPicker", app_js)
+        hist_block = app_js[app_js.index("async function openHistory()"):app_js.index("function setProgressState(")]
+        self.assertIn("if (info && info.is_dir)", hist_block)
+        self.assertIn("await openOutputFile(item.path", hist_block)
+        self.assertIn("organize-mini-frame", app_js)
+        self.assertIn("ORGANIZE_VIEWER_OPS", app_js)
+        self.assertIn("initial_dir", picker_js)
+        self.assertIn("auto_preview", picker_js)
+        self.assertIn("function enhanceSelect(", app_js)
+        self.assertIn(".ef-select-menu", styles_css)
+        self.assertIn("scrollbar-color: #464B59 transparent;", styles_css)
+
+        # Updater extracts version from installer filename when GitHub tag is non-numeric (e.g. "update")
+        import io
+        import json
+        import app_updater
+
+        fake_payload = json.dumps({
+            "tag_name": "update",
+            "name": "EasyFiles",
+            "draft": False,
+            "prerelease": False,
+            "html_url": "https://github.com/MrArthurP/EasyFiles/releases/tag/update",
+            "assets": [{
+                "name": "EasyFiles-Setup-1.6.2.exe",
+                "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/update/EasyFiles-Setup-1.6.2.exe",
+            }],
+        }).encode("utf-8")
+
+        class _FakeResp(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        with patch.object(app_updater.urllib.request, "urlopen", return_value=_FakeResp(fake_payload)):
+            upd = app_updater.check_for_update("1.5.0")
+        self.assertTrue(upd["checked"])
+        self.assertTrue(upd["available"])
+        self.assertEqual(upd["latest_version"], "1.6.2")
+        self.assertEqual(upd["installer_name"], "EasyFiles-Setup-1.6.2.exe")
+        self.assertIn("frame.style.zoom = String(organizeState.zoom);", app_js)
+        self.assertIn("pptx_slides_preview", app_js)
+        self.assertIn("docx_sections_preview", app_js)
+        self.assertIn("xlsx_sheets_preview", app_js)
         self.assertIn("openEmlEditor", app_js)
         self.assertIn("applyEmlEditorZoom", app_js)
         self.assertIn("frame.style.zoom = String(emlEditorState.zoom);", app_js)
