@@ -20,6 +20,16 @@ INTERACTIVE_OPS: frozenset[str] = frozenset({
     "redact",
     "sign",
     "organize_pages",
+    "remove_pages",
+    "extract_pages",
+    "powerpoint_organize_slides",
+    "powerpoint_remove_slides",
+    "powerpoint_extract_slides",
+    "word_organize_sections",
+    "word_remove_sections",
+    "word_extract_sections",
+    "excel_remove_sheets",
+    "excel_extract_sheets",
     "word_redact",
     "excel_redact",
     "image_crop",
@@ -53,7 +63,9 @@ TYPE_LABELS: dict[str, str] = {
     "pdf_multi": "1+ PDFs",
     "pdf_pair": "2 PDFs",
     "docx": "Word (.docx)",
+    "docx_multi": "2+ Word (.docx)",
     "pptx": "PowerPoint (.pptx)",
+    "pptx_multi": "2+ PowerPoint (.pptx)",
     "xlsx": "Excel (.xlsx)",
     "xlsx_multi": "2+ Excel (.xlsx)",
     "xlsx_pair": "2 Excel (.xlsx)",
@@ -87,6 +99,8 @@ TYPE_LABELS: dict[str, str] = {
     "folder(ico)": "Pasta de ICOs",
     "folder(csv)": "Pasta de CSVs",
     "folder(xlsx)": "Pasta de Excel",
+    "folder(docx)": "Pasta de Word",
+    "folder(pptx)": "Pasta de PowerPoint",
 }
 
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp")
@@ -96,8 +110,10 @@ _EXTENSIONS_FOR_INPUT: dict[str, tuple[str, ...]] = {
     "pdf_multi": (".pdf",),
     "pdf_pair": (".pdf",),
     "docx": (".docx",),
+    "docx_multi": (".docx",),
     "word_doc": (".docx", ".doc"),
     "pptx": (".pptx",),
+    "pptx_multi": (".pptx",),
     "powerpoint_doc": (".pptx", ".ppt"),
     "xlsx": (".xlsx", ".xlsm"),
     "xlsx_multi": (".xlsx", ".xlsm"),
@@ -163,11 +179,21 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "word_to_powerpoint": ("docx", "pptx"),
     "word_redact": ("docx", "docx"),
     "word_strip_metadata": ("docx", "docx"),
+    "word_merge": ("docx_multi", "docx"),
+    "word_split": ("docx", "folder(docx)"),
+    "word_remove_sections": ("docx", "docx"),
+    "word_extract_sections": ("docx", "docx"),
+    "word_organize_sections": ("docx", "docx"),
     "word_tables": ("docx", "table_fmt"),
     "word_images": ("docx", "image_fmt"),
     "powerpoint_replace": ("pptx", "pptx"),
     "powerpoint_extract_text": ("pptx", "txt"),
     "powerpoint_remove_notes": ("pptx", "pptx"),
+    "powerpoint_merge": ("pptx_multi", "pptx"),
+    "powerpoint_split": ("pptx", "folder(pptx)"),
+    "powerpoint_remove_slides": ("pptx", "pptx"),
+    "powerpoint_extract_slides": ("pptx", "pptx"),
+    "powerpoint_organize_slides": ("pptx", "pptx"),
     "powerpoint_to_pdf": ("powerpoint_doc", "pdf"),
     "powerpoint_to_word": ("pptx", "docx"),
     "powerpoint_to_markdown": ("pptx", "md"),
@@ -285,9 +311,13 @@ def is_io_compatible(output_type: str, next_input_type: str) -> bool:
     """Return True when ``output_type`` can feed ``next_input_type``."""
     if output_type == next_input_type:
         return True
-    if output_type == "docx" and next_input_type == "word_doc":
+    if output_type == "docx" and next_input_type in ("word_doc", "docx_multi"):
         return True
-    if output_type == "pptx" and next_input_type == "powerpoint_doc":
+    if output_type == "folder(docx)" and next_input_type in ("docx_multi", "docx"):
+        return True
+    if output_type == "pptx" and next_input_type in ("powerpoint_doc", "pptx_multi"):
+        return True
+    if output_type == "folder(pptx)" and next_input_type in ("pptx_multi", "pptx"):
         return True
     if output_type == "xlsx" and next_input_type in ("excel_doc", "xlsx_multi"):
         return True
@@ -602,10 +632,15 @@ def execute_pipeline(
                 )
                 if save_to_downloads:
                     try:
-                        if op.id == "excel_merge" and len(current_paths) == 1:
+                        if op.id in ("excel_merge", "word_merge", "powerpoint_merge") and len(current_paths) == 1:
                             target_name = Path(step_values["name"]).name if str(step_values.get("name") or "").strip() else current_paths[0].name
-                            if not target_name.lower().endswith((".xlsx", ".xlsm")):
-                                target_name += current_paths[0].suffix or ".xlsx"
+                            expected_exts = {
+                                "excel_merge": (".xlsx", ".xlsm"),
+                                "word_merge": (".docx",),
+                                "powerpoint_merge": (".pptx",),
+                            }[op.id]
+                            if not target_name.lower().endswith(expected_exts):
+                                target_name += current_paths[0].suffix or expected_exts[0]
                             from downloads import output_file as _dl_output_file
                             with _dl_output_file(target_name) as (out_dest, handle):
                                 handle.write(current_paths[0].read_bytes())
@@ -628,7 +663,7 @@ def execute_pipeline(
                     step_dir = work_dir / f"seg_{uuid4().hex[:6]}_step_{idx + 1}"
                     step_dir.mkdir(parents=True, exist_ok=True)
                     try:
-                        if op.id == "excel_merge" and len(current_paths) == 1:
+                        if op.id in ("excel_merge", "word_merge", "powerpoint_merge") and len(current_paths) == 1:
                             copied = step_dir / current_paths[0].name
                             shutil.copy2(current_paths[0], copied)
                             result_path = copied
