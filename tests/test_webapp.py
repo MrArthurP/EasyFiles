@@ -924,7 +924,18 @@ class OpenResultTests(unittest.TestCase):
         iss_src = (_ROOT / "tools" / "easyfiles.iss").read_text(encoding="utf-8")
         self.assertIn("--tray", tray_src)
         self.assertIn("window.events.loaded", tray_src)
+        self.assertIn("SplashScreen", tray_src)
         self.assertIn("EasyFiles-Setup-", iss_src)
+
+        import splash
+
+        sp = splash.SplashScreen(logo_path=_ROOT / "assets" / "EF.png", version="1.6.3", enabled=False)
+        sp.start(10, "Iniciando…")
+        sp.update(150, "Pronto!")
+        self.assertEqual(sp._target_pct, 100.0)
+        sp.update(20, "Voltou?")
+        self.assertEqual(sp._target_pct, 100.0)  # monotonic progress clamp
+        sp.close(wait=True)
         self.assertIn('Parameters: "--show"', iss_src)
         self.assertIn("--tray", iss_src)
         self.assertIn("BrazilianPortuguese.isl", iss_src)
