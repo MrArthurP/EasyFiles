@@ -89,11 +89,16 @@ def check_for_update(current_version: str = APP_VERSION, *, timeout: float = 5.0
         return {**status, "checked": True}
 
     tag = str(payload.get("tag_name") or "").strip()
-    latest_version = tag.lstrip("vV")
+    release_name = str(payload.get("name") or "").strip()
     release_url = str(payload.get("html_url") or "").strip()
     if not release_url.startswith("https://"):
         release_url = RELEASES_PAGE_URL
     installer_url, installer_name = pick_installer_asset(payload.get("assets") or [])
+    latest_version = tag.lstrip("vV")
+    if parse_version(latest_version) == (0,):
+        ver_match = re.search(r"v?(\d+\.\d+(?:\.\d+)*)", f"{installer_name} {release_name}")
+        if ver_match:
+            latest_version = ver_match.group(1)
     available = bool(latest_version) and is_newer_version(latest_version, current_version)
     return {
         "available": available,

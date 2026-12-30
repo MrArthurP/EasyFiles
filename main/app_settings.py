@@ -221,3 +221,47 @@ def set_download_dir(folder: Path) -> None:
     data = _read_raw()
     data["downloads_dir"] = str(folder)
     _write(data)
+
+
+MAX_HISTORY_ITEMS = 200
+
+
+def history_path() -> Path:
+    base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    return base / "EasyFiles" / "history.json"
+
+
+def load_history() -> list[dict]:
+    """Load persisted generated-file history from APPDATA."""
+    try:
+        raw = json.loads(history_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    items: list[dict] = []
+    for item in raw[:MAX_HISTORY_ITEMS]:
+        if isinstance(item, dict) and str(item.get("path") or "").strip():
+            items.append(dict(item))
+    return items
+
+
+def save_history(items: list[dict]) -> None:
+    """Persist generated-file history in APPDATA."""
+    path = history_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = [dict(item) for item in items[:MAX_HISTORY_ITEMS] if isinstance(item, dict)]
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def clear_history() -> None:
+    """Delete persisted history records (never touches user files on disk)."""
+    path = history_path()
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
