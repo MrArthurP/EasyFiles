@@ -342,6 +342,20 @@
           <button id="viewer-remove" class="btn ghost btn-sm" type="button" disabled>Remover</button>
         </div>
       </div>
+      <div id="viewer-sign-editor" class="viewer-sign-editor" role="group" aria-label="Configurações da assinatura">
+        <div class="viewer-sig-seg" role="group" aria-label="Tipo de assinatura">
+          <button id="viewer-sig-src-text" class="viewer-sig-seg-btn active" type="button" data-source="Texto">Texto</button>
+          <button id="viewer-sig-src-png" class="viewer-sig-seg-btn" type="button" data-source="Imagem PNG">Imagem PNG</button>
+        </div>
+        <div id="viewer-sig-text-controls" class="viewer-sig-group">
+          <input id="viewer-sig-text" class="viewer-sig-text" type="text" placeholder="Nome na assinatura…" aria-label="Texto da assinatura" autocomplete="off">
+          <select id="viewer-sig-font" class="viewer-sig-font" aria-label="Fonte da assinatura"></select>
+        </div>
+        <div id="viewer-sig-png-controls" class="viewer-sig-group hidden">
+          <button id="viewer-sig-pick-png" class="btn ghost btn-sm" type="button">Escolher PNG</button>
+          <span id="viewer-sig-png-name" class="viewer-sig-png-name">Nenhum PNG selecionado</span>
+        </div>
+      </div>
       <div id="viewer-stage" class="viewer-stage">
         <div id="viewer-page" class="viewer-page">
           <img id="viewer-img" class="viewer-img" alt="Página do PDF" draggable="false">
@@ -673,6 +687,87 @@
       </div>
     </section>
 
+    <section id="view-eml-editor" class="view viewer-view hidden">
+      <div class="viewer-toolbar">
+        <div class="viewer-meta">
+          <span id="eml-editor-file-label" class="viewer-page-label">E-mail (.eml)</span>
+          <span id="eml-editor-body-status" class="eml-editor-badge hidden"></span>
+        </div>
+        <div class="viewer-meta">
+          <button id="eml-editor-preview-toggle" class="btn ghost btn-sm active" type="button" aria-pressed="true">Prévia</button>
+          <button id="eml-editor-reset" class="btn ghost btn-sm" type="button">Restaurar</button>
+          <div class="viewer-zoom" role="group" aria-label="Zoom da prévia">
+            <button id="eml-editor-zoom-out" class="icon-btn" type="button" aria-label="Diminuir zoom"></button>
+            <button id="eml-editor-zoom-reset" class="zoom-label" type="button" title="Restaurar 100%">100%</button>
+            <button id="eml-editor-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
+          </div>
+        </div>
+      </div>
+      <div id="eml-editor-workspace" class="eml-editor-workspace">
+        <div id="eml-editor-form-pane" class="eml-editor-pane eml-editor-form-pane">
+          <div class="eml-headers-grid">
+            <label class="eml-hdr-field">
+              <span class="eml-hdr-label">De</span>
+              <input id="eml-ed-from" type="text" placeholder="remetente@exemplo.com" autocomplete="off">
+            </label>
+            <label class="eml-hdr-field">
+              <span class="eml-hdr-label">Para</span>
+              <input id="eml-ed-to" type="text" placeholder="destinatario@exemplo.com" autocomplete="off">
+            </label>
+            <label class="eml-hdr-field">
+              <span class="eml-hdr-label">Cc</span>
+              <input id="eml-ed-cc" type="text" placeholder="copia@exemplo.com (opcional)" autocomplete="off">
+            </label>
+            <label class="eml-hdr-field">
+              <span class="eml-hdr-label">Cco</span>
+              <input id="eml-ed-bcc" type="text" placeholder="copia.oculta@exemplo.com (opcional)" autocomplete="off">
+            </label>
+            <label class="eml-hdr-field eml-hdr-date">
+              <span class="eml-hdr-label">Data</span>
+              <div class="eml-hdr-inline">
+                <input id="eml-ed-date" type="text" placeholder="Data da mensagem" autocomplete="off">
+                <button id="eml-ed-now" class="btn ghost btn-xs" type="button" title="Usar data e hora atuais">Agora</button>
+              </div>
+            </label>
+            <label class="eml-hdr-field eml-hdr-subject">
+              <span class="eml-hdr-label">Assunto</span>
+              <input id="eml-ed-subject" type="text" placeholder="Assunto do e-mail" autocomplete="off">
+            </label>
+          </div>
+          <div class="eml-body-wrap">
+            <div class="eml-body-head">
+              <label for="eml-ed-body">Corpo da mensagem (texto)</label>
+              <span id="eml-ed-count" class="eml-body-count">0 caracteres</span>
+            </div>
+            <textarea id="eml-ed-body" class="eml-editor-textarea" placeholder="Conteúdo do e-mail em texto…" spellcheck="true"></textarea>
+          </div>
+          <div id="eml-ed-attachments" class="eml-ed-attachments hidden">
+            <span class="eml-ed-att-title">Anexos preservados</span>
+            <div id="eml-ed-att-list" class="eml-ed-att-list"></div>
+          </div>
+        </div>
+        <div id="eml-editor-splitter" class="pipeline-splitter eml-editor-splitter" role="separator" aria-orientation="vertical" aria-label="Ajustar largura entre editor e prévia" tabindex="0"></div>
+        <div id="eml-editor-preview-pane" class="eml-editor-pane eml-editor-preview-pane">
+          <div class="eml-preview-head">Pré-visualização ao vivo</div>
+          <div class="compare-stage eml-preview-stage">
+            <iframe id="eml-preview-frame" class="compare-frame" title="Pré-visualização do e-mail" sandbox=""></iframe>
+          </div>
+        </div>
+      </div>
+      <p id="eml-editor-error" class="error" role="alert"></p>
+      <div class="viewer-footer eml-editor-footer">
+        <label class="eml-output-field">
+          <span>Salvar como</span>
+          <input id="eml-ed-name" type="text" placeholder="mensagem_editada.eml" autocomplete="off">
+        </label>
+        <div class="actions">
+          <button id="eml-editor-back" class="btn ghost" type="button">Voltar</button>
+          <button id="eml-editor-close" class="btn ghost" type="button">Fechar</button>
+          <button id="eml-editor-save" class="btn primary" type="button">Salvar e-mail</button>
+        </div>
+      </div>
+    </section>
+
     <section id="view-pdf-viewer" class="view viewer-view hidden">
       <div class="viewer-toolbar">
         <div class="viewer-nav">
@@ -738,13 +833,37 @@
 
     <section id="view-pipeline" class="view viewer-view hidden">
       <div id="pipeline-workspace" class="pipeline-workspace">
+        <aside id="pipeline-filter-popover" class="pipeline-pane pipeline-filter-popover" role="region" aria-label="Filtros das funções" aria-hidden="true">
+          <div class="pipeline-filter-pop-head">
+            <span id="pipeline-filter-pop-title" class="pipeline-filter-pop-title">Filtros</span>
+            <div class="pipeline-filter-pop-head-actions">
+              <button id="pipeline-filter-clear" class="btn ghost btn-xs" type="button">Limpar</button>
+              <button id="pipeline-filter-close" class="pipe-mini-btn" type="button" title="Fechar filtros" aria-label="Fechar filtros">×</button>
+            </div>
+          </div>
+          <label class="pipeline-filter-compat" for="pipeline-hide-invalid">
+            <input id="pipeline-hide-invalid" type="checkbox">
+            <span id="pipeline-hide-invalid-icon" class="fa" aria-hidden="true"></span>
+            <span id="pipeline-hide-invalid-label">Ocultar funções incompatíveis</span>
+          </label>
+          <div class="pipeline-filter-cols">
+            <div class="pipeline-filter-col">
+              <div id="pipeline-filter-cats-title" class="pipeline-filter-col-title">Tipos de funções</div>
+              <div id="pipeline-filter-cats" class="pipeline-filter-list"></div>
+            </div>
+            <div class="pipeline-filter-col">
+              <div id="pipeline-filter-files-title" class="pipeline-filter-col-title">Tipos de arquivos</div>
+              <div id="pipeline-filter-files" class="pipeline-filter-list"></div>
+            </div>
+          </div>
+        </aside>
+
+        <div id="pipeline-splitter-filters" class="pipeline-splitter pipeline-splitter-filters" role="separator" aria-orientation="vertical" aria-label="Ajustar largura de Filtros" tabindex="0"></div>
+
         <aside id="pipeline-palette-col" class="pipeline-pane pipeline-palette-col">
           <div class="pipeline-pane-head">
             <span id="pipeline-pane-title" class="pipeline-pane-title">Funções</span>
             <div class="pipeline-head-tools">
-              <button id="pipeline-hide-invalid" class="pipeline-hide-btn" type="button" title="Ocultar ou mostrar funções incompatíveis com o fluxo" aria-pressed="false">
-                <span id="pipeline-hide-invalid-icon" class="fa" aria-hidden="true"></span>
-              </button>
               <span id="pipeline-palette-count" class="pipeline-badge-muted">0</span>
             </div>
           </div>
@@ -752,7 +871,14 @@
             <input id="pipeline-search" class="pipeline-search" type="search" placeholder="Buscar função…" aria-label="Buscar função">
             <button id="pipeline-search-clear" class="pipeline-search-clear hidden" type="button" aria-label="Limpar busca">×</button>
           </div>
-          <div id="pipeline-filters" class="pipeline-filters" role="group" aria-label="Filtrar por categoria"></div>
+          <div id="pipeline-filters" class="pipeline-filters" role="group" aria-label="Filtrar funções">
+            <button id="pipeline-filter-btn" class="pipeline-filter-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="pipeline-filter-popover">
+              <span id="pipeline-filter-icon" class="fa" aria-hidden="true"></span>
+              <span id="pipeline-filter-label">Filtros</span>
+              <span id="pipeline-filter-badge" class="pipeline-filter-badge hidden">0</span>
+            </button>
+            <button id="pipeline-filter-reset" class="pipeline-filter-reset hidden" type="button" title="Limpar filtros">Limpar</button>
+          </div>
           <div id="pipeline-palette" class="pipeline-palette"></div>
         </aside>
 
@@ -832,11 +958,36 @@
       </div>
     </div>
 
+    <div id="pipeline-error-dialog" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="pipeline-err-title">
+      <div class="pipeline-confirm-dialog pipeline-err-dialog">
+        <div id="pipeline-err-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
+        <p id="pipeline-err-title" class="pipeline-confirm-title">Erro no pipeline</p>
+        <p id="pipeline-err-detail" class="pipeline-confirm-note"></p>
+        <p id="pipeline-err-question" class="pipeline-err-question"></p>
+        <div class="pipeline-confirm-actions pipeline-err-actions">
+          <button id="pipeline-err-cancel" class="btn ghost btn-sm" type="button">Encerrar</button>
+          <button id="pipeline-err-skip" class="btn ghost btn-sm hidden" type="button">Pular e continuar</button>
+          <button id="pipeline-err-repair" class="btn primary btn-sm hidden" type="button">Tentar reparar</button>
+        </div>
+      </div>
+    </div>
+
     <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
       <div class="drop-overlay-box">
         <span id="drop-overlay-icon" class="fa drop-overlay-icon"></span>
         <span id="drop-overlay-text" class="drop-overlay-text">Solte o arquivo aqui</span>
       </div>
+    </div>
+
+    <div class="win-resize-handles" aria-hidden="true">
+      <div class="win-resize win-resize-n" data-edge="n"></div>
+      <div class="win-resize win-resize-s" data-edge="s"></div>
+      <div class="win-resize win-resize-e" data-edge="e"></div>
+      <div class="win-resize win-resize-w" data-edge="w"></div>
+      <div class="win-resize win-resize-ne" data-edge="ne"></div>
+      <div class="win-resize win-resize-nw" data-edge="nw"></div>
+      <div class="win-resize win-resize-se" data-edge="se"></div>
+      <div class="win-resize win-resize-sw" data-edge="sw"></div>
     </div>
 
     <p id="hint" class="hint"></p>
