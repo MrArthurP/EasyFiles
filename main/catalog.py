@@ -17,6 +17,7 @@ if _EXCEL_DIR not in sys.path:
 
 import conversions
 import docx_operations
+import eml_operations
 import excel_operations
 import extraction
 import operations
@@ -68,7 +69,9 @@ XLSX_TYPES = ("Planilhas Excel (*.xlsx)", "Todos os arquivos (*.*)")
 HTML_TYPES = ("Páginas HTML (*.html;*.htm)", "Todos os arquivos (*.*)")
 CSV_TYPES = ("Arquivos CSV e TSV (*.csv;*.tsv)", "Todos os arquivos (*.*)")
 JSON_TYPES = ("Arquivos JSON (*.json)", "Todos os arquivos (*.*)")
+XML_TYPES = ("Arquivos XML (*.xml)", "Todos os arquivos (*.*)")
 TXT_TYPES = ("Arquivos de texto (*.txt)", "Todos os arquivos (*.*)")
+EML_TYPES = ("Emails (*.eml)", "Todos os arquivos (*.*)")
 REF_TYPES = ("Documentos com referências (*.pdf;*.docx;*.txt;*.md;*.markdown;*.html;*.htm)", "Todos os arquivos (*.*)")
 REF_TEXT_TYPES = ("Arquivos de texto e marcação (*.txt;*.md;*.markdown;*.html;*.htm)", "Todos os arquivos (*.*)")
 MD_TYPES = ("Arquivos Markdown (*.md;*.markdown)", "Todos os arquivos (*.*)")
@@ -228,6 +231,30 @@ def _page_numbers(paths: list[Path], values: dict[str, str]) -> Path:
 
 def _pdf_to_png(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.pdf_to_png(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_webp(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_webp(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_tiff(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_tiff(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_bmp(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_bmp(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_ico(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_ico(paths[0], _name(values["folder"]))
+
+
+def _pdf_to_html(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.pdf_to_html(
+        paths[0],
+        _name(values["name"]),
+        mode=values.get("mode") or conversions.PDF_HTML_MODES[0],
+    )
 
 
 def _images_to_pdf(paths: list[Path], values: dict[str, str]) -> Path:
@@ -582,8 +609,75 @@ def _json_to_excel(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.json_to_excel(paths[0], _name(values["name"]))
 
 
+def _single_conv(fn: Callable[[Path, str], Path]) -> Callable[[list[Path], dict[str, str]], Path]:
+    return lambda paths, values: fn(paths[0], _name(values["name"]))
+
+
 def _json_format(paths: list[Path], values: dict[str, str]) -> Path:
     return conversions.format_json(paths[0], _name(values["name"]), values.get("mode", "Formatar (indentado)"))
+
+
+def _xml_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_xml(paths[0], _name(values["name"]), values.get("mode", "Formatar (indentado)"))
+
+
+def _html_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_html(paths[0], _name(values["name"]), values.get("mode", "Formatar (indentado)"))
+
+
+def _csv_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_csv(
+        paths[0],
+        _name(values["name"]),
+        delimiter=values.get("delimiter", "Ponto e vírgula (;)"),
+        encoding_mode=values.get("encoding", "UTF-8"),
+        line_ending=values.get("line_ending", "CRLF (Windows)"),
+        quoting=values.get("quoting", "Mínimo"),
+    )
+
+
+def _markdown_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_markdown(
+        paths[0],
+        _name(values["name"]),
+        list_marker=values.get("list_marker", "Hífen (-)"),
+        align_tables=values.get("align_tables", "Sim"),
+    )
+
+
+def _txt_format(paths: list[Path], values: dict[str, str]) -> Path:
+    return conversions.format_txt(
+        paths[0],
+        _name(values["name"]),
+        line_ending=values.get("line_ending", "LF (Unix)"),
+        encoding_mode=values.get("encoding", "UTF-8"),
+        blank_lines=values.get("blank_lines", "Reduzir duplicadas"),
+    )
+
+
+def _eml_edit(paths: list[Path], values: dict[str, str]) -> Path:
+    return eml_operations.edit_eml(
+        paths[0],
+        _name(values["name"]),
+        from_addr=values.get("from"),
+        to_addr=values.get("to"),
+        cc_addr=values.get("cc"),
+        bcc_addr=values.get("bcc"),
+        subject=values.get("subject"),
+        date_text=values.get("date"),
+        body_text=values.get("body"),
+    )
+
+
+def _eml_convert(paths: list[Path], values: dict[str, str], target_format: str) -> Path:
+    fn = {
+        "html": eml_operations.eml_to_html,
+        "pdf": eml_operations.eml_to_pdf,
+        "txt": eml_operations.eml_to_txt,
+        "md": eml_operations.eml_to_markdown,
+        "docx": eml_operations.eml_to_word,
+    }[target_format]
+    return fn(paths[0], _name(values["name"]))
 
 
 def _image_compress(paths: list[Path], values: dict[str, str]) -> Path:
@@ -662,14 +756,14 @@ def _build_image_conversions() -> tuple[tuple[Operation, ...], tuple[Group, ...]
                 op_id,
                 f"{src_label} para {tgt.upper()}",
                 "file-pdf" if tgt == "pdf" else "file-image",
-                "multi",
+                "pdf" if tgt == "pdf" else "image",
                 Pick(False, file_types),
                 (Field("name", "Nome do arquivo em Downloads", "name", f"{{stem}}.{tgt}"),),
                 partial(_image_convert, target_format=tgt),
                 badge=tgt.upper(),
             ))
         subgroups.append(Group(
-            f"img_{src_id}", src_label, "file-image", tuple(op_ids), color="multi", badge=src_label,
+            f"img_{src_id}", src_label, "file-image", tuple(op_ids), color="image", badge=src_label,
         ))
     return tuple(ops), tuple(subgroups)
 
@@ -780,8 +874,33 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "comparacao.html"),), _compare,
     ),
     Operation(
-        "pdf_to_jpg", "PDF para JPG", "image", "pdf", Pick(False, PDF_TYPES),
-        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_jpg,
+        "pdf_to_jpg", "PDF para JPG", "file-image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_jpg, badge="JPG",
+    ),
+    Operation(
+        "pdf_to_webp", "PDF para WEBP", "file-image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_webp, badge="WEBP",
+    ),
+    Operation(
+        "pdf_to_tiff", "PDF para TIFF", "file-image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_tiff, badge="TIFF",
+    ),
+    Operation(
+        "pdf_to_bmp", "PDF para BMP", "file-image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_bmp, badge="BMP",
+    ),
+    Operation(
+        "pdf_to_ico", "PDF para ICO", "file-image", "pdf", Pick(False, PDF_TYPES),
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_ico, badge="ICO",
+    ),
+    Operation(
+        "pdf_to_html", "PDF para HTML", "code", "html", Pick(False, PDF_TYPES),
+        (
+            Field("mode", "Modo de conversão", "choice", conversions.PDF_HTML_MODES[0], conversions.PDF_HTML_MODES),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),
+        ),
+        _pdf_to_html,
+        badge="HTML",
     ),
     Operation(
         "pdf_to_powerpoint", "PDF para PowerPoint", "display", "pdf", Pick(False, PDF_TYPES),
@@ -885,25 +1004,25 @@ _OPERATION_LIST = (
         badge="XLSX",
     ),
     Operation(
-        "csv_to_json", "CSV para JSON", "code", "multi", Pick(False, CSV_TYPES),
+        "csv_to_json", "CSV para JSON", "code", "data", Pick(False, CSV_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.json"),),
         partial(_csv_convert, target_format="json"),
         badge="JSON",
     ),
     Operation(
-        "csv_to_markdown", "CSV para Markdown", "hashtag", "multi", Pick(False, CSV_TYPES),
+        "csv_to_markdown", "CSV para Markdown", "hashtag", "text", Pick(False, CSV_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),),
         partial(_csv_convert, target_format="md"),
         badge="MD",
     ),
     Operation(
-        "csv_to_html", "CSV para HTML", "code", "multi", Pick(False, CSV_TYPES),
+        "csv_to_html", "CSV para HTML", "code", "html", Pick(False, CSV_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),),
         partial(_csv_convert, target_format="html"),
         badge="HTML",
     ),
     Operation(
-        "csv_to_txt", "CSV para TXT", "file-lines", "multi", Pick(False, CSV_TYPES),
+        "csv_to_txt", "CSV para TXT", "file-lines", "text", Pick(False, CSV_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),),
         partial(_csv_convert, target_format="txt"),
         badge="TXT",
@@ -920,8 +1039,31 @@ _OPERATION_LIST = (
         _json_to_excel,
         badge="XLSX",
     ),
+    Operation("word_to_html", "Word para HTML", "code", "html", Pick(False, DOCX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _single_conv(conversions.word_to_html), badge="HTML"),
+    Operation("word_to_txt", "Word para TXT", "file-lines", "text", Pick(False, DOCX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),), _single_conv(conversions.word_to_txt), badge="TXT"),
+    Operation("word_to_powerpoint", "Word para PowerPoint", "file-powerpoint", "powerpoint", Pick(False, DOCX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pptx"),), _single_conv(conversions.word_to_powerpoint), badge="PPTX"),
+    Operation("powerpoint_to_html", "PowerPoint para HTML", "code", "html", Pick(False, PPTX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _single_conv(conversions.powerpoint_to_html), badge="HTML"),
+    Operation("powerpoint_to_markdown", "PowerPoint para Markdown", "hashtag", "text", Pick(False, PPTX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _single_conv(conversions.powerpoint_to_markdown), badge="MD"),
+    Operation("powerpoint_to_txt", "PowerPoint para TXT", "file-lines", "text", Pick(False, PPTX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),), _single_conv(conversions.powerpoint_to_txt), badge="TXT"),
+    Operation("powerpoint_to_word", "PowerPoint para Word", "file-word", "word", Pick(False, PPTX_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _single_conv(conversions.powerpoint_to_word), badge="DOCX"),
+    Operation("json_to_csv", "JSON para CSV", "table", "data", Pick(False, JSON_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.csv"),), _single_conv(conversions.json_to_csv), badge="CSV"),
+    Operation("json_to_xml", "JSON para XML", "file-code", "data", Pick(False, JSON_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.xml"),), _single_conv(conversions.json_to_xml), badge="XML"),
+    Operation("json_to_html", "JSON para HTML", "code", "html", Pick(False, JSON_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _single_conv(conversions.json_to_html), badge="HTML"),
+    Operation("json_to_markdown", "JSON para Markdown", "hashtag", "text", Pick(False, JSON_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _single_conv(conversions.json_to_markdown), badge="MD"),
+    Operation("json_to_pdf", "JSON para PDF", "file-pdf", "pdf", Pick(False, JSON_TYPES), (NAME_PDF,), _single_conv(conversions.json_to_pdf), badge="PDF"),
+    Operation("xml_to_json", "XML para JSON", "file-code", "data", Pick(False, XML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.json"),), _single_conv(conversions.xml_to_json), badge="JSON"),
+    Operation("xml_to_csv", "XML para CSV", "table", "data", Pick(False, XML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.csv"),), _single_conv(conversions.xml_to_csv), badge="CSV"),
+    Operation("xml_to_excel", "XML para Excel", "file-excel", "excel", Pick(False, XML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.xlsx"),), _single_conv(conversions.xml_to_excel), badge="XLSX"),
+    Operation("xml_to_html", "XML para HTML", "code", "html", Pick(False, XML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _single_conv(conversions.xml_to_html), badge="HTML"),
+    Operation("xml_to_txt", "XML para TXT", "file-lines", "text", Pick(False, XML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),), _single_conv(conversions.xml_to_txt), badge="TXT"),
+    Operation("xml_to_pdf", "XML para PDF", "file-pdf", "pdf", Pick(False, XML_TYPES), (NAME_PDF,), _single_conv(conversions.xml_to_pdf), badge="PDF"),
+    Operation("txt_to_html", "TXT para HTML", "code", "html", Pick(False, TXT_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _single_conv(conversions.txt_to_html), badge="HTML"),
+    Operation("markdown_to_txt", "Markdown para TXT", "file-lines", "text", Pick(False, MD_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),), _single_conv(conversions.markdown_to_txt), badge="TXT"),
+    Operation("markdown_to_powerpoint", "Markdown para PowerPoint", "file-powerpoint", "powerpoint", Pick(False, MD_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pptx"),), _single_conv(conversions.markdown_to_powerpoint), badge="PPTX"),
+    Operation("html_to_markdown", "HTML para Markdown", "hashtag", "text", Pick(False, HTML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _single_conv(conversions.html_to_markdown), badge="MD"),
+    Operation("html_to_txt", "HTML para TXT", "file-lines", "text", Pick(False, HTML_TYPES), (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),), _single_conv(conversions.html_to_txt), badge="TXT"),
     Operation(
-        "json_format", "Formatar JSON", "code", "multi", Pick(False, JSON_TYPES),
+        "json_format", "Formatar JSON", "code", "data", Pick(False, JSON_TYPES),
         (
             Field("mode", "Modo", "choice", "Formatar (indentado)", ("Formatar (indentado)", "Minificar (compacto)")),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.json"),
@@ -930,7 +1072,103 @@ _OPERATION_LIST = (
         badge="JSON",
     ),
     Operation(
-        "image_compress", "Comprimir imagens", "compress", "multi", Pick(True, IMAGE_TYPES),
+        "xml_format", "Formatar XML", "file-code", "data", Pick(False, XML_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Formatar (indentado)", ("Formatar (indentado)", "Minificar (compacto)")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.xml"),
+        ),
+        _xml_format,
+        badge="XML",
+    ),
+    Operation(
+        "html_format", "Formatar HTML", "code", "html", Pick(False, HTML_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Formatar (indentado)", ("Formatar (indentado)", "Minificar (compacto)")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.html"),
+        ),
+        _html_format,
+        badge="HTML",
+    ),
+    Operation(
+        "csv_format", "Formatar CSV", "table", "data", Pick(False, CSV_TYPES),
+        (
+            Field("delimiter", "Delimitador", "choice", "Ponto e vírgula (;)", ("Ponto e vírgula (;)", "Vírgula (,)", "Tab (\\t)", "Manter")),
+            Field("encoding", "Codificação", "choice", "UTF-8", ("UTF-8", "UTF-8 com BOM (Excel)", "Windows-1252")),
+            Field("line_ending", "Quebra de linha", "choice", "CRLF (Windows)", ("CRLF (Windows)", "LF (Unix)")),
+            Field("quoting", "Aspas", "choice", "Mínimo", ("Mínimo", "Todos os campos")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.csv"),
+        ),
+        _csv_format,
+        badge="CSV",
+    ),
+    Operation(
+        "markdown_format", "Formatar Markdown", "hashtag", "text", Pick(False, MD_TYPES),
+        (
+            Field("list_marker", "Marcador de lista", "choice", "Hífen (-)", ("Hífen (-)", "Asterisco (*)", "Manter")),
+            Field("align_tables", "Alinhar tabelas", "choice", "Sim", ("Sim", "Não")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.md"),
+        ),
+        _markdown_format,
+        badge="MD",
+    ),
+    Operation(
+        "txt_format", "Formatar TXT", "file-lines", "text", Pick(False, TXT_TYPES),
+        (
+            Field("blank_lines", "Linhas em branco", "choice", "Reduzir duplicadas", ("Reduzir duplicadas", "Remover todas", "Manter")),
+            Field("line_ending", "Quebra de linha", "choice", "LF (Unix)", ("LF (Unix)", "CRLF (Windows)")),
+            Field("encoding", "Codificação", "choice", "UTF-8", ("UTF-8", "UTF-8 com BOM (Excel)", "Windows-1252")),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_formatado.txt"),
+        ),
+        _txt_format,
+        badge="TXT",
+    ),
+    Operation(
+        "eml_edit", "Editar e-mail", "envelope", "email", Pick(False, EML_TYPES),
+        (
+            Field("from", "De (From)", "text", ""),
+            Field("to", "Para (To)", "text", ""),
+            Field("cc", "Cc", "text", ""),
+            Field("bcc", "Cco (Bcc)", "text", ""),
+            Field("subject", "Assunto", "text", ""),
+            Field("date", "Data", "text", ""),
+            Field("body", "Corpo (texto)", "text", ""),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_editado.eml"),
+        ),
+        _eml_edit,
+        badge="EML",
+    ),
+    Operation(
+        "eml_to_html", "EML para HTML", "code", "html", Pick(False, EML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),),
+        partial(_eml_convert, target_format="html"),
+        badge="HTML",
+    ),
+    Operation(
+        "eml_to_pdf", "EML para PDF", "file-pdf", "pdf", Pick(False, EML_TYPES),
+        (NAME_PDF,),
+        partial(_eml_convert, target_format="pdf"),
+        badge="PDF",
+    ),
+    Operation(
+        "eml_to_txt", "EML para TXT", "file-lines", "text", Pick(False, EML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.txt"),),
+        partial(_eml_convert, target_format="txt"),
+        badge="TXT",
+    ),
+    Operation(
+        "eml_to_markdown", "EML para Markdown", "hashtag", "text", Pick(False, EML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),),
+        partial(_eml_convert, target_format="md"),
+        badge="MD",
+    ),
+    Operation(
+        "eml_to_word", "EML para Word", "file-word", "word", Pick(False, EML_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),),
+        partial(_eml_convert, target_format="docx"),
+        badge="DOCX",
+    ),
+    Operation(
+        "image_compress", "Comprimir imagens", "compress", "image", Pick(True, IMAGE_TYPES),
         (
             Field("quality", "Qualidade (10 a 95)", "text", "75"),
             Field("max_width", "Largura máxima em px (opcional)", "text", ""),
@@ -939,7 +1177,7 @@ _OPERATION_LIST = (
         _image_compress,
     ),
     Operation(
-        "image_crop", "Cortar imagens", "crop-simple", "multi", Pick(True, IMAGE_TYPES),
+        "image_crop", "Cortar imagens", "crop-simple", "image", Pick(True, IMAGE_TYPES),
         (
             Field("margins", "Margens em % (esq, sup, dir, inf)", "text", "10, 10, 10, 10"),
             Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_cortado"),
@@ -947,7 +1185,7 @@ _OPERATION_LIST = (
         _image_crop,
     ),
     Operation(
-        "image_resize", "Redimensionar imagens", "magnifying-glass-plus", "multi", Pick(True, IMAGE_TYPES),
+        "image_resize", "Redimensionar imagens", "magnifying-glass-plus", "image", Pick(True, IMAGE_TYPES),
         (
             Field("aspect_ratio", "Proporção", "choice", conversions._IMAGE_ASPECT_RATIOS[0], conversions._IMAGE_ASPECT_RATIOS),
             Field("width", "Largura em px (opcional)", "text", ""),
@@ -958,7 +1196,7 @@ _OPERATION_LIST = (
         _image_resize,
     ),
     Operation(
-        "image_rotate", "Girar / Espelhar", "rotate-right", "multi", Pick(True, IMAGE_TYPES),
+        "image_rotate", "Girar / Espelhar", "rotate-right", "image", Pick(True, IMAGE_TYPES),
         (
             Field("transform", "Rotação", "choice", conversions._IMAGE_TRANSFORMS[0], conversions._IMAGE_TRANSFORMS),
             Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_girado"),
@@ -966,7 +1204,7 @@ _OPERATION_LIST = (
         _image_rotate,
     ),
     Operation(
-        "image_strip_metadata", "Remover metadados EXIF", "shield-halved", "multi", Pick(True, IMAGE_TYPES),
+        "image_strip_metadata", "Remover metadados EXIF", "shield-halved", "image", Pick(True, IMAGE_TYPES),
         (Field("name", "Nome do arquivo ou pasta em Downloads", "name", "{stem}_sem_exif"),),
         _image_strip_metadata,
     ),
@@ -983,27 +1221,27 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.pptx"),), _html_to_powerpoint,
     ),
     Operation(
-        "txt_to_pdf", "TXT para PDF", "file-pdf", "multi", Pick(False, TXT_TYPES),
+        "txt_to_pdf", "TXT para PDF", "file-pdf", "pdf", Pick(False, TXT_TYPES),
         (NAME_PDF,), _txt_to_pdf,
     ),
     Operation(
-        "txt_to_word", "TXT para Word", "file-word", "multi", Pick(False, TXT_TYPES),
+        "txt_to_word", "TXT para Word", "file-word", "word", Pick(False, TXT_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _txt_to_word,
     ),
     Operation(
-        "txt_to_markdown", "TXT para Markdown", "hashtag", "multi", Pick(False, TXT_TYPES),
+        "txt_to_markdown", "TXT para Markdown", "hashtag", "text", Pick(False, TXT_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.md"),), _txt_to_markdown,
     ),
     Operation(
-        "markdown_to_pdf", "Markdown para PDF", "file-pdf", "multi", Pick(False, MD_TYPES),
+        "markdown_to_pdf", "Markdown para PDF", "file-pdf", "pdf", Pick(False, MD_TYPES),
         (NAME_PDF,), _markdown_to_pdf,
     ),
     Operation(
-        "markdown_to_word", "Markdown para Word", "file-word", "multi", Pick(False, MD_TYPES),
+        "markdown_to_word", "Markdown para Word", "file-word", "word", Pick(False, MD_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.docx"),), _markdown_to_word,
     ),
     Operation(
-        "markdown_to_html", "Markdown para HTML", "code", "multi", Pick(False, MD_TYPES),
+        "markdown_to_html", "Markdown para HTML", "code", "html", Pick(False, MD_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}.html"),), _markdown_to_html,
     ),
     Operation(
@@ -1074,7 +1312,7 @@ _OPERATION_LIST = (
         (TABLE_FORMAT, TABLE_NAME), _powerpoint_tables,
     ),
     Operation(
-        "image_tables", "Extrair tabelas de imagem", "file-image", "multi", Pick(False, IMAGE_TYPES),
+        "image_tables", "Extrair tabelas de imagem", "file-image", "image", Pick(False, IMAGE_TYPES),
         (TABLE_FORMAT, TABLE_NAME), _image_tables,
     ),
     Operation(
@@ -1086,7 +1324,7 @@ _OPERATION_LIST = (
         (REF_FORMAT, REF_STYLE, REF_NAME), _extract_references,
     ),
     Operation(
-        "text_references", "Extrair referências de texto", "file-lines", "multi", Pick(False, REF_TEXT_TYPES),
+        "text_references", "Extrair referências de texto", "file-lines", "text", Pick(False, REF_TEXT_TYPES),
         (REF_FORMAT, REF_STYLE, REF_NAME), _extract_references,
     ),
     Operation(
@@ -1103,10 +1341,10 @@ _OPERATION_LIST = (
     ),
     Operation(
         "pdf_to_png", "PDF para PNG", "file-image", "pdf", Pick(False, PDF_TYPES),
-        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_png,
+        (Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_imagens"),), _pdf_to_png, badge="PNG",
     ),
     Operation(
-        "images_to_pdf", "Imagens para PDF", "file-pdf", "multi", Pick(True, IMAGE_TYPES),
+        "images_to_pdf", "Imagens para PDF", "file-pdf", "pdf", Pick(True, IMAGE_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "imagens.pdf"),), _images_to_pdf,
     ),
     Operation(
@@ -1171,7 +1409,7 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _powerpoint_extract_text,
     ),
     Operation(
-        "image_extract_text", "Extrair texto de imagem", "file-image", "multi", Pick(False, IMAGE_TYPES),
+        "image_extract_text", "Extrair texto de imagem", "file-image", "image", Pick(False, IMAGE_TYPES),
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_texto.txt"),), _image_extract_text,
     ),
     Operation(
@@ -1220,7 +1458,7 @@ CATEGORIES: tuple[Category, ...] = (
         Group(
             "opt_compress", "Comprimir", "compress", ("compress", "image_compress"),
             op_icons=(("compress", "file-pdf"), ("image_compress", "file-image")),
-            op_colors=(("compress", "pdf"), ("image_compress", "multi")),
+            op_colors=(("compress", "pdf"), ("image_compress", "image")),
         ),
         Group(
             "opt_repair", "Reparar", "screwdriver-wrench", ("repair",),
@@ -1237,17 +1475,17 @@ CATEGORIES: tuple[Category, ...] = (
         Group(
             "edit_rotate", "Girar / Espelhar", "rotate-right", ("rotate", "image_rotate"),
             op_icons=(("rotate", "file-pdf"), ("image_rotate", "file-image")),
-            op_colors=(("rotate", "pdf"), ("image_rotate", "multi")),
+            op_colors=(("rotate", "pdf"), ("image_rotate", "image")),
         ),
         Group(
             "edit_crop", "Recortar", "crop-simple", ("crop", "image_crop"),
             op_icons=(("crop", "file-pdf"), ("image_crop", "file-image")),
-            op_colors=(("crop", "pdf"), ("image_crop", "multi")),
+            op_colors=(("crop", "pdf"), ("image_crop", "image")),
         ),
         Group(
             "edit_resize", "Redimensionar", "magnifying-glass-plus", ("image_resize",),
             op_icons=(("image_resize", "file-image"),),
-            op_colors=(("image_resize", "multi"),),
+            op_colors=(("image_resize", "image"),),
         ),
         Group(
             "edit_replace", "Substituir texto", "pen-to-square", ("word_replace", "powerpoint_replace"),
@@ -1270,9 +1508,29 @@ CATEGORIES: tuple[Category, ...] = (
             ),
         ),
         Group(
-            "edit_format", "Formatar", "code", ("json_format",),
-            op_icons=(("json_format", "file-code"),),
-            op_colors=(("json_format", "multi"),),
+            "edit_format", "Formatar", "code",
+            ("json_format", "xml_format", "html_format", "csv_format", "markdown_format", "txt_format"),
+            op_icons=(
+                ("json_format", "file-code"),
+                ("xml_format", "file-code"),
+                ("html_format", "code"),
+                ("csv_format", "table"),
+                ("markdown_format", "hashtag"),
+                ("txt_format", "file-lines"),
+            ),
+            op_colors=(
+                ("json_format", "data"),
+                ("xml_format", "data"),
+                ("html_format", "html"),
+                ("csv_format", "data"),
+                ("markdown_format", "text"),
+                ("txt_format", "text"),
+            ),
+        ),
+        Group(
+            "edit_email", "E-mail", "envelope", ("eml_edit",),
+            op_icons=(("eml_edit", "envelope"),),
+            op_colors=(("eml_edit", "email"),),
         ),
     )),
     Category("security", "Segurança", "shield-halved", "gold", (
@@ -1311,7 +1569,7 @@ CATEGORIES: tuple[Category, ...] = (
             ),
             op_colors=(
                 ("word_strip_metadata", "word"),
-                ("image_strip_metadata", "multi"),
+                ("image_strip_metadata", "image"),
                 ("powerpoint_remove_notes", "powerpoint"),
             ),
         ),
@@ -1341,23 +1599,43 @@ CATEGORIES: tuple[Category, ...] = (
     )),
     Category("conversor", "Converter", "arrow-right-arrow-left", "fuchsia", (
         Group("conv_pdf", "PDF", "file-pdf", (
-            "pdf_to_png", "pdf_to_jpg", "pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown",
-        ), color="pdf"),
-        Group("conv_word", "Word", "file-word", ("word_to_pdf", "word_to_markdown"), color="word"),
-        Group("conv_powerpoint", "PowerPoint", "file-powerpoint", ("powerpoint_to_pdf",), color="powerpoint"),
+            "pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown", "pdf_to_html",
+        ), color="pdf", groups=(
+            Group("conv_pdf_images", "Imagens", "images", (
+                "pdf_to_png", "pdf_to_jpg", "pdf_to_webp", "pdf_to_tiff", "pdf_to_bmp", "pdf_to_ico",
+            ), color="image"),
+        )),
+        Group("conv_word", "Word", "file-word", (
+            "word_to_pdf", "word_to_powerpoint", "word_to_markdown", "word_to_html", "word_to_txt",
+        ), color="word"),
+        Group("conv_powerpoint", "PowerPoint", "file-powerpoint", (
+            "powerpoint_to_pdf", "powerpoint_to_word", "powerpoint_to_markdown", "powerpoint_to_html", "powerpoint_to_txt",
+        ), color="powerpoint"),
         Group("conv_excel", "Excel", "file-excel", (
             "excel_to_pdf", "excel_to_csv", "excel_to_json", "excel_to_markdown", "excel_to_html", "excel_to_txt",
         ), color="excel"),
-        Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="multi", groups=_IMAGE_SUBGROUPS),
+        Group("conv_images", "Imagens", "images", ("images_to_pdf",), color="image", groups=_IMAGE_SUBGROUPS),
         Group("conv_csv", "CSV", "table", (
             "csv_to_excel", "csv_to_json", "csv_to_markdown", "csv_to_html", "csv_to_txt", "csv_to_pdf",
-        ), color="excel"),
-        Group("conv_json", "JSON", "code", ("json_to_excel",), color="multi"),
-        Group("conv_txt", "TXT", "file-lines", ("txt_to_pdf", "txt_to_word", "txt_to_markdown"), color="multi"),
+        ), color="data"),
+        Group("conv_json", "JSON", "file-code", (
+            "json_to_excel", "json_to_csv", "json_to_xml", "json_to_html", "json_to_markdown", "json_to_pdf",
+        ), color="data"),
+        Group("conv_xml", "XML", "file-code", (
+            "xml_to_json", "xml_to_csv", "xml_to_excel", "xml_to_html", "xml_to_txt", "xml_to_pdf",
+        ), color="data"),
+        Group("conv_txt", "TXT", "file-lines", (
+            "txt_to_pdf", "txt_to_word", "txt_to_markdown", "txt_to_html",
+        ), color="text"),
         Group("conv_markdown", "Markdown", "hashtag", (
-            "markdown_to_pdf", "markdown_to_word", "markdown_to_html",
-        ), color="multi"),
-        Group("conv_html", "HTML", "code", ("html_to_pdf", "html_to_word", "html_to_powerpoint"), color="multi"),
+            "markdown_to_pdf", "markdown_to_word", "markdown_to_powerpoint", "markdown_to_html", "markdown_to_txt",
+        ), color="text"),
+        Group("conv_html", "HTML", "code", (
+            "html_to_pdf", "html_to_word", "html_to_powerpoint", "html_to_markdown", "html_to_txt",
+        ), color="html"),
+        Group("conv_eml", "E-mail (.eml)", "envelope", (
+            "eml_to_html", "eml_to_pdf", "eml_to_word", "eml_to_markdown", "eml_to_txt",
+        ), color="email"),
     )),
 )
 

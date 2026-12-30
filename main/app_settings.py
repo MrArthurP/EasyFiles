@@ -14,7 +14,7 @@ MAX_TEXT_SIZE = 16
 
 VIEWER_MODES = ("Apps locais", "EasyFiles", "Personalizado")
 CUSTOM_VIEWER_CHOICES = ("Apps locais", "EasyFiles")
-CUSTOM_VIEWER_TYPES = ("pdf", "docx", "pptx", "xlsx", "md", "html", "txt")
+CUSTOM_VIEWER_TYPES = ("pdf", "docx", "pptx", "xlsx", "md", "html", "eml", "txt")
 DEFAULT_VIEWER_MODE = "Apps locais"
 DEFAULT_CUSTOM_VIEWERS: dict[str, str] = {fmt: DEFAULT_VIEWER_MODE for fmt in CUSTOM_VIEWER_TYPES}
 
