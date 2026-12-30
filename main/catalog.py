@@ -281,6 +281,52 @@ def _word_strip_metadata(paths: list[Path], values: dict[str, str]) -> Path:
     return docx_operations.strip_metadata(paths[0], _name(values["name"]))
 
 
+def _word_merge(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.merge_documents(paths, _name(values["name"]))
+
+
+def _word_split(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.split_document(paths[0], _name(values["folder"]), values.get("split_mode", "Automático"))
+
+
+def _word_remove_sections(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.remove_sections(
+        paths[0], _name(values["name"]), values["pages"], values.get("split_mode", "Automático"),
+    )
+
+
+def _word_extract_sections(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.extract_sections(
+        paths[0], _name(values["name"]), values["pages"], values.get("split_mode", "Automático"),
+    )
+
+
+def _word_organize_sections(paths: list[Path], values: dict[str, str]) -> Path:
+    return docx_operations.organize_sections(
+        paths[0], _name(values["name"]), values["order"], values.get("split_mode", "Automático"),
+    )
+
+
+def _powerpoint_merge(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.merge_presentations(paths, _name(values["name"]))
+
+
+def _powerpoint_split(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.split_slides(paths[0], _name(values["folder"]), values.get("chunk_size", "1"))
+
+
+def _powerpoint_remove_slides(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.remove_slides(paths[0], _name(values["name"]), values["pages"])
+
+
+def _powerpoint_extract_slides(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.extract_slides(paths[0], _name(values["name"]), values["pages"])
+
+
+def _powerpoint_organize_slides(paths: list[Path], values: dict[str, str]) -> Path:
+    return pptx_operations.organize_slides(paths[0], _name(values["name"]), values["order"])
+
+
 def _word_redact(paths: list[Path], values: dict[str, str]) -> Path:
     mode = values.get("mode") or "Automático"
     terms_raw = values.get("terms")
@@ -786,6 +832,7 @@ _OPERATION_LIST = (
     Operation(
         "remove_pages", "Remover páginas", "trash-can", "pdf", Pick(False, PDF_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("pages", "Páginas a remover", "pages", help=PAGES_REQUIRED_HELP),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_paginas.pdf"),
         ),
@@ -794,6 +841,7 @@ _OPERATION_LIST = (
     Operation(
         "extract_pages", "Extrair páginas", "arrow-up-right-from-square", "pdf", Pick(False, PDF_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("pages", "Páginas a extrair", "pages", help=PAGES_REQUIRED_HELP),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_extraido.pdf"),
         ),
@@ -964,6 +1012,7 @@ _OPERATION_LIST = (
     Operation(
         "excel_remove_sheets", "Remover abas", "trash-can", "excel", Pick(False, XLSX_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("sheets", "Abas a remover", "text", "", help=excel_operations.SHEET_SELECTION_HELP),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_editado.xlsx"),
         ),
@@ -972,6 +1021,7 @@ _OPERATION_LIST = (
     Operation(
         "excel_extract_sheets", "Extrair abas", "arrow-up-right-from-square", "excel", Pick(False, XLSX_TYPES),
         (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
             Field("sheets", "Abas a extrair", "text", "", help=excel_operations.SHEET_SELECTION_HELP),
             Field("name", "Nome do arquivo em Downloads", "name", "{stem}_abas.xlsx"),
         ),
@@ -1396,6 +1446,87 @@ _OPERATION_LIST = (
         (Field("name", "Nome do arquivo em Downloads", "name", "{stem}_limpo.docx"),), _word_strip_metadata,
     ),
     Operation(
+        "word_merge", "Juntar Word", "file-word", "word", Pick(True, DOCX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "juntado.docx"),), _word_merge,
+    ),
+    Operation(
+        "word_split", "Dividir Word", "file-word", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("split_mode", "Dividir por", "choice", "Automático", docx_operations.WORD_SPLIT_MODES),
+            Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_partes"),
+        ),
+        _word_split,
+    ),
+    Operation(
+        "word_remove_sections", "Remover seções do Word", "file-word", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("split_mode", "Separar seções por", "choice", "Automático", docx_operations.WORD_SPLIT_MODES),
+            Field("pages", "Seções a remover", "pages", "", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_secoes.docx"),
+        ),
+        _word_remove_sections,
+    ),
+    Operation(
+        "word_extract_sections", "Extrair seções do Word", "file-word", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("split_mode", "Separar seções por", "choice", "Automático", docx_operations.WORD_SPLIT_MODES),
+            Field("pages", "Seções a extrair", "pages", "", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_extraido.docx"),
+        ),
+        _word_extract_sections,
+    ),
+    Operation(
+        "word_organize_sections", "Reordenar seções do Word", "file-word", "word", Pick(False, DOCX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("split_mode", "Separar seções por", "choice", "Automático", docx_operations.WORD_SPLIT_MODES),
+            Field("order", "Ordem das seções", "pages", "", help=ORDER_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_organizado.docx"),
+        ),
+        _word_organize_sections,
+    ),
+    Operation(
+        "powerpoint_merge", "Juntar PowerPoint", "file-powerpoint", "powerpoint", Pick(True, PPTX_TYPES),
+        (Field("name", "Nome do arquivo em Downloads", "name", "juntado.pptx"),), _powerpoint_merge,
+    ),
+    Operation(
+        "powerpoint_split", "Dividir PowerPoint", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
+        (
+            Field("chunk_size", "Slides por arquivo", "text", "1"),
+            Field("folder", "Nome da pasta em Downloads", "folder", "{stem}_slides"),
+        ),
+        _powerpoint_split,
+    ),
+    Operation(
+        "powerpoint_remove_slides", "Remover slides", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("pages", "Slides a remover", "pages", "", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_sem_slides.pptx"),
+        ),
+        _powerpoint_remove_slides,
+    ),
+    Operation(
+        "powerpoint_extract_slides", "Extrair slides", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("pages", "Slides a extrair", "pages", "", help=PAGES_REQUIRED_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_extraido.pptx"),
+        ),
+        _powerpoint_extract_slides,
+    ),
+    Operation(
+        "powerpoint_organize_slides", "Reordenar slides", "file-powerpoint", "powerpoint", Pick(False, PPTX_TYPES),
+        (
+            Field("mode", "Modo", "choice", "Automático", ("Automático", "Manual")),
+            Field("order", "Ordem dos slides", "pages", "", help=ORDER_HELP),
+            Field("name", "Nome do arquivo em Downloads", "name", "{stem}_organizado.pptx"),
+        ),
+        _powerpoint_organize_slides,
+    ),
+    Operation(
         "powerpoint_replace", "Substituir texto", "pen-to-square", "powerpoint", Pick(False, PPTX_TYPES),
         (
             Field("find", "Texto a procurar", "text"),
@@ -1429,29 +1560,29 @@ OPERATIONS: dict[str, Operation] = {operation.id: operation for operation in _OP
 CATEGORIES: tuple[Category, ...] = (
     Category("organize", "Organizar", "layer-group", "indigo", (
         Group(
-            "org_merge", "Juntar", "object-group", ("merge", "excel_merge"),
-            op_icons=(("merge", "file-pdf"), ("excel_merge", "file-excel")),
-            op_colors=(("merge", "pdf"), ("excel_merge", "excel")),
+            "org_merge", "Juntar", "object-group", ("merge", "word_merge", "powerpoint_merge", "excel_merge"),
+            op_icons=(("merge", "file-pdf"), ("word_merge", "file-word"), ("powerpoint_merge", "file-powerpoint"), ("excel_merge", "file-excel")),
+            op_colors=(("merge", "pdf"), ("word_merge", "word"), ("powerpoint_merge", "powerpoint"), ("excel_merge", "excel")),
         ),
         Group(
-            "org_split", "Dividir", "scissors", ("split", "excel_split"),
-            op_icons=(("split", "file-pdf"), ("excel_split", "file-excel")),
-            op_colors=(("split", "pdf"), ("excel_split", "excel")),
+            "org_split", "Dividir", "scissors", ("split", "word_split", "powerpoint_split", "excel_split"),
+            op_icons=(("split", "file-pdf"), ("word_split", "file-word"), ("powerpoint_split", "file-powerpoint"), ("excel_split", "file-excel")),
+            op_colors=(("split", "pdf"), ("word_split", "word"), ("powerpoint_split", "powerpoint"), ("excel_split", "excel")),
         ),
         Group(
-            "org_remove", "Remover", "trash-can", ("remove_pages", "excel_remove_sheets"),
-            op_icons=(("remove_pages", "file-pdf"), ("excel_remove_sheets", "file-excel")),
-            op_colors=(("remove_pages", "pdf"), ("excel_remove_sheets", "excel")),
+            "org_remove", "Remover", "trash-can", ("remove_pages", "word_remove_sections", "powerpoint_remove_slides", "excel_remove_sheets"),
+            op_icons=(("remove_pages", "file-pdf"), ("word_remove_sections", "file-word"), ("powerpoint_remove_slides", "file-powerpoint"), ("excel_remove_sheets", "file-excel")),
+            op_colors=(("remove_pages", "pdf"), ("word_remove_sections", "word"), ("powerpoint_remove_slides", "powerpoint"), ("excel_remove_sheets", "excel")),
         ),
         Group(
-            "org_extract", "Extrair páginas / abas", "arrow-up-right-from-square", ("extract_pages", "excel_extract_sheets"),
-            op_icons=(("extract_pages", "file-pdf"), ("excel_extract_sheets", "file-excel")),
-            op_colors=(("extract_pages", "pdf"), ("excel_extract_sheets", "excel")),
+            "org_extract", "Extrair páginas / slides / abas", "arrow-up-right-from-square", ("extract_pages", "word_extract_sections", "powerpoint_extract_slides", "excel_extract_sheets"),
+            op_icons=(("extract_pages", "file-pdf"), ("word_extract_sections", "file-word"), ("powerpoint_extract_slides", "file-powerpoint"), ("excel_extract_sheets", "file-excel")),
+            op_colors=(("extract_pages", "pdf"), ("word_extract_sections", "word"), ("powerpoint_extract_slides", "powerpoint"), ("excel_extract_sheets", "excel")),
         ),
         Group(
-            "org_reorder", "Reordenar", "sort", ("organize_pages",),
-            op_icons=(("organize_pages", "file-pdf"),),
-            op_colors=(("organize_pages", "pdf"),),
+            "org_reorder", "Reordenar", "sort", ("organize_pages", "word_organize_sections", "powerpoint_organize_slides"),
+            op_icons=(("organize_pages", "file-pdf"), ("word_organize_sections", "file-word"), ("powerpoint_organize_slides", "file-powerpoint")),
+            op_colors=(("organize_pages", "pdf"), ("word_organize_sections", "word"), ("powerpoint_organize_slides", "powerpoint")),
         ),
     )),
     Category("optimize", "Otimizar", "compress", "teal", (

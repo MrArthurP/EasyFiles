@@ -472,8 +472,8 @@ class WebApi:
         self._fit_event = threading.Event()
         self._holds = 0  # > 0 while a native dialog is open, so losing focus does not hide the window
         self._job: dict = {"state": "idle"}
-        self._history: list[dict] = []
-        self._viewed_paths: set[str] = set()
+        self._history: list[dict] = app_settings.load_history()
+        self._viewed_paths: set[str] = {str(item["path"]) for item in self._history if item.get("path")}
         self._on_quit = None
         self._hooked_hwnd = 0
         self._drop_bound = False
@@ -616,6 +616,8 @@ class WebApi:
             "color": cfg.get("color", "multi"),
             "single_select": bool(cfg.get("single_select", False)),
             "initial_paths": list(cfg.get("initial_paths") or []),
+            "initial_dir": str(cfg.get("initial_dir") or ""),
+            "auto_preview": bool(cfg.get("auto_preview", False)),
             "custom_exts": list(cfg["custom_exts"]) if isinstance(cfg.get("custom_exts"), list) else None,
             "places": self.get_picker_places(),
             "file_types": self.get_picker_file_types(),
@@ -979,8 +981,6 @@ class WebApi:
     def quit(self) -> None:
         self.quitting = True
         self._cleanup_pipeline_session()
-        with self._lock:
-            self._history.clear()
         if self._picker_window is not None:
             try:
                 self._picker_window.destroy()
@@ -1232,12 +1232,12 @@ class WebApi:
         """List subfolders and matching files inside ``path`` for the checkbox file explorer."""
         filter_label, op_exts = _parse_operation_extensions(operation_id)
         if custom_exts is not None:
-            allowed_exts = tuple(
-                e.lower() if e.startswith(".") else f".{e.lower()}"
-                for e in custom_exts
-                if str(e).strip()
+            raw_exts = [str(e).strip().lower() for e in custom_exts if str(e).strip()]
+            has_wildcard = any(e in ("*", ".*", "*.*") for e in raw_exts)
+            allowed_exts = () if has_wildcard else tuple(
+                e if e.startswith(".") else f".{e}" for e in raw_exts
             )
-            use_filter = not show_all and "*" not in allowed_exts
+            use_filter = not show_all and not has_wildcard and bool(allowed_exts)
         else:
             allowed_exts = op_exts
             use_filter = not show_all and bool(allowed_exts)
@@ -1531,6 +1531,23 @@ class WebApi:
                 })
             return {"page_count": document.page_count, "pages": pages}
 
+    def pptx_slides_preview(self, path: str) -> dict:
+        """Render per-slide HTML previews for the visual PowerPoint organizer."""
+        return pptx_viewer.render_pptx_slides(Path(path))
+
+    def docx_sections_preview(self, path: str, split_mode: str = "Automático") -> dict:
+        """Render per-section HTML previews for the visual Word organizer."""
+        return docx_viewer.render_docx_sections(Path(path), split_mode=split_mode or "Automático")
+
+    def xlsx_sheets_preview(self, path: str) -> dict:
+        """Render per-sheet HTML previews for the visual Excel tab selector."""
+        preview = conversions.render_excel_preview(Path(path), max_rows=100, max_cols=20)
+        sheets = [
+            {"index": i, "title": str(sh.get("title") or sh.get("name") or f"Aba {i}"), "html": sh.get("html", "")}
+            for i, sh in enumerate(preview.get("sheets") or [], start=1)
+        ]
+        return {"name": preview.get("name") or Path(path).name, "sheet_count": len(sheets), "sheets": sheets}
+
     def pdf_page_words(self, path: str, page_number: int) -> list[dict]:
         with operations._open_unlocked(Path(path)) as document:
             if not 1 <= page_number <= document.page_count:
@@ -1625,6 +1642,34 @@ class WebApi:
 
     def open_result(self) -> None:
         os.startfile(self._resolve_recorded_path(None, "Não há resultado disponível para abrir."))
+
+    def _append_history(self, entry: dict) -> None:
+        record = dict(entry)
+        record.setdefault("date", datetime.now().strftime("%d/%m/%Y"))
+        self._history.insert(0, record)
+        if len(self._history) > app_settings.MAX_HISTORY_ITEMS:
+            self._history = self._history[:app_settings.MAX_HISTORY_ITEMS]
+        app_settings.save_history(self._history)
+
+    def clear_history(self) -> list[dict]:
+        """Clear persisted history records without deleting any files from disk."""
+        with self._lock:
+            self._history.clear()
+        app_settings.clear_history()
+        return []
+
+    def path_info(self, target_path: str) -> dict:
+        """Return whether ``target_path`` exists and is a directory so the UI can open it in the picker."""
+        raw = str(target_path or "").strip()
+        if not raw:
+            return {"exists": False, "is_dir": False, "path": "", "parent": ""}
+        p = Path(raw).expanduser().resolve()
+        return {
+            "exists": p.exists(),
+            "is_dir": p.is_dir(),
+            "path": str(p),
+            "parent": str(p.parent),
+        }
 
     def get_history(self) -> list[dict]:
         with self._lock:
@@ -1795,7 +1840,7 @@ class WebApi:
         with self._lock:
             self._job = job
             if entry is not None:
-                self._history.insert(0, entry)
+                self._append_history(entry)
 
     def start_repair_and_retry(self, operation_id: str, paths: list[str], values: dict[str, str]) -> bool:
         """Repair any PDF input into a temp folder and retry the failed operation."""
@@ -2006,7 +2051,7 @@ class WebApi:
         with self._lock:
             self._job = job
             if entry is not None:
-                self._history.insert(0, entry)
+                self._append_history(entry)
 
     def start_pipeline(self, input_paths: list[str], steps: list[dict], output_name: str = "") -> bool:
         """Run a multi-step pipeline in a background thread; poll job_status() for progress."""
@@ -2047,7 +2092,7 @@ class WebApi:
         with self._lock:
             self._job = job
             if entry is not None:
-                self._history.insert(0, entry)
+                self._append_history(entry)
 
     def start_repair_and_retry_pipeline(
         self,
