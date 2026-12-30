@@ -4,6 +4,8 @@ Every function writes its result to the Downloads folder and returns the path cr
 Conversions to other file types (e.g. Word -> PDF) live in convert/conversions.py.
 """
 
+import copy
+import io
 import re
 import sys
 from pathlib import Path
@@ -26,7 +28,7 @@ for _folder in ("main", "pdf"):
 
 import anonymizer  # noqa: E402
 from downloads import output_file, with_extension  # noqa: E402
-from extraction import load_images, save_images, save_tables  # noqa: E402
+from extraction import find_manual_term_spans, load_images, save_images, save_tables  # noqa: E402
 from text_replace import replace_in_paragraph  # noqa: E402
 
 
@@ -224,25 +226,7 @@ def _mask_paragraph_nodes(nodes: list[tuple[object, int, int]], spans: list[tupl
 
 
 def _find_manual_term_spans(full_text: str, terms: list[str]) -> list[tuple[int, int, str]]:
-    spans: list[tuple[int, int, str]] = []
-    for term in terms:
-        if not term:
-            continue
-        matched = False
-        start = 0
-        while True:
-            idx = full_text.find(term, start)
-            if idx == -1:
-                break
-            spans.append((idx, idx + len(term), "manual"))
-            start = idx + len(term)
-            matched = True
-        if not matched:
-            ws_pattern = r"\s+".join(re.escape(part) for part in term.split() if part)
-            if ws_pattern:
-                for m in re.finditer(ws_pattern, full_text):
-                    spans.append((m.start(), m.end(), "manual"))
-    return anonymizer._merge_spans(spans)
+    return find_manual_term_spans(full_text, terms, merge_fn=anonymizer._merge_spans)
 
 
 def redact_docx(
@@ -399,39 +383,44 @@ def _split_elements_by_page_break(elements: list, *, include_rendered: bool = Fa
             groups.append(current)
             current = []
 
-        if include_rendered and any(True for _ in elem.iter(qn("w:lastRenderedPageBreak"))):
+        if include_rendered and next(elem.iter(qn("w:lastRenderedPageBreak")), None) is not None:
             # Split cleanly at each <w:lastRenderedPageBreak/> so Word's real pagination is preserved.
             pending_children = []
             seen_text = False
+            p_tag = qn("w:p")
+            ppr_tag = qn("w:pPr")
+            t_tag = qn("w:t")
+
+            def _make_split_para(children_slice: list):
+                new_p = OxmlElement("w:p") if elem.tag == p_tag else copy.deepcopy(elem)
+                if elem.tag == p_tag:
+                    if ppr is not None:
+                        new_p.append(copy.deepcopy(ppr))
+                else:
+                    for ch in list(new_p):
+                        if ch.tag != ppr_tag:
+                            new_p.remove(ch)
+                for pc in children_slice:
+                    new_p.append(copy.deepcopy(pc))
+                return new_p
+
             for child in list(elem):
-                if child.tag == qn("w:pPr"):
+                if child.tag == ppr_tag:
                     continue
-                has_lrpb = any(True for _ in child.iter(qn("w:lastRenderedPageBreak")))
+                has_lrpb = next(child.iter(qn("w:lastRenderedPageBreak")), None) is not None
                 if has_lrpb and (seen_text or current):
                     if pending_children:
-                        first_p = copy.deepcopy(elem)
-                        for ch in list(first_p):
-                            if ch.tag != qn("w:pPr"):
-                                first_p.remove(ch)
-                        for pc in pending_children:
-                            first_p.append(copy.deepcopy(pc))
-                        current.append(first_p)
+                        current.append(_make_split_para(pending_children))
                         pending_children = []
                     if current:
                         groups.append(current)
                         current = []
                     seen_text = False
                 pending_children.append(child)
-                if "".join(t.text or "" for t in child.iter(qn("w:t"))).strip():
+                if any((t.text or "").strip() for t in child.iter(t_tag)):
                     seen_text = True
             if pending_children:
-                tail_p = copy.deepcopy(elem)
-                for ch in list(tail_p):
-                    if ch.tag != qn("w:pPr"):
-                        tail_p.remove(ch)
-                for pc in pending_children:
-                    tail_p.append(copy.deepcopy(pc))
-                current.append(tail_p)
+                current.append(_make_split_para(pending_children))
             has_br = any(br.get(qn("w:type")) == "page" for br in elem.iter(qn("w:br")))
             has_sect = ppr is not None and ppr.find(qn("w:sectPr")) is not None
             if has_br or has_sect:
@@ -588,25 +577,27 @@ def merge_documents(sources: list[Path], output_name: str) -> Path:
             cloned = copy.deepcopy(elem)
             _remap_image_rels(base, other, cloned)
             if sect_pr is not None:
-                body.insert(body.index(sect_pr), cloned)
+                sect_pr.addprevious(cloned)
             else:
                 body.append(cloned)
     return _save(base, output_name)
 
 
 def split_document(source: Path, folder_name: str, split_mode: str = "Automático") -> Path:
-    """Split a .docx document into one file per section (page breaks or Heading 1)."""
-    import copy
+    """Split a .docx document into one file per section (reading source bytes only once)."""
     from downloads import output_directory
 
-    document = _open(source)
+    if source.suffix.lower() != ".docx":
+        raise ValueError("somente arquivos .docx são suportados (salve o .doc como .docx)")
+    raw_bytes = source.read_bytes()
+    document = Document(io.BytesIO(raw_bytes))
     sections = _docx_sections(document, split_mode)
     if not sections:
         raise ValueError("o documento está vazio")
     folder = output_directory(folder_name)
     width = max(2, len(str(len(sections))))
     for idx, elems in enumerate(sections, start=1):
-        part_doc = _open(source)
+        part_doc = Document(io.BytesIO(raw_bytes))
         _set_body_elements(part_doc, [copy.deepcopy(el) for el in elems])
         dest = folder / f"{source.stem}_parte_{idx:0{width}d}.docx"
         part_doc.save(dest)
