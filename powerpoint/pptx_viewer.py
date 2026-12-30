@@ -621,3 +621,79 @@ def render_pptx_preview(source: Path) -> dict:
         "name": source.name,
         "viewer_width": slide_w_px + 64,
     }
+
+
+def render_pptx_slides(source: Path) -> dict:
+    """Render each slide of a ``.pptx`` as standalone HTML for the interactive slide organizer."""
+    if source.suffix.lower() != ".pptx":
+        raise ValueError("O organizador visual suporta apenas apresentações .pptx.")
+
+    presentation = Presentation(source)
+    theme_colors = _extract_theme_colors(presentation)
+    emu_w = max(1, int(presentation.slide_width or 9144000))
+    emu_h = max(1, int(presentation.slide_height or 6858000))
+    raw_px_w = emu_w / 9525.0
+    slide_w_px = max(640, min(900, round(raw_px_w)))
+    slide_h_px = max(240, round(slide_w_px * (emu_h / emu_w)))
+    font_scale = (slide_w_px / raw_px_w) * (96.0 / 72.0)
+
+    slides_out: list[dict] = []
+    for index, slide in enumerate(presentation.slides, start=1):
+        bg_css, slide_dark = _slide_background_css(slide, theme_colors)
+        shapes_html = "".join(
+            _render_shape(
+                shape,
+                origin_x=0,
+                origin_y=0,
+                container_w=emu_w,
+                container_h=emu_h,
+                theme_colors=theme_colors,
+                font_scale=font_scale,
+                slide_dark=slide_dark,
+            )
+            for shape in slide.shapes
+        )
+        title_text = ""
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                candidate = shape.text_frame.text.strip().splitlines()
+                if candidate and candidate[0].strip():
+                    title_text = candidate[0].strip()[:60]
+                    break
+        doc_html = (
+            "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><style>"
+            "html,body{margin:0;padding:0;background:#16171C;overflow:auto;font:13px/1.4 'Segoe UI',Calibri,Arial,sans-serif;"
+            "scrollbar-width:thin;scrollbar-color:#3F4452 transparent;}"
+            "::-webkit-scrollbar{width:7px;height:7px;}"
+            "::-webkit-scrollbar-track{background:transparent;}"
+            "::-webkit-scrollbar-thumb{background:#3F4452;border-radius:999px;}"
+            "::-webkit-scrollbar-thumb:hover{background:#52586A;}"
+            ".ppt-stage{display:flex;justify-content:center;align-items:flex-start;padding:12px;min-height:100%;box-sizing:border-box;}"
+            ".ppt-slide{position:relative;overflow:hidden;box-shadow:0 8px 28px rgba(0,0,0,.5);border-radius:4px;background:#FFFFFF;flex:none;}"
+            ".ppt-shape{position:absolute;box-sizing:border-box;overflow:visible;transform-origin:center center;}"
+            ".ppt-tf{width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;}"
+            ".ppt-p{margin:0;word-wrap:break-word;overflow-wrap:anywhere;line-height:1.22;}"
+            ".ppt-bullet{flex:none;font-weight:600;}"
+            ".ppt-li-text{flex:1;min-width:0;}"
+            ".ppt-link{color:inherit;text-decoration:underline;}"
+            ".ppt-table{width:100%;height:100%;border-collapse:collapse;table-layout:fixed;}"
+            ".ppt-table td{padding:3px 5px;}"
+            "</style></head><body><div class='ppt-stage'>"
+            f'<article class="ppt-slide" style="width:{slide_w_px}px;height:{slide_h_px}px;{bg_css}">{shapes_html}</article>'
+            "</div></body></html>"
+        )
+        slides_out.append({
+            "index": index,
+            "title": title_text or f"Slide {index}",
+            "width": slide_w_px,
+            "height": slide_h_px,
+            "html": doc_html,
+        })
+
+    return {
+        "name": source.name,
+        "slide_count": len(slides_out),
+        "width": slide_w_px,
+        "height": slide_h_px,
+        "slides": slides_out,
+    }
