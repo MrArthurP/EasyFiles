@@ -1,5 +1,7 @@
 """Excel (.xlsx/.xlsm) manipulation operations: merge, split, remove/extract sheets, compare, redact, extract images."""
 
+from __future__ import annotations
+
 import difflib
 import io
 import json
@@ -9,9 +11,6 @@ from copy import copy
 from datetime import date, datetime, time
 from pathlib import Path
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.utils import get_column_letter
-
 _ROOT = Path(__file__).resolve().parent.parent
 for _folder in ("main", "pdf"):
     _dir = str(_ROOT / _folder)
@@ -20,7 +19,7 @@ for _folder in ("main", "pdf"):
 
 import anonymizer  # noqa: E402
 from downloads import output_directory, output_file, output_name, with_extension  # noqa: E402
-from extraction import load_images, save_images  # noqa: E402
+from extraction import find_manual_term_spans, load_images, save_images  # noqa: E402
 from page_ranges import parse_page_order  # noqa: E402
 
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\\/*?:\[\]]+")
@@ -55,7 +54,9 @@ SHEET_SELECTION_HELP = (
 )
 
 
-def _open(source: Path, *, data_only: bool = False) -> Workbook:
+def _open(source: Path, *, data_only: bool = False):
+    from openpyxl import load_workbook
+
     if source.suffix.lower() not in (".xlsx", ".xlsm"):
         raise ValueError("somente arquivos .xlsx/.xlsm são suportados")
     return load_workbook(source, data_only=data_only)
@@ -139,6 +140,8 @@ def merge_workbooks(sources: list[Path], name: str, mode: str = "Abas separadas"
     if mode not in EXCEL_MERGE_MODES:
         raise ValueError(f"modo inválido: {mode}")
 
+    from openpyxl import Workbook
+
     dest = Workbook()
     dest.remove(dest.active)
 
@@ -192,6 +195,8 @@ def split_workbook(source: Path, folder_name: str) -> Path:
     wb = _open(source)
     try:
         folder = output_directory(output_name(folder_name))
+        from openpyxl import Workbook
+
         for index, ws in enumerate(wb.worksheets, start=1):
             single = Workbook()
             target = single.active
@@ -223,6 +228,8 @@ def remove_sheets(source: Path, sheets_spec: str, name: str) -> Path:
 
 def extract_sheets(source: Path, sheets_spec: str, name: str) -> Path:
     """Extract only selected sheets (in the given order) into a new workbook."""
+    from openpyxl import Workbook
+
     wb = _open(source)
     try:
         titles = [ws.title for ws in wb.worksheets]
@@ -240,6 +247,8 @@ def extract_sheets(source: Path, sheets_spec: str, name: str) -> Path:
 
 
 def _workbook_diff_lines(source: Path) -> list[str]:
+    from openpyxl.utils import get_column_letter
+
     wb = _open(source, data_only=True)
     lines: list[str] = []
     try:
@@ -340,9 +349,17 @@ def _redact_string(
     hinted_cats: frozenset[str],
     is_header_cell: bool,
     use_nlp: bool,
+    cache: dict[tuple[str, str, bool, bool], str | None] | None = None,
 ) -> str | None:
+    if cache is not None:
+        cache_key = (val, col_header, is_header_cell, use_nlp)
+        if cache_key in cache:
+            return cache[cache_key]
+
     spans = anonymizer.detect_sensitive_spans(val, selected_list, use_nlp=use_nlp and not is_header_cell)
-    if col_header and not is_header_cell:
+    stripped_len = len(val.strip())
+    fully_covered = bool(spans) and spans[0][0] <= len(val) - len(val.lstrip()) and spans[-1][1] >= len(val.rstrip())
+    if col_header and not is_header_cell and not fully_covered:
         prefix = f"{col_header}: "
         offset = len(prefix)
         ctx_spans = anonymizer.detect_sensitive_spans(prefix + val, selected_list, use_nlp=use_nlp and not spans)
@@ -354,34 +371,20 @@ def _redact_string(
         if spans:
             spans = anonymizer._merge_spans(spans)
 
+    result: str | None = None
     if spans:
-        return _mask_spans(val, spans)
-
-    if not is_header_cell and (hinted_cats & selected_set & _DIRECT_HEADER_CATEGORIES):
-        stripped = val.strip()
-        if stripped and stripped.casefold() != col_header.strip().casefold():
-            if not (hinted_cats == frozenset({"numbers"}) and not any(ch.isdigit() for ch in stripped)):
-                return "█" * max(3, min(8, len(stripped)))
-    return None
+        result = _mask_spans(val, spans)
+    elif not is_header_cell and (hinted_cats & selected_set & _DIRECT_HEADER_CATEGORIES):
+        if stripped_len and val.strip().casefold() != col_header.strip().casefold():
+            if not (hinted_cats == frozenset({"numbers"}) and not any(ch.isdigit() for ch in val)):
+                result = "█" * max(3, min(8, stripped_len))
+    if cache is not None:
+        cache[cache_key] = result
+    return result
 
 
 def _find_manual_term_spans(text: str, terms: list[str]) -> list[tuple[int, int, str]]:
-    spans: list[tuple[int, int, str]] = []
-    for term in terms:
-        if not term:
-            continue
-        matched = False
-        idx = 0
-        while (found_at := text.find(term, idx)) != -1:
-            spans.append((found_at, found_at + len(term), "manual"))
-            idx = found_at + len(term)
-            matched = True
-        if not matched:
-            ws_pattern = r"\s+".join(re.escape(part) for part in term.split() if part)
-            if ws_pattern:
-                for m in re.finditer(ws_pattern, text):
-                    spans.append((m.start(), m.end(), "manual"))
-    return anonymizer._merge_spans(spans)
+    return find_manual_term_spans(text, terms, merge_fn=anonymizer._merge_spans)
 
 
 def _parse_manual_excel_selections(terms: list | str | None) -> tuple[set[tuple[str, str]], list[str]]:
@@ -485,6 +488,8 @@ def redact_workbook(
 
     wb = _open(source)
     redacted_count = 0
+    redact_cache: dict[tuple[str, str, bool, bool], str | None] = {}
+    num_ctx_cache: dict[tuple[str, str], bool] = {}
     try:
         for ws in wb.worksheets:
             header_row_idx, col_hints = _detect_sheet_headers(ws)
@@ -539,8 +544,12 @@ def redact_workbook(
                         elif "numbers" in selected_set:
                             matched_num = "████"
                         elif col_header:
-                            ctx_spans = anonymizer.detect_sensitive_spans(f"{col_header}: {num_str}", selected, use_nlp=False)
-                            if ctx_spans:
+                            num_key = (col_header, num_str)
+                            hit_ctx = num_ctx_cache.get(num_key)
+                            if hit_ctx is None:
+                                hit_ctx = bool(anonymizer.detect_sensitive_spans(f"{col_header}: {num_str}", selected, use_nlp=False))
+                                num_ctx_cache[num_key] = hit_ctx
+                            if hit_ctx:
                                 matched_num = "██████"
                         if matched_num is not None:
                             cell.value = matched_num
@@ -556,6 +565,7 @@ def redact_workbook(
                             hinted_cats=hinted_cats,
                             is_header_cell=is_header_cell,
                             use_nlp=use_nlp,
+                            cache=redact_cache,
                         )
                         if masked is not None and masked != val:
                             cell.value = masked
