@@ -82,7 +82,25 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('id="settings-general-section"', html)
         self.assertIn('id="language-segmented"', html)
         self.assertIn('id="pipeline-hide-invalid"', html)
+        self.assertIn('id="pipeline-filter-btn"', html)
+        self.assertIn('id="pipeline-filter-popover"', html)
+        self.assertIn('id="pipeline-splitter-filters"', html)
+        self.assertLess(html.index('id="pipeline-filter-popover"'), html.index('id="pipeline-palette-col"'))
+        self.assertIn('id="pipeline-filter-cats"', html)
+        self.assertIn('id="pipeline-filter-files"', html)
         self.assertIn('id="pipeline-search-clear"', html)
+        self.assertIn("openPipelineFilterPopover", js)
+        self.assertIn('bindPipelineSplitter("pipeline-splitter-filters", "filters")', js)
+        self.assertIn("PIPELINE_FILE_FILTER_GROUPS", js)
+        self.assertIn('setIcon(upBtn, "caret-up")', js)
+        self.assertIn('setIcon(downBtn, "caret-down")', js)
+        self.assertIn('setIcon(delBtn, "trash-can")', js)
+        self.assertIn("item.draggable = true;", js)
+        self.assertNotIn("if (!ok) return;\n      insertPipelineStep(op.id);", js)
+        self.assertNotIn("if (tailOut && !isNextStepCompatibleClient(tailOut, meta.input_type)) return;", js)
+        self.assertIn(".pipeline-filter-popover.open", css)
+        self.assertIn(".pipeline-splitter-filters", css)
+        self.assertIn(".pipe-connector.drag-over", css)
         self.assertIn("--text-scale", css)
         self.assertIn("injectViewerTextScale", js)
         self.assertIn("openSettingsHub", js)
@@ -795,7 +813,7 @@ class OpenResultTests(unittest.TestCase):
         list_start = js.index("async function openPipelineList(")
         list_end = js.index("function defaultStepValues(", list_start)
         self.assertNotIn("askPipelineDeleteConfirm", js[list_start:list_end])
-        self.assertIn('deleteBtn.classList.toggle("hidden", !pipelineState.editingId)', js)
+        self.assertIn('deleteBtn.classList.toggle("hidden", pipelineState.quickMode || !pipelineState.editingId)', js)
         self.assertIn("PIPELINE_MINI_FLOW_LIMIT", js)
         self.assertIn("buildPipelineMiniFlow", js)
         self.assertIn(".pipeline-mini-flow", css)
@@ -1438,6 +1456,28 @@ class OpenResultTests(unittest.TestCase):
             txt_prev = api.preview_picker_file(str(dir_a / "notas.txt"))
             self.assertEqual(txt_prev["kind"], "html")
 
+            md_file = dir_a / "guia.md"
+            md_file.write_text("# Título\n\nTexto **forte**.\n", encoding="utf-8")
+            md_prev = api.preview_picker_file(str(md_file))
+            self.assertEqual(md_prev["kind"], "html")
+            self.assertIn("<h1>Título</h1>", md_prev["html"])
+
+            from email.message import EmailMessage
+            eml_file = dir_a / "aviso.eml"
+            em = EmailMessage()
+            em["From"] = "a@example.com"
+            em["To"] = "b@example.com"
+            em["Subject"] = "Teste Picker"
+            em.set_content("Olá")
+            eml_file.write_bytes(em.as_bytes())
+            eml_prev = api.preview_picker_file(str(eml_file))
+            self.assertEqual(eml_prev["kind"], "html")
+            self.assertIn("Teste Picker", eml_prev["html"])
+
+            picker_js_text = (_ROOT / "ui" / "picker.js").read_text(encoding="utf-8")
+            self.assertIn(".code-sheet,.code-banner,.md-page,.word-page,.eml-card", picker_js_text)
+            self.assertIn("scrollbar-color:#3F4452 transparent", picker_js_text)
+
             bin_path = dir_a / "dados.bin"
             bin_path.write_bytes(b"\x00\x01\x02")
             bin_prev = api.preview_picker_file(str(bin_path))
@@ -1502,6 +1542,111 @@ class OpenResultTests(unittest.TestCase):
             self.assertEqual(api_native.start_window_drag(), [400, 120])
             api_native.drag_window(40, 20)
         user32.SetWindowPos.assert_called_once_with(54321, 0, 450, 145, 0, 0, 0x0001 | 0x0004 | 0x0010)
+
+        # Edge/corner resize math with DPI scaling and clamping
+        origin_se = (100, 100, 900, 600, 1.0, "se")
+        self.assertEqual(
+            webapp._compute_resized_rect(origin_se, 120, 80, min_w=540, min_h=380, max_w=1200, max_h=800),
+            (100, 100, 920, 580),
+        )
+        # Shrinking past min_size clamps safely
+        self.assertEqual(
+            webapp._compute_resized_rect(origin_se, -600, -400, min_w=540, min_h=380, max_w=1200, max_h=800),
+            (100, 100, 540, 380),
+        )
+        # Dragging left/top edge keeps opposite right/bottom edge anchored
+        origin_nw = (200, 200, 1000, 700, 1.25, "nw")
+        nx, ny, nw, nh = webapp._compute_resized_rect(
+            origin_nw, -80, -40, min_w=540, min_h=380, max_w=1400, max_h=900,
+        )
+        self.assertEqual((nx + nw, ny + nh), (1000, 700))
+        self.assertEqual((nw, nh), (900, 550))
+
+        # Mock non-native main & picker resize calls
+        window.width = 800
+        window.height = 500
+        window.move.reset_mock()
+        window.resize.reset_mock()
+        with patch.object(webapp, "_work_area", return_value=(0, 0, 1920, 1080)):
+            self.assertEqual(api.fit_viewer(1060, 620), {"width": 1060, "height": 620})
+            window.move.reset_mock()
+            window.resize.reset_mock()
+            self.assertEqual(api.start_window_resize("se"), [300, 200, 800, 500])
+            api.resize_window(100, 60)
+            window.move.assert_called_once_with(300, 200)
+            window.resize.assert_called_once_with(900, 560)
+
+            picker_win = Mock()
+            picker_win.native = None
+            picker_win.x = 120
+            picker_win.y = 80
+            picker_win.width = 880
+            picker_win.height = 520
+            api._picker_window = picker_win
+            bridge = webapp._PickerBridge(api)
+            self.assertEqual(bridge.start_window_resize("e"), [120, 80, 880, 520])
+            bridge.resize_window(50, 0)
+            picker_win.resize.assert_called_once_with(930, 520)
+
+        index_html = (webapp.BASE / "ui" / "index.html").read_text(encoding="utf-8")
+        picker_html = (webapp.BASE / "ui" / "picker.html").read_text(encoding="utf-8")
+        app_js = (webapp.BASE / "ui" / "app.js").read_text(encoding="utf-8")
+        picker_js = (webapp.BASE / "ui" / "picker.js").read_text(encoding="utf-8")
+        styles_css = (webapp.BASE / "ui" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('class="win-resize-handles"', index_html)
+        self.assertIn('class="win-resize-handles"', picker_html)
+        self.assertIn("bindViewerWindowResize", app_js)
+        self.assertIn("bindPickerResize", picker_js)
+        self.assertIn("api.fit_viewer(1060, 620)", app_js)
+        self.assertIn(".win-resize-se", styles_css)
+        self.assertIn("flex-wrap: wrap;", styles_css)
+        self.assertIn("overflow: hidden;", styles_css[styles_css.index(".pipeline-filter-trigger"):styles_css.index(".pipeline-filter-trigger .fa")])
+        self.assertIn('id="viewer-sign-editor"', index_html)
+        self.assertIn('id="viewer-sig-text"', index_html)
+        self.assertIn('id="viewer-sig-font"', index_html)
+        self.assertIn('id="viewer-sig-pick-png"', index_html)
+        self.assertIn("syncSignViewerEditor", app_js)
+        self.assertIn('source: useImg ? "Imagem PNG" : "Texto"', app_js)
+        self.assertIn("state.paths = [...session.currentPaths];", app_js)
+        self.assertIn("PER_FILE_MANUAL_OPS", app_js)
+        self.assertIn("manualQueue", app_js)
+        self.assertIn("lastSignPrefs", app_js)
+        self.assertIn('id="pipeline-error-dialog"', index_html)
+        self.assertIn('id="pipeline-err-repair"', index_html)
+        self.assertIn('id="pipeline-err-skip"', index_html)
+        self.assertIn('id="pipeline-err-cancel"', index_html)
+        self.assertIn("openPipelineErrorDialog", app_js)
+        self.assertIn("handlePipelineErrorRepair", app_js)
+        self.assertIn("handlePipelineErrorSkip", app_js)
+        self.assertNotIn('upBtn.textContent = "↑";', app_js)
+        self.assertNotIn('downBtn.textContent = "↓";', app_js)
+        self.assertIn("file-manager-arrow-btn", styles_css)
+        self.assertIn("function minSignatureSize(", app_js)
+        self.assertIn('Próximo arquivo (${fileIdx + 1}/${totalFiles})', app_js)
+        self.assertIn('Concluir pipeline (${fileIdx + 1}/${totalFiles})', app_js)
+        self.assertIn("pipe_quick", app_js)
+        self.assertIn("quickMode", app_js)
+        self.assertIn('id: "__quick__"', app_js)
+        self.assertIn("def _disable_webview_zoom(", (webapp.BASE / "main" / "webapp.py").read_text(encoding="utf-8"))
+        self.assertIn("IsZoomControlEnabled", (webapp.BASE / "main" / "webapp.py").read_text(encoding="utf-8"))
+        self.assertIn("activeViewerZoomSpec", app_js)
+        self.assertIn("ctrl-zoom-active", styles_css)
+        self.assertIn('window.addEventListener("wheel"', picker_js)
+        self.assertIn("frame.style.zoom = String(wordZoom);", app_js)
+        self.assertIn("frame.style.zoom = String(compareZoom);", app_js)
+        self.assertNotIn("frame.style.transform = `scale(${wordZoom})`;", app_js)
+        self.assertIn('id="view-eml-editor"', index_html)
+        self.assertIn('id="eml-preview-frame"', index_html)
+        self.assertIn('id="eml-editor-splitter"', index_html)
+        self.assertIn("openEmlEditor", app_js)
+        self.assertIn("applyEmlEditorZoom", app_js)
+        self.assertIn("frame.style.zoom = String(emlEditorState.zoom);", app_js)
+        back_block = app_js[app_js.index("const BACK_ON_MINIMIZE_VIEWS"):app_js.index("]);", app_js.index("const BACK_ON_MINIMIZE_VIEWS"))]
+        self.assertIn('"eml-editor"', back_block)
+        show_block = app_js[app_js.index("function showView(view)"):app_js.index("state.view = view;")]
+        self.assertIn('view !== "eml-editor"', show_block)
+        self.assertIn('"eml-editor"', show_block[show_block.index("for (const name of"):])
+        self.assertIn(': state.view === "eml-editor" ? applyEmlEditorZoom', app_js)
 
     def test_pdf_error_offers_repair_and_retry(self):
         import time

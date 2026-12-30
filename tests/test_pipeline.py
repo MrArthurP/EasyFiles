@@ -382,6 +382,227 @@ class PipelineTests(unittest.TestCase):
                 self.assertTrue(out_4.is_dir())
                 self.assertEqual(len(list(out_4.glob("*.pdf"))), 2)
 
+    def test_conflict_prone_pipelines_and_paused_multifile_outputs(self):
+        import openpyxl
+        from docx import Document
+        from PIL import Image
+        import operations
+
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir, tempfile.TemporaryDirectory() as tmp_dir:
+            src = Path(src_dir)
+            dl_dir = Path(out_dir)
+            session_dir = Path(tmp_dir)
+
+            pdf1 = src / "doc1.pdf"
+            d = pymupdf.open()
+            p = d.new_page()
+            p.insert_text((72, 72), "Contrato alice@example.com")
+            p.draw_rect(pymupdf.Rect(72, 140, 272, 200))
+            p.draw_line((72, 170), (272, 170))
+            p.draw_line((172, 140), (172, 200))
+            p.insert_text((82, 160), "Item")
+            p.insert_text((182, 160), "Valor")
+            p.insert_text((82, 190), "A")
+            p.insert_text((182, 190), "100")
+            d.new_page().insert_text((72, 72), "Pagina 2")
+            d.save(pdf1)
+            d.close()
+
+            pdf2 = src / "doc2.pdf"
+            d = pymupdf.open()
+            d.new_page().insert_text((72, 72), "Contrato alterado")
+            d.save(pdf2)
+            d.close()
+
+            docx1 = src / "rel.docx"
+            doc = Document()
+            doc.add_paragraph("Email: bob@example.com")
+            doc.save(docx1)
+
+            csv1 = src / "tab.csv"
+            csv1.write_text("Nome,Email\nAna,ana@example.com\n", encoding="utf-8")
+
+            img1 = src / "a.png"
+            img2 = src / "b.png"
+            Image.new("RGB", (120, 80), (20, 90, 200)).save(img1)
+            Image.new("RGB", (120, 80), (200, 90, 20)).save(img2)
+
+            xlsx1 = src / "x1.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "Aba1"
+            ws.append(["A", "B"])
+            ws.append([1, 2])
+            wb.create_sheet("Aba2").append(["C", "D"])
+            wb.save(xlsx1)
+
+            xlsx2 = src / "x2.xlsx"
+            wb2 = openpyxl.Workbook()
+            ws2 = wb2.active
+            ws2.title = "Aba1"
+            ws2.append(["A", "B"])
+            ws2.append([1, 9])
+            wb2.save(xlsx2)
+
+            with patch.object(downloads.app_settings, "download_dir", return_value=dl_dir):
+                # Paused multi-PDF split must return exact PDF file paths (not nested item_* dir)
+                paused_pdfs: list[Path] = []
+                pipeline.execute_pipeline(
+                    [str(pdf1), str(pdf2)],
+                    [{"op_id": "split", "values": {}}],
+                    final_output=False,
+                    temp_dir=session_dir,
+                    out_paths=paused_pdfs,
+                )
+                self.assertEqual(len(paused_pdfs), 3)
+                self.assertTrue(all(path.is_file() and path.suffix.lower() == ".pdf" for path in paused_pdfs))
+
+                # Paused multi-image compress returns exact image paths
+                paused_imgs: list[Path] = []
+                pipeline.execute_pipeline(
+                    [str(img1), str(img2)],
+                    [{"op_id": "image_compress", "values": {"quality": "75"}}],
+                    final_output=False,
+                    temp_dir=session_dir,
+                    out_paths=paused_imgs,
+                )
+                self.assertEqual(len(paused_imgs), 2)
+                self.assertTrue(all(path.is_file() for path in paused_imgs))
+
+                # Single-table PDF -> CSV -> Excel -> excel_merge must pass through gracefully
+                merged_single = pipeline.execute_pipeline(
+                    [str(pdf1)],
+                    [
+                        {"op_id": "pdf_tables", "values": {"format": "csv"}},
+                        {"op_id": "csv_to_excel", "values": {}},
+                        {"op_id": "excel_merge", "values": {"mode": "Abas separadas"}},
+                    ],
+                    output_name="tabela_unica",
+                )
+                self.assertTrue(merged_single.is_file())
+                self.assertEqual(merged_single.suffix.lower(), ".xlsx")
+
+                # Word redact -> Markdown -> HTML -> PDF
+                word_flow = pipeline.execute_pipeline(
+                    [str(docx1)],
+                    [
+                        {"op_id": "word_redact", "values": {"mode": "Automático", "entities": "email"}},
+                        {"op_id": "word_to_markdown", "values": {}},
+                        {"op_id": "markdown_to_html", "values": {}},
+                        {"op_id": "html_to_pdf", "values": {}},
+                    ],
+                    output_name="word_chain",
+                )
+                self.assertTrue(word_flow.is_file())
+                self.assertEqual(word_flow.suffix.lower(), ".pdf")
+
+                # CSV -> Excel -> excel_redact (email) -> JSON
+                csv_flow = pipeline.execute_pipeline(
+                    [str(csv1)],
+                    [
+                        {"op_id": "csv_to_excel", "values": {}},
+                        {"op_id": "excel_redact", "values": {"mode": "Automático", "entities": "email"}},
+                        {"op_id": "excel_to_json", "values": {}},
+                    ],
+                    output_name="csv_anon",
+                )
+                self.assertTrue(csv_flow.is_file())
+                self.assertNotIn("ana@example.com", csv_flow.read_text(encoding="utf-8"))
+
+                # Compare 2 PDFs -> Word & Compare 2 XLSX -> PowerPoint
+                cmp_docx = pipeline.execute_pipeline(
+                    [str(pdf1), str(pdf2)],
+                    [{"op_id": "compare", "values": {}}, {"op_id": "html_to_word", "values": {}}],
+                    output_name="cmp_word",
+                )
+                self.assertEqual(cmp_docx.suffix.lower(), ".docx")
+                cmp_pptx = pipeline.execute_pipeline(
+                    [str(xlsx1), str(xlsx2)],
+                    [{"op_id": "excel_compare", "values": {}}, {"op_id": "html_to_powerpoint", "values": {}}],
+                    output_name="cmp_pptx",
+                )
+                self.assertEqual(cmp_pptx.suffix.lower(), ".pptx")
+
+                # Protect -> Unlock -> Compress & Sign (real font) -> Watermark
+                sec_pdf = pipeline.execute_pipeline(
+                    [str(pdf1)],
+                    [
+                        {"op_id": "protect", "values": {"password": "123", "confirm": "123"}},
+                        {"op_id": "unlock", "values": {"password": "123"}},
+                        {"op_id": "compress", "values": {"level": "Recomendada"}},
+                    ],
+                    output_name="sec_chain",
+                )
+                self.assertEqual(sec_pdf.suffix.lower(), ".pdf")
+                signed_pdf = pipeline.execute_pipeline(
+                    [str(pdf1)],
+                    [
+                        {"op_id": "sign", "values": {"mode": "Automático", "text": "Arthur", "font": list(operations.SIGNATURE_FONTS)[0]}},
+                        {"op_id": "watermark", "values": {"text": "OK"}},
+                    ],
+                    output_name="signed_wm",
+                )
+                self.assertEqual(signed_pdf.suffix.lower(), ".pdf")
+
+    def test_per_file_manual_values_and_structured_step_error(self):
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+            src = Path(src_dir)
+            dl_dir = Path(out_dir)
+            pdf_a = src / "a.pdf"
+            pdf_b = src / "b.pdf"
+            for p, title in ((pdf_a, "Doc A"), (pdf_b, "Doc B")):
+                d = pymupdf.open()
+                d.new_page().insert_text((72, 72), title)
+                d.save(p)
+                d.close()
+
+            bad_pdf = src / "bad.pdf"
+            bad_pdf.write_bytes(b"not a valid pdf")
+
+            with patch.object(downloads.app_settings, "download_dir", return_value=dl_dir):
+                # Distinct signature per document via per_file_values
+                out_dir_signed = pipeline.execute_pipeline(
+                    [str(pdf_a), str(pdf_b)],
+                    [{
+                        "op_id": "sign",
+                        "values": {"mode": "Manual"},
+                        "per_file_values": [
+                            {
+                                "mode": "Manual",
+                                "text": "Alice",
+                                "placements": '[{"page":1,"x":0.1,"y":0.7,"width":0.3,"height":0.08}]',
+                            },
+                            {
+                                "mode": "Manual",
+                                "text": "Bob",
+                                "placements": '[{"page":1,"x":0.5,"y":0.7,"width":0.3,"height":0.08}]',
+                            },
+                        ],
+                    }],
+                    output_name="assinados_individuais",
+                )
+                self.assertTrue(out_dir_signed.is_dir())
+                signed_files = sorted(out_dir_signed.glob("*.pdf"))
+                self.assertEqual(len(signed_files), 2)
+                with pymupdf.open(signed_files[0]) as doc0, pymupdf.open(signed_files[1]) as doc1:
+                    t0 = doc0[0].get_text()
+                    t1 = doc1[0].get_text()
+                self.assertIn("Alice", t0)
+                self.assertNotIn("Bob", t0)
+                self.assertIn("Bob", t1)
+                self.assertNotIn("Alice", t1)
+
+                # Structured error identifies the exact failing file and remaining count
+                with self.assertRaises(pipeline.PipelineStepError) as ctx:
+                    pipeline.execute_pipeline(
+                        [str(pdf_a), str(bad_pdf)],
+                        [{"op_id": "rotate", "values": {"degrees": "90"}}],
+                        output_name="lote_erro",
+                    )
+                self.assertEqual(ctx.exception.failed_file, str(bad_pdf))
+                self.assertEqual(ctx.exception.remaining_files, 1)
+                self.assertEqual(ctx.exception.op_id, "rotate")
+
 
 if __name__ == "__main__":
     unittest.main()
