@@ -3,16 +3,19 @@
 Este documento orienta agentes de IA e desenvolvedores sobre a arquitetura, convenções, fluxos internos, restrições técnicas e procedimentos de teste do repositório **EasyFiles**.
 
 > **Nota para o usuário final:** instruções de instalação e uso do aplicativo ficam em [`README.md`](README.md).
+>
+> **Regra obrigatória de manutenção:** sempre que uma implementação alterar arquitetura, módulos, convenções de UI, comportamentos críticos, paletas, testes ou armadilhas técnicas relevantes ao trabalho de IA, **atualize este `AGENTS.md` imediatamente após as mudanças** (antes de encerrar a entrega ou commitar).
 
 ---
 
 ## 1. Visão Geral e Princípios do Projeto
 
-- **Objetivo:** aplicativo Windows desktop (ícone na bandeja do sistema + scripts CLI independentes) para manipulação e conversão **100% local** de PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Imagens, Markdown (`.md`), TXT e HTML, **sem enviar arquivos para a internet**.
+- **Objetivo:** aplicativo Windows desktop (ícone na bandeja do sistema + scripts CLI independentes) para manipulação e conversão **100% local** de PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Imagens, CSV, JSON, Markdown (`.md`), TXT, HTML, Referências (`.bib`, `.ris`, `.xml`, `.nbib`, `.rdf`, `.enw`) e E-mail (`.eml`), **sem enviar arquivos para a internet**.
 - **Stack principal:**
-  - **UI Desktop:** HTML/CSS/JS puro em `ui/` (`index.html`, `styles.css`, `app.js`), sem frameworks/bundlers, exibido via **pywebview** (WinForms + Edge WebView2) e ícone de bandeja **pystray** (`tray_app.py`).
-  - **PDF:** `PyMuPDF` (`pymupdf` — renderização de páginas, inserção de texto/imagem, OCR overlay, `find_tables`, redação, recorte, compressão `rewrite_images`), `pypdf` (`PdfReader`/`PdfWriter` para mesclar, dividir, criptografar/desbloquear, girar), `reportlab` (camadas de texto/numeração/marca d'água quando necessário).
+  - **UI Desktop:** HTML/CSS/JS puro em `ui/` (`index.html`, `styles.css`, `app.js`, `picker.html`, `picker.js`), sem frameworks/bundlers, exibido via **pywebview** (WinForms + Edge WebView2) e ícone de bandeja **pystray** (`tray_app.py`).
+  - **PDF:** `PyMuPDF` (`pymupdf` — renderização de páginas, inserção de texto/imagem, OCR overlay, `find_tables`, redação, recorte, `pdf_to_html`, compressão `rewrite_images`), `pypdf` (`PdfReader`/`PdfWriter` para mesclar, dividir, criptografar/desbloquear, girar), `reportlab` (camadas de texto/numeração/marca d'água quando necessário).
   - **Office & Documentos:** `python-docx` (Word `.docx`), `python-pptx` (PowerPoint `.pptx`), `openpyxl` (Excel `.xlsx`), `pdf2docx` (PDF → Word).
+  - **E-mail (`.eml`):** biblioteca padrão do Python (`email` / `BytesParser(policy=email.policy.default)`), sem dependências extras.
   - **OCR & NLP:** `rapidocr` + `onnxruntime` (OCR local em PDFs e imagens), `spacy` (`pt_core_news_md` com fallback gracioso) para anonimização automática.
   - **Imagens:** `Pillow` (`PNG`, `JPG`, `WEBP`, `TIFF`, `BMP`, `ICO`).
 
@@ -20,10 +23,10 @@ Este documento orienta agentes de IA e desenvolvedores sobre a arquitetura, conv
 
 ## 2. Estrutura de Pastas e Convenção de Imports
 
-Todos os scripts assumem que os 6 diretórios de código estão no `sys.path`:
+Todos os scripts assumem que os 7 diretórios de código estão no `sys.path`:
 
 ```python
-for folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
+for folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipeline"):
     sys.path.insert(0, str(ROOT / folder))
 ```
 
@@ -31,23 +34,27 @@ Mapeamento dos módulos:
 - `tray_app.py`: ponto de entrada da bandeja do sistema (`pystray` + `webview.start()`).
 - `main/`:
   - `catalog.py`: registro central de `CATEGORIES` e `OPERATIONS` (usado pela UI e pelos testes).
-  - `webapp.py`: classe `WebApi` (ponte `pywebview.api`), criação/redimensionamento/recorte arredondado/animação da janela WinForms e servidor HTTP loopback local (`_serve_ui`).
+  - `webapp.py`: classe `WebApi` (ponte `pywebview.api`), `_PickerBridge` (ponte do seletor em janela separada), criação/redimensionamento/arraste/recorte arredondado/animação da janela WinForms, desativação de zoom do WebView2 (`_disable_webview_zoom`) e servidor HTTP loopback local (`_serve_ui`).
   - `downloads.py`: seleção e criação segura de arquivos/pastas em Downloads ou pasta customizada (nunca sobrescreve existentes; adiciona sufixo numérico).
   - `extraction.py`: utilitários compartilhados de gravação de tabelas (`xlsx`, `csv`, `json`, `md`, `html`, `txt`), imagens (`png`, `jpg`, `webp`, `bmp`, `tiff`, `ico`), correção de orientação de tabelas PDF rotacionadas (`extract_pdf_page_tables`) e OCR com `RapidOCR` (`get_ocr_engine`, `run_ocr_on_bgr`, `extract_image_text`, `extract_image_tables`).
+  - `references.py`: extração e formatação de referências bibliográficas (`ABNT`, `APA`, `IEEE`, `Vancouver`, etc.) em múltiplos formatos.
   - `page_ranges.py`: parser de intervalos e atalhos (`1-5`, `f` primeira, `l` última, `o` ímpares, `e` pares, ordem reversa/customizada).
   - `text_replace.py`: substituição preservando formatação de runs em `.docx` e `.pptx`.
-  - `app_settings.py`: leitura/validação/persistência em `%APPDATA%\EasyFiles\settings.json`.
+  - `app_settings.py`: leitura/validação/persistência em `%APPDATA%\EasyFiles\settings.json` (`custom_viewers`, `home_mode`, `home_order`, `home_hidden`, `language`, `icon_size`, `text_size`, animações).
   - `app_info.py`: metadados dinâmicos exibidos na tela **Informações** (versão, último commit, runtime, status do LibreOffice/Office, pasta de downloads).
+  - `app_updater.py`: consulta GitHub Releases (`/releases/latest`), compara versões numericamente, baixa o instalador `.exe` (prioriza asset com `setup` no nome) e inicia a atualização.
+  - `i18n.py`: traduções (`pt-BR`, `en`, `es`) para categorias, operações (incluindo padrão `X para Y`), campos e tipos do pipeline.
   - `file_picker.py`: seletor de arquivos Tkinter usado pelos scripts CLI em `pdf/`, `word/`, `powerpoint/`, `convert/`.
 - `pdf/`: `operations.py` (lógica principal), `anonymizer.py` (regex + spaCy), além dos CLIs individuais (`merge.py`, `split.py`, `rotate.py`, `compress.py`, `repair.py`, `ocr.py`, `sign.py`, `redact.py`, `crop.py`, `compare.py`, `add_page_numbers.py`, `add_watermark.py`, etc.).
 - `word/`: `docx_operations.py`, `docx_viewer.py` (renderizador HTML fiel de `.docx` para o visualizador interno) e CLIs `word_*.py`.
 - `powerpoint/`: `pptx_operations.py`, `pptx_viewer.py` (renderizador HTML/CSS/SVG de slides `.pptx` com notas do apresentador) e CLIs `powerpoint_*.py`.
-- `convert/`: `conversions.py`, `convert_images.py`, `portable_libreoffice.py` (gerenciamento de LibreOffice portátil em `%LOCALAPPDATA%\EasyFiles\libreoffice`).
-- `pipeline/`: `pipeline_engine.py` (catálogo de compatibilidade entrada/saída, validação e executor sequencial com diretório temporário para etapas intermediárias) e `run_pipeline.py` (CLI para especificações JSON).
-- `tools/setup_libreoffice_portable.py`: script opcional de preparação prévia do LibreOffice portátil.
-- `ui/`: `index.html`, `styles.css`, `app.js`.
+- `excel/`: `excel_operations.py` (mesclar/separar/remover/extrair abas, comparar, anonimizar, extrair imagens).
+- `convert/`: `conversions.py` (inclui `pdf_to_html` em `Layout fiel` / `Texto corrido`, `pdf_to_png/jpg/webp/tiff/bmp/ico`, `_find_chromium_executable` / `_html_to_pdf_via_chromium` offline com CSP e os formatadores `format_json`, `format_xml`, `format_html`, `format_csv`, `format_markdown` e `format_txt`), `eml_operations.py` (visualizador HTML + fonte RFC 5322, `read_eml_meta` retornando `html_body` sanitizado com `cid:` inline, `_prepare_email_html_parts` desenrolando `<html>/<body>` com cabeçalho em tabela `.eml-head-table`, limpeza de imagens remotas/pixels offline, editor de cabeçalhos/corpo preservando anexos e conversões `.eml → html/pdf/docx/md/txt`), `convert_images.py`, `portable_libreoffice.py`.
+- `pipeline/`: `pipeline_engine.py` (catálogo de compatibilidade entrada/saída, validação, `PipelineStepError`, `out_paths`, `per_file_values`, execução adaptativa `1→1`/`1→N`/`N→1`/`N→N`, pausa/retomada interativa e persistência em `%APPDATA%\EasyFiles\pipelines.json`) e `run_pipeline.py` (CLI para especificações JSON).
+- `tools/`: `easyfiles.iss` (instalador Inno Setup 6) e `setup_libreoffice_portable.py`.
+- `ui/`: `index.html`, `styles.css`, `app.js`, `picker.html`, `picker.js`.
 - `assets/`: `EF.ico`, `EF.png`, `assets/fonts/fa-solid-900.ttf` (Font Awesome 6 Free Solid), `assets/screenshots/` (prints do `README.md`).
-- `tests/`: suíte `unittest` completa (`test_*.py`).
+- `tests/`: suíte `unittest` completa (`test_*.py`, incluindo `test_eml.py`, `test_pipeline.py`, `test_webapp.py`, `test_catalog.py`).
 
 ---
 
@@ -61,19 +68,41 @@ Mapeamento dos módulos:
    - `_native_form(window)` exige `Handle` inteiro positivo e `Opacity` numérica para garantir que `Mock()` em `tests/test_webapp.py` nunca dispare chamadas Win32 reais.
    - `WebApi.show()` e `WebApi.hide_window()` animam `Opacity` e `Top` nativamente na thread WinForms (`_invoke_native`), preservando `.card` opaca e full-bleed em CSS (para jamais expor fundo quadrado do `body` durante transições).
    - Em `ui/app.js`, `minimizeWindow()` é `async` e **deve aguardar** `await api.hide_window(animate)` antes de remover `.sink` e `.viewer-mode`, evitando que o card reapareça na posição original antes de ocultar.
-4. **Atributos privados em `WebApi`:** o `pywebview` serializa atributos públicos do `js_api` para o JS; mantenha estado interno com prefixo `_` (`_window`, `_lock`, `_viewed_paths`, etc.) para evitar recursão em objetos WinForms.
+4. **Atributos privados em `WebApi`:** o `pywebview` serializa atributos públicos do `js_api` para o JS; mantenha estado interno com prefixo `_` (`_window`, `_lock`, `_viewed_paths`, `_resize_origin`, etc.) para evitar recursão em objetos WinForms.
 5. **Foco / Blur:** `on_blur` é intencionalmente no-op; a janela não minimiza ao perder foco.
+6. **Zoom nativo do WebView2 desativado (`_disable_webview_zoom`):** o `pywebview` liga `CoreWebView2.Settings.IsZoomControlEnabled = True` por padrão. Sempre chame `_disable_webview_zoom(window)` (nos hooks nativos e em `loaded`) na janela principal e no seletor para que `Ctrl+Scroll` / pinça nunca deem zoom na interface inteira.
+7. **Redimensionamento de janelas grandes (`.viewer-mode` e seletor):** `start_window_resize` / `resize_window` (via `_compute_resized_rect`, `_capture_resize_origin`, `_apply_resize_bounds`) expõem 8 alças (`n`, `s`, `e`, `w`, `ne`, `nw`, `se`, `sw`) usando deltas em `screenX`/`screenY` + `SetWindowPos` respeitando DPI e mantendo os cantos arredondados (`min 540×380` nos visualizadores/pipeline; `min 540×360` no seletor). A janela pequena da bandeja mantém `.win-resize-handles` oculto.
+8. **Filtros de arquivo do `pywebview`:** `pywebview.util.parse_file_type` rejeita hífen (`-`) na descrição do filtro em `main/catalog.py` (ex.: use `"Emails (*.eml)"`, nunca `"E-mails (*.eml)"`).
 
-### Interface e Catálogo (`ui/` + `main/catalog.py`)
-- **Grade de ícones:** cada grupo em `CATEGORIES` deve ter no máximo **6 itens** (`len(group.groups) + len(group.operations) <= 6`), validado por `tests/test_catalog.py`.
+### Interface, Paleta e Catálogo (`ui/` + `main/catalog.py`)
+- **Hierarquia da tela principal:** ferramenta → subferramenta → tipo de arquivo (`Organizar`, `Otimizar`, `Editar`, `Segurança`, `Extrair`, `Converter` + `Pipeline` + `Visualizar`).
+- **Paletas distintas (obrigatório respeitar em `catalog.py`, `app.js`, `picker.js` e `webapp.py`):**
+  - **Ferramentas principais:** `indigo` (`#818CF8`), `teal` (`#2DD4BF`), `violet` (`#A78BFA`), `gold` (`#E2C08D`), `lime` (`#A3D977`), `fuchsia` (`#E879F9`), `pink` (`#EC4899` Pipeline), `silver` (`#CBD5E1` Visualizar).
+  - **Arquivos (unificada por família):** `pdf` (`#E5484D`), `word` (`#3B82F6`), `powerpoint` (`#F97316`), `excel` (`#22C55E`), `image` (`#06B6D4` — todas as imagens), `data` (`#FACC15` — `csv`, `tsv`, `json`, `xml`, `yaml`), `html` (`#38BDF8`), `email` (`#FB7185` — `.eml`), `text` (`#B8C0CC` — `txt`, `md`, referências e logs), `multi` (`#9CA3AF` apenas para genérico/misto). Nunca deixe ícones de tipos de arquivo (`file-pdf`, `file-word`, `file-powerpoint`, `file-excel`, `file-image`) com `color="multi"`.
+- **Grade de ícones:** cada subgrupo em `CATEGORIES` deve ter no máximo **6 itens** (`len(group.groups) + len(group.operations) <= 6`), validado por `tests/test_catalog.py`. Em `Converter → PDF`, as 6 conversões para imagem (`PNG`, `JPG`, `WEBP`, `TIFF`, `BMP`, `ICO`) ficam no subgrupo `conv_pdf_images`.
 - **Consistência do catálogo:** toda operação em `OPERATIONS` precisa ser alcançável em `CATEGORIES` sem duplicação dentro da mesma categoria (`test_catalog.py`).
 - **Hitbox estável:** os botões de grade usam `.tile-hit` (área fixa de hover) envolvendo `.tile-card` (elemento que sobe na animação de hover), evitando flicker de entrada/saída na borda inferior.
+- **Setas de ordenação e exclusão:** em listas reordenáveis (Pipeline, `Organizar páginas`, `Juntar`) use sempre os ícones Font Awesome sólidos `caret-up` (`f0d8`) e `caret-down` (`f0d7`) — nunca `↑`/`↓` finas — e `trash-can` (`f2ed`) para remover etapas do pipeline.
+- **Zoom de `<iframe>` sem escalar barra de rolagem:** em `applyWordZoom`, `applyCompareZoom`, `applyWordRedactZoom`, `applyExcelRedactZoom` e `applyEmlEditorZoom`, **use sempre `frame.style.zoom = String(zoom)`** com `width: 100%; height: 100%; transform: none;`. Nunca use `transform: scale(...)` em `<iframe>`, pois isso multiplica a largura da barra de rolagem nativa. Em `#word-frame`, `#compare-frame` e `#eml-preview-frame` (que devem permanecer `sandbox=""`), `body.ctrl-zoom-active` desativa `pointer-events` enquanto `Ctrl` está pressionado para que `Ctrl+Scroll` aplique zoom no arquivo.
+- **Assinatura PDF (`view-sign-viewer`):**
+  - Mantenha a barra inline `#viewer-sign-editor` (`Texto`/`Imagem PNG`, nome, fonte com prévia e seletor PNG com `openSignViewer({ preservePlacements: true })`).
+  - Use sempre `"Imagem PNG"` (nunca `"Imagem"`) como valor de `signState.source`.
+  - Mantenha `minSignatureSize()`, `flex: none` em `.sig-overlay-text`/`.sig-overlay-line`/`.sig-overlay-date` e altura mínima de `30pt` em `_stamp_signature()` para impedir que o texto da assinatura suma ao redimensionar.
+- **Seletor interno exclusivo (`ui/picker.html` + `ui/picker.js`):** abre em janela própria ao lado da janela do canto, suporta arrastar e soltar para a janela do processo e ocultação de colunas por botão direito. Em `injectViewerTextScale()` (`ui/picker.js`), injete sempre overrides responsivos para `.code-sheet`/`.md-page`/`.word-page`/`.csv-card`/`.xlsx-card`/`.eml-card` (evitando corte lateral de larguras fixas dentro da prévia estreita) e barras de rolagem finas escuras; em `preview_picker_file()` (`main/webapp.py`), `.md` usa `preview["html"]` (não `preview_html`), `.eml` renderiza via `eml_operations.render_eml_preview()` e `.pptx` aplica `zoom` proporcional ao slide.
+- **Matriz de conversões (`convert/conversions.py` + `main/catalog.py` + `pipeline/pipeline_engine.py`):** além dos grupos já existentes, **Converter** inclui `XML` (`conv_xml`: JSON, CSV, Excel, HTML, TXT, PDF), `JSON` completo (Excel, CSV, XML, HTML, Markdown, PDF), `Word` (+ HTML, TXT, PowerPoint), `PowerPoint` (+ Word, Markdown, HTML, TXT), `TXT` (+ HTML), `Markdown` (+ PowerPoint, TXT) e `HTML` (+ Markdown, TXT) — respeitando o limite de 6 itens por subgrupo.
 - **Visualizadores internos:**
   - `view-pdf-viewer`: renderização de páginas PDF via `api.pdf_info` + `api.pdf_page_image` com zoom/pan.
-  - `view-sign-viewer`, `view-redact-viewer`, `view-crop-viewer`: visualizadores interativos com zoom (`Ctrl+scroll` / botões) e pan (botão do scroll ou `Ctrl+botão esquerdo`).
-  - `view-compare-viewer`: diff HTML em `#compare-frame`.
-  - `view-word-viewer` (`presentWordFrame`): reutiliza `#word-frame` (`sandbox=""`) para `.docx` (`read_word_html`), `.pptx` (`read_powerpoint_html`), `.md`/`.markdown` com abas Visual/Código (`read_markdown_html`) e `.html`/`.htm` com fundo branco padrão (`styledPlainHtml` + `.html-mode`).
+  - `view-sign-viewer`, `view-redact-viewer`, `view-crop-viewer`, `view-organize-viewer`, `view-image-editor`: visualizadores interativos com zoom (`Ctrl+scroll` / botões) e pan.
+  - `view-compare-viewer`: diff HTML em `#compare-frame` (`sandbox=""`).
+  - `view-word-viewer` (`presentWordFrame`): reutiliza `#word-frame` (`sandbox=""`) para `.docx` (`read_word_html`), `.pptx` (`read_powerpoint_html`), `.md`/`.markdown` (`read_markdown_html`), `.eml` (`read_eml_html`, com abas Visual/Código), `.xlsx`/`.xlsm` (`read_excel_html`, abas de planilha), `.html`/`.htm` (`styledPlainHtml` + `.html-mode`) e arquivos de texto genéricos (`read_text_html`).
+  - `view-eml-editor` (`openEmlEditor`): editor `.viewer-mode` em tela dividida (`fit_viewer(1020, 660)`, divisória arrastável `#eml-editor-splitter`) com cabeçalhos (`De`, `Para`, `Cc`, `Cco`, `Data` + `Agora`, `Assunto`), corpo em texto com contador e preservação de HTML original até edição do corpo, barra de anexos preservados, `Restaurar`, toggle `Prévia`, pré-visualização ao vivo em `#eml-preview-frame` (`sandbox=""`, `frame.style.zoom`), nome de saída inline e retorno por `BACK_ON_MINIMIZE_VIEWS`.
   - **Botão "Visualizar" (ícone `"eye"` `f06e`):** fica na grade principal (`renderMain()`), chama `api.pick_viewer_file()` (que autoriza o caminho em `WebApi._viewed_paths`) e abre diretamente nos visualizadores internos independentemente de `viewer_mode`.
+- **Pipeline Studio (`#view-pipeline`):**
+  - Abre inicialmente em `fit_viewer(1060, 620)` com painel **Filtros** animado à esquerda de **Funções** (`#pipeline-filter-popover` + `#pipeline-splitter-filters`, checkboxes em colunas `Tipos de funções` e `Tipos de arquivos`, e `#pipeline-hide-invalid`).
+  - **Cascata CSS crítica:** regras de `min-width` das colunas (`190px` Filtros, `185px` Funções, `300px` Fluxo, `215px` Detalhes) devem usar especificidade `.pipeline-workspace ...` para não serem sobrescritas por `.pipeline-pane { min-width: 0; }`.
+  - **Conexões contínuas e arraste livre:** o próprio `.pipe-connector` é a área de soltura entre etapas adjacentes (`flex: none;`, conduto `top: -3px; bottom: -3px;`). Funções incompatíveis podem ser arrastadas (exibem aviso/conector vermelho e bloqueiam salvar até corrigir).
+  - **Etapas manuais por documento e erros:** `PER_FILE_MANUAL_OPS` (`sign`, `crop`, `redact`, `organize_pages`, `word_redact`, `excel_redact`) usam `manualQueue` + `per_file_values` com numeração consistente `(i/N)` no cabeçalho e no botão. `execute_pipeline(..., out_paths=...)` retorna os caminhos reais (nunca `step_dir` bruto), `excel_merge` faz pass-through com 1 planilha dentro do pipeline e `PipelineStepError` alimenta o diálogo `#pipeline-error-dialog` (Reparar / Pular e continuar / Encerrar) preservando a pasta temporária da sessão.
+  - **Pipe rápido:** `pipelineState.quickMode = true` abre o estúdio em modo efêmero (`id: "__quick__"`, botão `Usar pipeline`, sem nome/ícone/exclusão e sem salvar em `pipelines.json`).
 - **Configurações (`ui/app.js` + `app_settings.py`):** alterações só persistem em **Aplicar** (`set_settings`), possuem rascunho/descartar (`draftSettings`), aviso ao tentar sair com mudanças pendentes (`warnUnsavedSettings`) e pré-visualização real de `icon_size` e `text_size`.
 
 ### Conversões e Detecção Local (`convert/conversions.py`)
@@ -81,6 +110,7 @@ Mapeamento dos módulos:
 - **Não adicione `@functools.lru_cache`** em `has_external_word_app`, `has_external_powerpoint_app`, `has_external_markdown_app` ou `has_external_pdf_app`: os testes fazem `patch.object(conversions, "_has_desktop_app", ...)` esperando reavaliação imediata.
 - Ao extrair/converter PDF → Markdown ou Word → Markdown, imagens extraídas vão para uma subpasta ao lado do `.md` e caminhos são relativos.
 - Scripts do Word e PowerPoint aceitam apenas `.docx` e `.pptx` (não `.doc` ou `.ppt`, exceto na conversão para PDF via Office/LibreOffice).
+- **`eml_to_pdf` offline via Chromium/Edge (`convert/eml_operations.py` + `convert/conversions.py`):** e-mails reais (ex.: LinkedIn/newsletters) usam CSS flexbox, tabelas aninhadas, `<style>` e pixels de rastreamento que o `pymupdf.Story` desconfigura. `eml_to_pdf` desenrola `<html>`/`<body>` (`_prepare_email_html_parts`), usa cabeçalho `<table class="eml-head-table">`, remove pixels/imagens remotas quebradas offline e renderiza via `_html_to_pdf_via_chromium()` (Microsoft Edge/Chrome local com `--headless=new`, `--disable-background-networking`, `CREATE_NO_WINDOW` e CSP `default-src 'none'; img-src data: file:; style-src 'unsafe-inline' data: file:; font-src data: file:;`). Nunca remova o CSP nem faça requisições externas; mantenha o fallback para `_html_string_to_pdf_bytes()` caso nenhum navegador Chromium esteja disponível.
 
 ### Otimização e Padrões de Código
 - **Regexes pré-compiladas:** sempre compile regexes (`re.compile`) em nível de módulo quando usadas dentro de loops por linha/célula/match (`_render_markdown_code_html`, `anonymizer.py`, `docx_viewer.py`, `pptx_viewer.py`, `_workbook`).
@@ -110,7 +140,11 @@ d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m unittest tests.test_webapp tes
 ```powershell
 d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m PyInstaller --noconfirm easyfiles.spec
 ```
-*(O arquivo `easyfiles.spec` empacota `main`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `assets`, `ui`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e `pt_core_news_md`.)*
+*(O arquivo `easyfiles.spec` empacota `main`, `pdf`, `word`, `powerpoint`, `excel`, `convert`, `pipeline`, `assets`, `ui`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e modelos spaCy instalados.)*
+
+### Instalador e Releases (`tools/easyfiles.iss` + `main/app_updater.py`)
+- O compilador Inno Setup 6 fica em `$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe` e gera `dist\EasyFiles-Setup-<versão>.exe`.
+- Para o auto-updater (`app_updater.py`) detectar e baixar uma atualização, publique o release no GitHub **sem** marcar `draft`/`prerelease`, com tag `v<versão>` (ex.: `v1.6.2`) estritamente maior que `APP_VERSION` (`main/app_info.py`) e anexe o **`EasyFiles-Setup-<versão>.exe`** (o `pick_installer_asset()` prioriza `.exe` com `setup` no nome).
 
 ---
 
@@ -140,7 +174,8 @@ O projeto utiliza `main` como branch principal de integração e mantém uma bra
    - Escopo: nome da pasta/módulo (`ui`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `main`, `tests`, `assets`, `tools`).
    - Exemplo: `feat(ui): add pipeline delete confirmation dialog` ou `fix(main): sanitize XLSX control characters`.
    - Descreva no corpo do commit **o porquê** da mudança quando envolver regra de negócio, bug sutil ou decisão de arquitetura.
-3. **Validação antes de integrar e enviar (`push`):**
+3. **Validação e atualização de documentação antes de integrar e enviar (`push`):**
    - Execute `d:\Projetos\EasyFiles\.venv\Scripts\python.exe -m unittest discover -s tests -v` antes de fechar o merge em `main` — nunca integre código quebrado.
+   - Sempre que as mudanças alterarem regras, arquitetura, fluxos ou armadilhas relevantes para agentes de IA, **atualize `AGENTS.md` imediatamente após as implementações**.
    - Faça o merge das branches de pasta para `main` (`git checkout main; git merge --no-ff <pasta>` ou `--ff-only`), atualize as branches sincronizadas e envie ao remoto (`git push origin main` e branches atualizadas).
    - Nunca faça `git add -A` cego incluindo artefatos locais ignorados (`.venv/`, `dist/`, `build/`, `*.spec`, `tools/libreoffice/`, `__pycache__/`) e nunca use `--force` em `main`.

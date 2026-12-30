@@ -28,6 +28,7 @@ import app_settings
 import app_updater
 import conversions
 import docx_viewer
+import eml_operations
 import i18n
 import operations
 import pptx_viewer
@@ -279,6 +280,37 @@ def _apply_dwm_rounded_corners(hwnd: int) -> bool:
         return False
 
 
+def _disable_webview_zoom(window) -> None:
+    """Prevent Edge WebView2 from zooming the whole app UI on Ctrl+Scroll / Ctrl++ / pinch."""
+    native, hwnd = _native_form(window)
+    if native is None or not hwnd:
+        return
+
+    def _apply() -> None:
+        browser = getattr(native, "browser", None)
+        wv = getattr(browser, "webview", None) if browser is not None else None
+        if wv is None:
+            return
+        try:
+            wv.ZoomFactor = 1.0
+        except Exception:
+            pass
+        core = getattr(wv, "CoreWebView2", None)
+        settings = getattr(core, "Settings", None) if core is not None else None
+        if settings is None:
+            return
+        for attr in ("IsZoomControlEnabled", "IsPinchZoomEnabled"):
+            try:
+                setattr(settings, attr, False)
+            except Exception:
+                pass
+
+    try:
+        _invoke_native(native, _apply)
+    except (AttributeError, OSError):
+        pass
+
+
 def _apply_rounded_corners(
     window,
     width: int | None = None,
@@ -331,6 +363,100 @@ def _apply_rounded_corners(
 
 
 
+_RESIZE_EDGES = frozenset({"n", "s", "e", "w", "ne", "nw", "se", "sw"})
+
+
+def _compute_resized_rect(
+    origin: tuple[int, int, int, int, float, str],
+    dx: float,
+    dy: float,
+    *,
+    min_w: int,
+    min_h: int,
+    max_w: int,
+    max_h: int,
+) -> tuple[int, int, int, int]:
+    """Compute physical (x, y, w, h) for an edge/corner resize drag."""
+    left, top, right, bottom, scale, edge = origin
+    min_pw = max(1, round(min_w * scale))
+    min_ph = max(1, round(min_h * scale))
+    max_pw = max(min_pw, round(max_w * scale))
+    max_ph = max(min_ph, round(max_h * scale))
+    pdx = round(float(dx) * scale)
+    pdy = round(float(dy) * scale)
+
+    new_left, new_top, new_right, new_bottom = left, top, right, bottom
+    if "e" in edge:
+        new_right = left + max(min_pw, min(max_pw, (right - left) + pdx))
+    if "w" in edge:
+        width = max(min_pw, min(max_pw, (right - left) - pdx))
+        new_left = right - width
+    if "s" in edge:
+        new_bottom = top + max(min_ph, min(max_ph, (bottom - top) + pdy))
+    if "n" in edge:
+        height = max(min_ph, min(max_ph, (bottom - top) - pdy))
+        new_top = bottom - height
+    return int(new_left), int(new_top), int(new_right - new_left), int(new_bottom - new_top)
+
+
+def _capture_resize_origin(window, edge: str) -> tuple[int, int, int, int, float, str] | None:
+    norm_edge = str(edge or "").strip().lower()
+    if window is None or norm_edge not in _RESIZE_EDGES:
+        return None
+    native, hwnd = _native_form(window)
+    if native is not None and hwnd:
+        rect = wintypes.RECT()
+        try:
+            if ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                scale = float(getattr(native, "_scale", None) or _scale())
+                return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom), scale, norm_edge)
+        except (AttributeError, OSError):
+            pass
+    left = int(getattr(window, "x", 0) or 0)
+    top = int(getattr(window, "y", 0) or 0)
+    width = max(1, int(getattr(window, "width", 540) or 540))
+    height = max(1, int(getattr(window, "height", 380) or 380))
+    return (left, top, left + width, top + height, 1.0, norm_edge)
+
+
+def _apply_resize_bounds(
+    window,
+    origin: tuple[int, int, int, int, float, str] | None,
+    dx: float,
+    dy: float,
+    *,
+    min_w: int,
+    min_h: int,
+) -> tuple[int, int, int, int] | None:
+    if window is None or origin is None:
+        return None
+    wl, wt, wr, wb = _work_area()
+    max_w = max(min_w, int((wr - wl) - 8))
+    max_h = max(min_h, int((wb - wt) - 8))
+    nx, ny, nw, nh = _compute_resized_rect(
+        origin, dx, dy, min_w=min_w, min_h=min_h, max_w=max_w, max_h=max_h,
+    )
+    native, hwnd = _native_form(window)
+    if native is not None and hwnd:
+        def _set() -> None:
+            try:
+                ctypes.windll.user32.SetWindowPos(
+                    hwnd, 0, nx, ny, nw, nh, 0x0004 | 0x0010,
+                )
+            except (AttributeError, OSError):
+                pass
+        try:
+            _invoke_native(native, _set)
+        except (AttributeError, OSError):
+            pass
+        _apply_rounded_corners(window)
+        return (nx, ny, nw, nh)
+    window.move(nx, ny)
+    window.resize(nw, nh)
+    _apply_rounded_corners(window, nw, nh)
+    return (nx, ny, nw, nh)
+
+
 class WebApi:
     """Methods called from the interface (``pywebview.api``) and from the tray menu."""
 
@@ -362,6 +488,7 @@ class WebApi:
         self._pipeline_session_dir: Path | None = None
         self._corner_handler = None
         self._drag_origin: tuple[int, int, float] | None = None
+        self._resize_origin: tuple[int, int, int, int, float, str] | None = None
         self._update_info: dict = app_updater.default_update_status()
         self._update_job: dict = {"state": "idle", "percent": 0, "message": ""}
 
@@ -390,6 +517,7 @@ class WebApi:
                     except Exception:
                         pass
             _apply_rounded_corners(self._window)
+            _disable_webview_zoom(self._window)
 
         try:
             _invoke_native(native, _bind)
@@ -417,6 +545,7 @@ class WebApi:
                     except Exception:
                         pass
             _apply_rounded_corners(window)
+            _disable_webview_zoom(window)
 
         try:
             _invoke_native(native, _bind)
@@ -562,7 +691,7 @@ class WebApi:
             return False
 
         win.events.shown += lambda: self._bind_picker_native_hooks(win)
-        win.events.loaded += lambda: self._bind_picker_drop_handlers(win)
+        win.events.loaded += lambda: (self._bind_picker_drop_handlers(win), _disable_webview_zoom(win))
         win.events.closing += _on_picker_closing
         return True
 
@@ -658,8 +787,8 @@ class WebApi:
         _apply_rounded_corners(self._window, width, height)
         self._fit_event.set()
 
-    def fit_viewer(self, target_width: int | None = None) -> dict[str, int]:
-        """Resize the window centered on screen; expand width up to the document width when requested."""
+    def fit_viewer(self, target_width: int | None = None, target_height: int | None = None) -> dict[str, int]:
+        """Resize the window centered on screen; expand width/height up to the work area when requested."""
         left, top, right, bottom = _work_area()
         work_w = max(460.0, right - left)
         work_h = max(460.0, bottom - top)
@@ -669,6 +798,9 @@ class WebApi:
             max_w = max(base, int(work_w - 2 * MARGIN))
             width = max(base, min(int(target_width), max_w))
         height = base
+        if target_height is not None:
+            max_h = max(460, int(work_h - 2 * MARGIN))
+            height = max(460, min(int(target_height), max_h))
         if self._window is not None:
             x = int(left + (work_w - width) / 2)
             y = int(top + (work_h - height) / 2)
@@ -725,6 +857,20 @@ class WebApi:
                 pass
             return
         self._window.move(int(x0 + round(float(dx))), int(y0 + round(float(dy))))
+
+    def start_window_resize(self, edge: str) -> list[int] | None:
+        """Record the window bounds before resizing a viewer window from an edge or corner."""
+        self._resize_origin = _capture_resize_origin(self._window, edge)
+        if self._resize_origin is None:
+            return None
+        l, t, r, b, _s, _e = self._resize_origin
+        return [l, t, r - l, b - t]
+
+    def resize_window(self, dx: float, dy: float) -> None:
+        """Resize the viewer window relative to the drag start point (logical DIP delta)."""
+        _apply_resize_bounds(
+            self._window, self._resize_origin, dx, dy, min_w=540, min_h=380,
+        )
 
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""
@@ -1066,13 +1212,14 @@ class WebApi:
             {"id": "word", "label": "Word", "icon": "file-word", "color": "#3B82F6", "exts": [".docx", ".doc"]},
             {"id": "powerpoint", "label": "PowerPoint", "icon": "file-powerpoint", "color": "#F97316", "exts": [".pptx", ".ppt"]},
             {"id": "excel", "label": "Excel", "icon": "file-excel", "color": "#22C55E", "exts": [".xlsx", ".xls", ".xlsm"]},
-            {"id": "images", "label": "Imagens", "icon": "file-image", "color": "#9CA3AF", "exts": [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"]},
-            {"id": "csv", "label": "CSV / TSV", "icon": "table", "color": "#22C55E", "exts": [".csv", ".tsv"]},
+            {"id": "images", "label": "Imagens", "icon": "file-image", "color": "#06B6D4", "exts": [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"]},
+            {"id": "csv", "label": "CSV / TSV", "icon": "table", "color": "#FACC15", "exts": [".csv", ".tsv"]},
             {"id": "json", "label": "JSON", "icon": "file-code", "color": "#FACC15", "exts": [".json", ".jsonl"]},
-            {"id": "txt", "label": "TXT", "icon": "file-lines", "color": "#9CA3AF", "exts": [".txt", ".log"]},
-            {"id": "markdown", "label": "Markdown", "icon": "hashtag", "color": "#9CA3AF", "exts": [".md", ".markdown"]},
+            {"id": "txt", "label": "TXT", "icon": "file-lines", "color": "#B8C0CC", "exts": [".txt", ".log"]},
+            {"id": "markdown", "label": "Markdown", "icon": "hashtag", "color": "#B8C0CC", "exts": [".md", ".markdown"]},
             {"id": "html", "label": "HTML", "icon": "code", "color": "#38BDF8", "exts": [".html", ".htm"]},
-            {"id": "references", "label": "Referências", "icon": "book-open", "color": "#EC4899", "exts": [".bib", ".ris", ".xml", ".nbib", ".rdf", ".enw"]},
+            {"id": "eml", "label": "E-mail (.eml)", "icon": "envelope", "color": "#FB7185", "exts": [".eml"]},
+            {"id": "references", "label": "Referências", "icon": "book-open", "color": "#B8C0CC", "exts": [".bib", ".ris", ".xml", ".nbib", ".rdf", ".enw"]},
         ]
 
     def list_picker_dir(
@@ -1231,7 +1378,14 @@ class WebApi:
             if ext == ".pptx":
                 preview = pptx_viewer.render_pptx_preview(target)
                 count = preview.get("page_count") or 1
-                return {**base, "kind": "html", "html": preview["html"], "meta": f"{count} {'slide' if count == 1 else 'slides'}"}
+                slide_w = float(preview.get("viewer_width") or 860)
+                scale = max(0.22, min(1.0, 236.0 / max(slide_w - 40.0, 1.0)))
+                ppt_html = preview["html"]
+                fit_css = (
+                    f"<style>.ppt-deck{{align-items:flex-start !important;zoom:{scale:.3f};}}</style>"
+                )
+                ppt_html = ppt_html.replace("</head>", f"{fit_css}</head>", 1) if "</head>" in ppt_html else fit_css + ppt_html
+                return {**base, "kind": "html", "html": ppt_html, "meta": f"{count} {'slide' if count == 1 else 'slides'}"}
             if ext in (".xlsx", ".xlsm"):
                 preview = conversions.render_excel_preview(target, max_rows=60, max_cols=14)
                 first_html = preview["sheets"][0]["html"] if preview.get("sheets") else ""
@@ -1239,7 +1393,10 @@ class WebApi:
                 return {**base, "kind": "html", "html": first_html, "meta": f"{count} {'aba' if count == 1 else 'abas'}"}
             if ext in (".md", ".markdown"):
                 preview = conversions.render_markdown_preview(target)
-                return {**base, "kind": "html", "html": preview["preview_html"], "meta": "Markdown"}
+                return {**base, "kind": "html", "html": preview["html"], "meta": "Markdown"}
+            if ext == ".eml":
+                preview = eml_operations.render_eml_preview(target)
+                return {**base, "kind": "html", "html": preview["html"], "meta": "E-mail (.eml)"}
             if ext in (".html", ".htm"):
                 raw_html = target.read_text(encoding="utf-8", errors="replace")
                 return {**base, "kind": "html", "html": raw_html, "meta": "Página HTML", "white_bg": True}
@@ -1442,7 +1599,7 @@ class WebApi:
     def pick_viewer_file(self) -> str:
         """Pick a file to open in EasyFiles' built-in viewers."""
         file_types = (
-            "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.xlsx;*.xlsm;*.md;*.markdown;*.html;*.htm;*.txt;*.csv;*.tsv;*.json;*.jsonl;*.log;*.xml;*.yaml;*.yml;*.ini;*.cfg;*.conf;*.toml)",
+            "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.xlsx;*.xlsm;*.md;*.markdown;*.html;*.htm;*.eml;*.txt;*.csv;*.tsv;*.json;*.jsonl;*.log;*.xml;*.yaml;*.yml;*.ini;*.cfg;*.conf;*.toml)",
             "Documentos PDF (*.pdf)",
             "Documentos Word (*.docx)",
             "Apresentações PowerPoint (*.pptx)",
@@ -1517,6 +1674,20 @@ class WebApi:
         if path.suffix.lower() not in (".md", ".markdown"):
             raise ValueError("O visualizador interno suporta apenas arquivos .md.")
         return conversions.render_markdown_preview(path)
+
+    def read_eml_html(self, target_path: str | None = None) -> dict:
+        path = self._resolve_recorded_path(target_path, "Não há arquivo de e-mail disponível para visualizar.")
+        if path.suffix.lower() != ".eml":
+            raise ValueError("O visualizador interno suporta apenas arquivos .eml.")
+        return eml_operations.render_eml_preview(path)
+
+    def read_eml_meta(self, target_path: str) -> dict:
+        if not target_path:
+            raise ValueError("Informe o caminho do arquivo .eml.")
+        path = Path(str(target_path)).expanduser().resolve()
+        if path.suffix.lower() != ".eml" or not path.is_file():
+            raise ValueError("Selecione um arquivo .eml válido.")
+        return eml_operations.read_eml_meta(path)
 
     def read_excel_html(self, target_path: str | None = None) -> dict:
         path = self._resolve_recorded_path(target_path, "Não há planilha disponível para visualizar.")
@@ -1753,6 +1924,40 @@ class WebApi:
         ).start()
         return True
 
+    def _build_pipeline_error_job(
+        self,
+        steps: list[dict],
+        input_paths: list[str],
+        exc: Exception,
+    ) -> dict:
+        if isinstance(exc, pipeline_engine.PipelineStepError):
+            op_id = exc.op_id
+            op_label = exc.op_label
+            failed_file = exc.failed_file
+            remaining_files = int(exc.remaining_files)
+            orig_exc = exc.original_error or exc
+        else:
+            op_id = str(steps[0].get("op_id") or "") if steps else ""
+            op_label = OPERATIONS[op_id].label if op_id in OPERATIONS else ""
+            failed_file = input_paths[0] if len(input_paths) == 1 else ""
+            remaining_files = 0
+            orig_exc = exc
+        target_list = [failed_file] if failed_file else list(input_paths)
+        can_repair = _is_repairable_pdf_error(op_id, target_list, orig_exc)
+        can_skip = remaining_files > 0 and bool(failed_file)
+        return {
+            "state": "error",
+            "is_pipeline": True,
+            "message": str(exc) or type(exc).__name__,
+            "op_id": op_id,
+            "failed_step_label": op_label,
+            "failed_file": failed_file,
+            "failed_file_name": Path(failed_file).name if failed_file else "",
+            "remaining_count": remaining_files,
+            "can_skip": can_skip,
+            "can_repair_pdf": can_repair,
+        }
+
     def _work_pipeline_segment(
         self,
         input_paths: list[str],
@@ -1762,6 +1967,7 @@ class WebApi:
         session_dir: Path,
     ) -> None:
         entry = None
+        paused_outputs: list[Path] = []
         try:
             with conversions.office_progress_hook(self._update_job_progress):
                 output = pipeline_engine.execute_pipeline(
@@ -1772,6 +1978,7 @@ class WebApi:
                     final_output=is_final,
                     temp_dir=session_dir,
                     file_progress_callback=self._update_job_files_label,
+                    out_paths=paused_outputs,
                 )
             final_op = OPERATIONS[steps[-1]["op_id"]]
             if is_final:
@@ -1787,15 +1994,14 @@ class WebApi:
                 }
                 self._cleanup_pipeline_session()
             else:
+                resolved = [str(p) for p in paused_outputs] if paused_outputs else [str(output)]
                 with self._lock:
-                    self._viewed_paths.add(str(output))
-                job = {"state": "paused", "path": str(output), "op_id": final_op.id}
+                    for item_path in resolved:
+                        self._viewed_paths.add(item_path)
+                job = {"state": "paused", "path": resolved[0], "paths": resolved, "op_id": final_op.id}
         except Exception as exc:
-            first_op_id = steps[0].get("op_id") if steps else None
-            job = {"state": "error", "message": str(exc) or type(exc).__name__}
-            if _is_repairable_pdf_error(first_op_id, input_paths, exc):
-                job["can_repair_pdf"] = True
-            else:
+            job = self._build_pipeline_error_job(steps, input_paths, exc)
+            if not (job.get("can_repair_pdf") or job.get("can_skip")):
                 self._cleanup_pipeline_session()
         with self._lock:
             self._job = job
@@ -1837,32 +2043,61 @@ class WebApi:
                 "time": datetime.now().strftime("%H:%M"),
             }
         except Exception as exc:
-            first_op_id = steps[0].get("op_id") if steps else None
-            job = {"state": "error", "message": str(exc) or type(exc).__name__}
-            if _is_repairable_pdf_error(first_op_id, input_paths, exc):
-                job["can_repair_pdf"] = True
+            job = self._build_pipeline_error_job(steps, input_paths, exc)
         with self._lock:
             self._job = job
             if entry is not None:
                 self._history.insert(0, entry)
 
-    def start_repair_and_retry_pipeline(self, input_paths: list[str], steps: list[dict], output_name: str = "") -> bool:
-        """Repair any PDF input into a temp folder and retry the failed pipeline."""
+    def start_repair_and_retry_pipeline(
+        self,
+        input_paths: list[str],
+        steps: list[dict],
+        output_name: str = "",
+        target_file: str = "",
+    ) -> bool:
+        """Repair failing (or all) PDF inputs into a temp folder and retry the failed pipeline."""
         with self._lock:
             if self._job.get("state") == "running":
                 return False
             self._job = {"state": "running", "message": "Reparando PDF…", "percent": 10}
         threading.Thread(
             target=self._work_repair_and_retry_pipeline,
-            args=(list(input_paths), list(steps), output_name),
+            args=(list(input_paths), list(steps), output_name, str(target_file or "")),
             daemon=True,
         ).start()
         return True
 
-    def _work_repair_and_retry_pipeline(self, input_paths: list[str], steps: list[dict], output_name: str) -> None:
+    def _replace_with_repaired_pdf(self, paths: list[str], temp_root: Path, target_file: str) -> tuple[list[str], int]:
+        if not target_file:
+            return self._repair_pdf_inputs(paths, temp_root)
+        target_norm = str(Path(target_file))
+        repaired_paths: list[str] = []
+        repaired_count = 0
+        for idx, raw in enumerate(paths):
+            src = Path(str(raw or "").strip())
+            if str(src) == target_norm and src.suffix.lower() == ".pdf" and src.is_file():
+                self._update_job_progress(f"Reparando {src.name}…", 20)
+                dest = temp_root / str(idx) / src.name
+                _repair_pdf_to_temp(src, dest)
+                repaired_paths.append(str(dest))
+                repaired_count += 1
+            else:
+                repaired_paths.append(str(raw))
+        return repaired_paths, repaired_count
+
+    def _work_repair_and_retry_pipeline(
+        self,
+        input_paths: list[str],
+        steps: list[dict],
+        output_name: str,
+        target_file: str = "",
+    ) -> None:
         try:
             with tempfile.TemporaryDirectory(prefix="easyfiles_repair_") as repair_tmp:
-                repaired_paths, repaired_count = self._repair_pdf_inputs(input_paths, Path(repair_tmp))
+                repaired_paths, repaired_count = self._replace_with_repaired_pdf(
+                    input_paths, Path(repair_tmp), target_file,
+                )
                 if repaired_count == 0:
                     raise ValueError("nenhum arquivo PDF válido encontrado para reparar")
                 self._update_job_progress("Reexecutando pipeline com PDF reparado…", 45)
@@ -1871,6 +2106,7 @@ class WebApi:
             with self._lock:
                 self._job = {
                     "state": "error",
+                    "is_pipeline": True,
                     "message": str(exc) or type(exc).__name__,
                     "can_repair_pdf": False,
                     "repair_attempted": True,
@@ -1880,6 +2116,65 @@ class WebApi:
             if self._job.get("state") == "done":
                 self._job["repaired"] = True
             else:
+                self._job["can_repair_pdf"] = False
+                self._job["repair_attempted"] = True
+
+    def start_repair_and_retry_pipeline_segment(
+        self,
+        input_paths: list[str],
+        steps: list[dict],
+        output_name: str = "",
+        is_final: bool = True,
+        target_file: str = "",
+    ) -> bool:
+        """Repair PDF(s) and retry the paused/interactive pipeline segment keeping session temp files."""
+        with self._lock:
+            if self._job.get("state") == "running":
+                return False
+            if self._pipeline_session_dir is None:
+                self._pipeline_session_dir = Path(tempfile.mkdtemp(prefix="easyfiles_pipe_"))
+            session_dir = self._pipeline_session_dir
+            self._job = {"state": "running", "message": "Reparando PDF…", "percent": 10}
+        threading.Thread(
+            target=self._work_repair_and_retry_segment,
+            args=(list(input_paths), list(steps), output_name, bool(is_final), session_dir, str(target_file or "")),
+            daemon=True,
+        ).start()
+        return True
+
+    def _work_repair_and_retry_segment(
+        self,
+        input_paths: list[str],
+        steps: list[dict],
+        output_name: str,
+        is_final: bool,
+        session_dir: Path,
+        target_file: str = "",
+    ) -> None:
+        try:
+            repair_root = session_dir / f"repair_{uuid4().hex[:6]}"
+            repair_root.mkdir(parents=True, exist_ok=True)
+            repaired_paths, repaired_count = self._replace_with_repaired_pdf(
+                input_paths, repair_root, target_file,
+            )
+            if repaired_count == 0:
+                raise ValueError("nenhum arquivo PDF válido encontrado para reparar")
+            self._update_job_progress("Reexecutando etapa com PDF reparado…", 45)
+            self._work_pipeline_segment(repaired_paths, steps, output_name, is_final, session_dir)
+        except Exception as exc:
+            with self._lock:
+                self._job = {
+                    "state": "error",
+                    "is_pipeline": True,
+                    "message": str(exc) or type(exc).__name__,
+                    "can_repair_pdf": False,
+                    "repair_attempted": True,
+                }
+            return
+        with self._lock:
+            if self._job.get("state") == "done":
+                self._job["repaired"] = True
+            elif self._job.get("state") == "error":
                 self._job["can_repair_pdf"] = False
                 self._job["repair_attempted"] = True
 
@@ -2023,6 +2318,7 @@ class _PickerBridge:
     def __init__(self, owner: WebApi) -> None:
         self._owner = owner
         self._drag_origin: tuple[int, int, float] | None = None
+        self._resize_origin: tuple[int, int, int, int, float, str] | None = None
 
     def get_init(self) -> dict:
         return dict(self._owner._picker_config or {})
@@ -2080,6 +2376,20 @@ class _PickerBridge:
             return
         win.move(start_x + round(dx), start_y + round(dy))
 
+    def start_window_resize(self, edge: str) -> list[int] | None:
+        """Record the picker window bounds before resizing from an edge or corner."""
+        self._resize_origin = _capture_resize_origin(self._owner._picker_window, edge)
+        if self._resize_origin is None:
+            return None
+        l, t, r, b, _s, _e = self._resize_origin
+        return [l, t, r - l, b - t]
+
+    def resize_window(self, dx: float, dy: float) -> None:
+        """Resize the picker window relative to the drag start point (logical DIP delta)."""
+        _apply_resize_bounds(
+            self._owner._picker_window, self._resize_origin, dx, dy, min_w=540, min_h=360,
+        )
+
 
 class _QuietHandler(SimpleHTTPRequestHandler):
     extensions_map = {
@@ -2125,7 +2435,7 @@ def create_window(api: WebApi) -> webview.Window:
         background_color=BACKGROUND,
     )
     api.attach(window)
-    window.events.loaded += lambda: api._bind_drop_handlers(window)
+    window.events.loaded += lambda: (api._bind_drop_handlers(window), _disable_webview_zoom(window))
     window.events.shown += lambda: api._bind_native_hooks(window)
     window.events.closing += api.on_closing
     api.start_update_check()
