@@ -23,7 +23,7 @@ from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "main"))
 
-from downloads import output_directory, output_file, output_name, with_extension
+from downloads import output_directory, output_file, output_name, temporary_output_dir, with_extension
 from extraction import _encode as encode_image, extract_pdf_page_tables, save_tables
 import portable_libreoffice
 
@@ -497,9 +497,29 @@ def pdf_to_jpg(source: Path, folder_name: str) -> Path:
     return _pdf_to_images(source, folder_name, "jpg")
 
 
+def pdf_to_webp(source: Path, folder_name: str) -> Path:
+    return _pdf_to_images(source, folder_name, "webp")
+
+
+def pdf_to_tiff(source: Path, folder_name: str) -> Path:
+    return _pdf_to_images(source, folder_name, "tiff")
+
+
+def pdf_to_bmp(source: Path, folder_name: str) -> Path:
+    return _pdf_to_images(source, folder_name, "bmp")
+
+
+def pdf_to_ico(source: Path, folder_name: str) -> Path:
+    return _pdf_to_images(source, folder_name, "ico")
+
+
 def _pdf_to_images(source: Path, folder_name: str, extension: str) -> Path:
     import pymupdf
 
+    fmt = extension.strip().lower().lstrip(".")
+    fmt = {"jpeg": "jpg", "tif": "tiff"}.get(fmt, fmt)
+    if fmt not in ("png", "jpg", "webp", "tiff", "bmp", "ico"):
+        raise ValueError(f"formato de imagem inválido: {extension}")
     output_name(folder_name)
     with tempfile.TemporaryDirectory() as temp:
         temp_dir = Path(temp)
@@ -507,11 +527,82 @@ def _pdf_to_images(source: Path, folder_name: str, extension: str) -> Path:
             if not document.page_count:
                 raise ValueError("o PDF não contém páginas")
             for index, page in enumerate(document, start=1):
-                page.get_pixmap(dpi=150, alpha=False).save(str(temp_dir / f"pagina_{index:03}.{extension}"))
+                target = temp_dir / f"pagina_{index:03}.{fmt}"
+                pixmap = page.get_pixmap(dpi=150, alpha=False)
+                if fmt in ("png", "jpg"):
+                    pixmap.save(str(target))
+                else:
+                    with Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples) as img:
+                        target.write_bytes(encode_image(img, fmt))
         destination = output_directory(folder_name)
         for image in temp_dir.iterdir():
             shutil.copyfile(image, destination / image.name)
     return destination
+
+
+PDF_HTML_MODES = ("Layout fiel", "Texto corrido")
+
+
+def pdf_to_html(source: Path, name: str, mode: str = "Layout fiel") -> Path:
+    """Convert a PDF file into a standalone HTML5 page (fixed visual layout or reflowable text)."""
+    import pymupdf
+
+    if mode not in PDF_HTML_MODES:
+        raise ValueError(f"modo inválido: {mode}")
+
+    if mode == "Texto corrido":
+        with tempfile.TemporaryDirectory(prefix="easyfiles_pdf_html_") as temp:
+            temp_dir = Path(temp)
+            with temporary_output_dir(temp_dir):
+                md_path = pdf_to_markdown(source, f"{source.stem}.md")
+            md_text = _read_text_file(md_path)
+            if not md_text.strip():
+                raise ValueError("o PDF não contém texto para converter em HTML")
+            html_text = _markdown_to_html_string(md_text, title=source.stem)
+            html_text = _inline_local_images(html_text, md_path.parent)
+    else:
+        sections: list[str] = []
+        has_content = False
+        with pymupdf.open(source) as document:
+            if not document.page_count:
+                raise ValueError("o PDF não contém páginas")
+            for idx, page in enumerate(document, start=1):
+                rect = page.rect
+                page_html = page.get_text("html") or ""
+                if "<img" in page_html or re.sub(r"<[^>]+>", "", page_html).strip():
+                    has_content = True
+                w_pt = max(1.0, float(rect.width))
+                h_pt = max(1.0, float(rect.height))
+                sections.append(
+                    f'<section class="ef-pdf-page" data-page="{idx}" '
+                    f'style="width:{w_pt:.2f}pt;min-height:{h_pt:.2f}pt;">\n{page_html}\n</section>'
+                )
+        if not has_content:
+            raise ValueError(
+                "o PDF não contém texto ou imagens (use PDF > Otimizar > OCR PDF antes, se for digitalizado)"
+            )
+        safe_title = html_lib.escape(source.stem)
+        body = "\n".join(sections)
+        html_text = (
+            "<!doctype html>\n"
+            '<html lang="pt-BR">\n<head>\n'
+            '<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            f"<title>{safe_title}</title>\n"
+            "<style>\n"
+            "  * { box-sizing: border-box; }\n"
+            "  body { margin: 0; padding: 24px 12px; background: #1e1f24; display: flex; flex-direction: column; align-items: center; gap: 20px; }\n"
+            "  .ef-pdf-page { position: relative; background: #fff; color: #111; box-shadow: 0 8px 28px rgba(0,0,0,0.38); overflow: hidden; max-width: 100%; }\n"
+            "  .ef-pdf-page > div { position: relative !important; width: 100% !important; height: 100% !important; }\n"
+            "  @media print { body { padding: 0; background: #fff; gap: 0; } .ef-pdf-page { box-shadow: none; page-break-after: always; } }\n"
+            "</style>\n"
+            f"</head>\n<body>\n{body}\n</body>\n</html>\n"
+        )
+
+    out_name = with_extension(name, ".html")
+    with output_file(out_name) as (output, file):
+        file.write(html_text.encode("utf-8"))
+    return output
 
 
 def _pdf_document_to_pptx(document, out_name: str, empty_error: str) -> Path:
@@ -937,6 +1028,94 @@ def _prepare_html_for_pdf(html_text: str) -> tuple[str, str, bool]:
 
     landscape = bool(_PAGE_LANDSCAPE_RE.search(cleaned)) or _has_wide_table(cleaned)
     return cleaned, _HTML_SAFE_USER_CSS, landscape
+
+
+_CHROMIUM_OFFLINE_CSP = (
+    "<meta http-equiv=\"Content-Security-Policy\" "
+    "content=\"default-src 'none'; img-src data: file:; style-src 'unsafe-inline' data: file:; font-src data: file:;\">"
+)
+
+
+def _find_chromium_executable() -> Path | None:
+    """Locate a locally installed Chromium-based browser (Edge or Chrome) for offline print-to-PDF."""
+    for name in ("msedge", "chrome", "chromium", "brave"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pfx86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        Path(pfx86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(pf) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(pfx86) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(local) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(pf) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _inject_offline_csp(html_text: str) -> str:
+    cleaned = _SCRIPT_TAG_RE.sub("", html_text)
+    if re.search(r"http-equiv\s*=\s*['\"]Content-Security-Policy['\"]", cleaned, re.IGNORECASE):
+        return cleaned
+    if _HEAD_OPEN_RE.search(cleaned):
+        return _HEAD_OPEN_RE.sub(rf"\1{_CHROMIUM_OFFLINE_CSP}", cleaned, count=1)
+    return f"<!doctype html><html><head><meta charset=\"utf-8\">{_CHROMIUM_OFFLINE_CSP}</head><body>{cleaned}</body></html>"
+
+
+def _html_to_pdf_via_chromium(html_text: str, *, timeout: int = 30) -> bytes | None:
+    """Render HTML to PDF bytes using local headless Edge/Chrome strictly offline.
+
+    Returns ``None`` if no Chromium browser is available or if rendering fails/times out,
+    so callers can fall back cleanly to ``_html_string_to_pdf_bytes``.
+    """
+    exe = _find_chromium_executable()
+    if exe is None:
+        return None
+
+    safe_html = _inject_offline_csp(html_text)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    with tempfile.TemporaryDirectory(prefix="easyfiles_chromium_pdf_") as temp:
+        td = Path(temp)
+        html_path = td / "document.html"
+        pdf_path = td / "output.pdf"
+        profile_dir = td / "profile"
+        html_path.write_text(safe_html, encoding="utf-8")
+
+        cmd = [
+            str(exe),
+            "--headless=new",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--disable-extensions",
+            "--no-pdf-header-footer",
+            f"--user-data-dir={profile_dir}",
+            f"--print-to-pdf={pdf_path}",
+            html_path.as_uri(),
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                creationflags=creationflags,
+            )
+            if res.returncode == 0 and pdf_path.is_file() and pdf_path.stat().st_size > 0:
+                return pdf_path.read_bytes()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 def _html_string_to_pdf_bytes(html_text: str, archive_dir: Path | None = None) -> bytes:
@@ -2613,6 +2792,381 @@ def format_json(source: Path, name: str, mode: str = "Formatar (indentado)") -> 
     return output
 
 
+_XML_ENTITY_DECL_RE = re.compile(r"<!\s*ENTITY\b", re.IGNORECASE)
+_HTML_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_HTML_RAW_PRESERVE_TAGS = frozenset({"pre", "textarea", "script", "style"})
+_HTML_COMMENT_WS_RE = re.compile(r"\s+")
+_FMT_MD_FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})")
+_FMT_MD_HEADING_RE = re.compile(r"^#{1,6}\s+")
+_FMT_MD_UL_RE = re.compile(r"^(\s*)([-*+])(\s+)(.*)$")
+_FMT_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+
+
+def _strip_xml_ws(elem) -> None:
+    if elem.text is not None and not elem.text.strip():
+        elem.text = None
+    if elem.tail is not None and not elem.tail.strip():
+        elem.tail = None
+    for child in elem:
+        _strip_xml_ws(child)
+
+
+def format_xml(source: Path, name: str, mode: str = "Formatar (indentado)") -> Path:
+    """Validate and format (pretty-print) or minify an .xml file cleanly."""
+    import xml.etree.ElementTree as ET
+
+    text = _read_text_file(source)
+    if _XML_ENTITY_DECL_RE.search(text):
+        raise ValueError("XML não suportado: declarações <!ENTITY> não são permitidas por segurança")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"XML inválido: {exc}") from exc
+
+    _strip_xml_ws(root)
+    if mode != "Minificar (compacto)":
+        ET.indent(root, space="  ", level=0)
+    rendered = ET.tostring(root, encoding="unicode", xml_declaration=True)
+    with output_file(with_extension(name, ".xml")) as (output, file):
+        file.write((rendered + "\n").encode("utf-8"))
+    return output
+
+
+def _format_html_attrs(attrs: list[tuple[str, str | None]]) -> str:
+    parts: list[str] = []
+    for k, v in attrs:
+        if v is None:
+            parts.append(k)
+        else:
+            parts.append(f'{k}="{html_lib.escape(v, quote=True)}"')
+    return (" " + " ".join(parts)) if parts else ""
+
+
+def format_html(source: Path, name: str, mode: str = "Formatar (indentado)") -> Path:
+    """Format (indent) or minify an .html/.htm file preserving raw blocks (<pre>, <script>, <style>)."""
+    from html.parser import HTMLParser
+
+    text = _read_text_file(source)
+    minify = mode == "Minificar (compacto)"
+    out: list[str] = []
+    state = {"depth": 0, "raw_depth": 0}
+
+    class _FmtParser(HTMLParser):
+        def _indent(self) -> str:
+            return "  " * max(0, state["depth"])
+
+        def handle_decl(self, decl: str) -> None:
+            token = f"<!{decl.strip()}>"
+            out.append(token if minify else f"{token}\n")
+
+        def handle_comment(self, data: str) -> None:
+            if minify:
+                if data.lstrip().startswith("[if "):
+                    out.append(f"<!--{data}-->")
+                return
+            out.append(f"{self._indent()}<!--{data}-->\n")
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            t = tag.lower()
+            token = f"<{t}{_format_html_attrs(attrs)}>"
+            if minify:
+                out.append(token)
+            elif state["raw_depth"] > 0:
+                out.append(token)
+            else:
+                out.append(f"{self._indent()}{token}\n")
+            if t in _HTML_RAW_PRESERVE_TAGS:
+                state["raw_depth"] += 1
+            if t not in _HTML_VOID_TAGS:
+                state["depth"] += 1
+
+        def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            t = tag.lower()
+            token = f"<{t}{_format_html_attrs(attrs)} />" if not minify else f"<{t}{_format_html_attrs(attrs)}>"
+            if minify or state["raw_depth"] > 0:
+                out.append(token)
+            else:
+                out.append(f"{self._indent()}{token}\n")
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t in _HTML_VOID_TAGS:
+                return
+            was_raw = state["raw_depth"] > 0
+            if t in _HTML_RAW_PRESERVE_TAGS and state["raw_depth"] > 0:
+                state["raw_depth"] -= 1
+            if state["depth"] > 0:
+                state["depth"] -= 1
+            token = f"</{t}>"
+            if minify or (was_raw and state["raw_depth"] > 0):
+                out.append(token)
+            else:
+                out.append(f"{self._indent()}{token}\n")
+
+        def handle_data(self, data: str) -> None:
+            if state["raw_depth"] > 0:
+                out.append(data)
+                return
+            if minify:
+                collapsed = _HTML_COMMENT_WS_RE.sub(" ", data)
+                if collapsed.strip():
+                    out.append(collapsed)
+                return
+            stripped = data.strip()
+            if not stripped:
+                return
+            for line in stripped.splitlines():
+                clean_line = line.strip()
+                if clean_line:
+                    out.append(f"{self._indent()}{clean_line}\n")
+
+        def handle_entityref(self, name_ref: str) -> None:
+            out.append(f"&{name_ref};")
+
+        def handle_charref(self, name_ref: str) -> None:
+            out.append(f"&#{name_ref};")
+
+    parser = _FmtParser(convert_charrefs=False)
+    parser.feed(text)
+    parser.close()
+
+    rendered = "".join(out)
+    if not minify:
+        rendered = _MULTI_BLANK_LINE_RE.sub("\n\n", rendered).strip("\n") + "\n"
+    else:
+        rendered = rendered.strip() + "\n"
+    with output_file(with_extension(name, ".html")) as (output, file):
+        file.write(rendered.encode("utf-8"))
+    return output
+
+
+def _resolve_text_encoding(encoding_mode: str) -> str:
+    return {
+        "UTF-8 com BOM (Excel)": "utf-8-sig",
+        "Windows-1252": "cp1252",
+    }.get(encoding_mode, "utf-8")
+
+
+def format_csv(
+    source: Path,
+    name: str,
+    delimiter: str = "Ponto e vírgula (;)",
+    encoding_mode: str = "UTF-8",
+    line_ending: str = "CRLF (Windows)",
+    quoting: str = "Mínimo",
+) -> Path:
+    """Validate column consistency and standardize delimiter, encoding, quoting and line endings of a CSV/TSV file."""
+    text = _read_text_file(source)
+    src_delim = _detect_csv_delimiter(text, source.suffix.lower())
+    rows = list(csv.reader(io.StringIO(text), delimiter=src_delim))
+    if not rows:
+        raise ValueError("o arquivo CSV está vazio")
+
+    non_empty = [(idx + 1, row) for idx, row in enumerate(rows) if any(cell != "" for cell in row)]
+    if non_empty:
+        expected = len(non_empty[0][1])
+        for line_no, row in non_empty[1:]:
+            if len(row) != expected:
+                raise ValueError(
+                    f"CSV inconsistente: linha {line_no} tem {len(row)} coluna(s), esperado {expected}"
+                )
+
+    target_delim = {
+        "Vírgula (,)": ",",
+        "Ponto e vírgula (;)": ";",
+        "Tab (\\t)": "\t",
+    }.get(delimiter, src_delim)
+    newline = "\r\n" if "CRLF" in line_ending else "\n"
+    quote_mode = csv.QUOTE_ALL if quoting == "Todos os campos" else csv.QUOTE_MINIMAL
+    enc = _resolve_text_encoding(encoding_mode)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=target_delim, lineterminator=newline, quoting=quote_mode)
+    writer.writerows(rows)
+    ext = ".tsv" if target_delim == "\t" else ".csv"
+    encoded = buf.getvalue().encode(enc, errors="replace" if enc == "cp1252" else "strict")
+    with output_file(with_extension(name, ext)) as (output, file):
+        file.write(encoded)
+    return output
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not stripped.endswith("\\|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in _MD_TABLE_CELL_SPLIT_RE.split(stripped)]
+
+
+def _format_md_table_block(block: list[str]) -> list[str]:
+    header = _split_md_table_row(block[0])
+    sep_cells = _split_md_table_row(block[1])
+    data_rows = [_split_md_table_row(line) for line in block[2:]]
+    num_cols = max(len(header), len(sep_cells), *(len(r) for r in data_rows), 1)
+
+    aligns: list[str] = []
+    for c in range(num_cols):
+        raw_sep = sep_cells[c] if c < len(sep_cells) else "---"
+        left = raw_sep.startswith(":")
+        right = raw_sep.endswith(":")
+        if left and right:
+            aligns.append("center")
+        elif right:
+            aligns.append("right")
+        else:
+            aligns.append("left")
+
+    all_rows = [header, *data_rows]
+    widths = [3] * num_cols
+    for r in all_rows:
+        for c in range(num_cols):
+            val = r[c] if c < len(r) else ""
+            widths[c] = max(widths[c], len(val))
+
+    def _render_row(r: list[str]) -> str:
+        cells = [(r[c] if c < len(r) else "").ljust(widths[c]) for c in range(num_cols)]
+        return "| " + " | ".join(cells) + " |"
+
+    sep_out: list[str] = []
+    for c in range(num_cols):
+        w = widths[c]
+        if aligns[c] == "center":
+            sep_out.append(":" + "-" * max(1, w - 2) + ":")
+        elif aligns[c] == "right":
+            sep_out.append("-" * max(2, w - 1) + ":")
+        else:
+            sep_out.append("-" * w)
+
+    result = [_render_row(header), "| " + " | ".join(sep_out) + " |"]
+    for r in data_rows:
+        result.append(_render_row(r))
+    return result
+
+
+def format_markdown(
+    source: Path,
+    name: str,
+    list_marker: str = "Hífen (-)",
+    align_tables: str = "Sim",
+) -> Path:
+    """Normalize spacing, headings, list markers and table alignment in a Markdown (.md) file."""
+    text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.split("\n")
+    out: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    target_marker = {"Hífen (-)": "-", "Asterisco (*)": "*"}.get(list_marker)
+    should_align = align_tables == "Sim"
+
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        fence_match = _FMT_MD_FENCE_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(2)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                in_fence = False
+            out.append(line.rstrip())
+            i += 1
+            continue
+
+        if in_fence:
+            out.append(line)
+            i += 1
+            continue
+
+        # Detect Markdown table blocks
+        if should_align and "|" in line and i + 1 < len(lines) and _FMT_MD_TABLE_SEP_RE.match(lines[i + 1]):
+            table_block = [line, lines[i + 1]]
+            j = i + 2
+            while j < len(lines) and lines[j].strip() and "|" in lines[j] and not _FMT_MD_FENCE_RE.match(lines[j]):
+                table_block.append(lines[j])
+                j += 1
+            if out and out[-1] != "":
+                out.append("")
+            out.extend(_format_md_table_block(table_block))
+            if j < len(lines) and lines[j].strip():
+                out.append("")
+            i = j
+            continue
+
+        cleaned = line.rstrip()
+        if not cleaned:
+            if out and out[-1] != "":
+                out.append("")
+            i += 1
+            continue
+
+        if _FMT_MD_HEADING_RE.match(cleaned):
+            if out and out[-1] != "":
+                out.append("")
+            out.append(cleaned)
+            if i + 1 < len(lines) and lines[i + 1].strip() and not _FMT_MD_HEADING_RE.match(lines[i + 1].strip()):
+                out.append("")
+            i += 1
+            continue
+
+        if target_marker:
+            ul_match = _FMT_MD_UL_RE.match(cleaned)
+            if ul_match:
+                cleaned = f"{ul_match.group(1)}{target_marker} {ul_match.group(4)}"
+        out.append(cleaned)
+        i += 1
+
+    while out and out[0] == "":
+        out.pop(0)
+    while out and out[-1] == "":
+        out.pop()
+    rendered = "\n".join(out) + ("\n" if out else "")
+    with output_file(with_extension(name, ".md")) as (output, file):
+        file.write(rendered.encode("utf-8"))
+    return output
+
+
+def format_txt(
+    source: Path,
+    name: str,
+    line_ending: str = "LF (Unix)",
+    encoding_mode: str = "UTF-8",
+    blank_lines: str = "Reduzir duplicadas",
+) -> Path:
+    """Clean trailing whitespace, normalize blank lines, line endings and encoding of a .txt file."""
+    text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
+    raw_lines = [line.rstrip() for line in text.split("\n")]
+
+    if blank_lines == "Remover todas":
+        lines = [line for line in raw_lines if line != ""]
+    elif blank_lines == "Reduzir duplicadas":
+        lines = []
+        for line in raw_lines:
+            if line == "" and lines and lines[-1] == "":
+                continue
+            lines.append(line)
+        while lines and lines[0] == "":
+            lines.pop(0)
+        while lines and lines[-1] == "":
+            lines.pop()
+    else:
+        lines = raw_lines
+
+    newline = "\r\n" if "CRLF" in line_ending else "\n"
+    enc = _resolve_text_encoding(encoding_mode)
+    rendered = newline.join(lines) + (newline if lines else "")
+    encoded = rendered.encode(enc, errors="replace" if enc == "cp1252" else "strict")
+    with output_file(with_extension(name, ".txt")) as (output, file):
+        file.write(encoded)
+    return output
+
+
 def _keep_word_spaces() -> None:
     # pdf2docx drops whitespace-only spans without style, so the space between
     # words disappears and words are glued together ("Resolvingissues").
@@ -2653,6 +3207,7 @@ def pdf_to_word(source: Path, name: str) -> Path:
         with converted.open("rb") as source_file, output_file(name) as (output, target):
             shutil.copyfileobj(source_file, target)
     return output
+
 
 
 def _portable_libreoffice_candidates() -> list[Path]:
@@ -3148,3 +3703,746 @@ def office_to_pdf(source: Path, name: str) -> Path:
         with converted.open("rb") as source_file, output_file(name) as (output, target):
             shutil.copyfileobj(source_file, target)
     return output
+
+
+# ----- expanded local conversions (Word, PowerPoint, JSON, XML, TXT, Markdown, HTML) -----
+
+_CONV_XML_TAG_BAD_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_CONV_MD_STRIP_IMG_RE = re.compile(r"!\[([^\]]*)\]\([^)]+\)")
+_CONV_MD_STRIP_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_CONV_MD_STRIP_HEAD_RE = re.compile(r"^#{1,6}\s+", re.M)
+_CONV_MD_STRIP_QUOTE_RE = re.compile(r"^>\s?", re.M)
+_CONV_MD_STRIP_EMPH_RE = re.compile(r"(\*\*\*|\*\*|\*|___|__|_|~~|`)(.+?)\1")
+_CONV_MD_STRIP_HR_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$", re.M)
+_CONV_HTML_WS_RE = re.compile(r"[ \t\r\n]+")
+_CONV_MULTI_NL_RE = re.compile(r"\n{3,}")
+
+
+def _write_utf8(name: str, ext: str, content: str) -> Path:
+    with output_file(with_extension(name, ext)) as (output, file):
+        file.write(content.encode("utf-8"))
+    return output
+
+
+def _rows_to_html_table_doc(title: str, rows: list[list[str]]) -> str:
+    if not rows:
+        body = "<p><em>(Sem dados)</em></p>"
+    else:
+        col_count = max(len(r) for r in rows)
+        hdr = rows[0] + [""] * (col_count - len(rows[0]))
+        ths = "".join(f"<th>{html_lib.escape(str(c))}</th>" for c in hdr)
+        trs = []
+        for r in rows[1:]:
+            padded = r + [""] * (col_count - len(r))
+            trs.append("<tr>" + "".join(f"<td>{html_lib.escape(str(c))}</td>" for c in padded) + "</tr>")
+        body = f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>"
+    return (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+        f"<title>{html_lib.escape(title)}</title><style>"
+        "body{margin:24px;font:13px/1.5 'Segoe UI',Arial,sans-serif;color:#111827;background:#FFFFFF;}"
+        "h1{margin:0 0 14px;font-size:18px;}"
+        "table{border-collapse:collapse;width:100%;font-size:12px;}"
+        "th,td{border:1px solid #CBD5E1;padding:6px 9px;text-align:left;vertical-align:top;word-wrap:break-word;}"
+        "thead th{background:#F1F5F9;font-weight:700;}"
+        "tbody tr:nth-child(even) td{background:#F8FAFC;}"
+        f"</style></head><body><h1>{html_lib.escape(title)}</h1>{body}</body></html>\n"
+    )
+
+
+def _rows_to_markdown_table(title: str, rows: list[list[str]]) -> str:
+    if not rows:
+        return f"# {title}\n"
+    col_count = max(len(r) for r in rows)
+
+    def _esc(val: object) -> str:
+        return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+    hdr = [_esc(c) for c in (rows[0] + [""] * (col_count - len(rows[0])))]
+    lines = [
+        f"# {title}",
+        "",
+        "| " + " | ".join(hdr) + " |",
+        "| " + " | ".join("---" for _ in range(col_count)) + " |",
+    ]
+    for r in rows[1:]:
+        padded = [_esc(c) for c in (r + [""] * (col_count - len(r)))]
+        lines.append("| " + " | ".join(padded) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _rows_to_csv_text(rows: list[list[str]], delimiter: str = ";") -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=delimiter, lineterminator="\r\n")
+    writer.writerows(rows)
+    return buf.getvalue()
+
+
+def _parse_json_tables(source: Path) -> tuple[object, list[tuple[str, list[list[str]]]]]:
+    text = _read_text_file(source)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"JSON inválido: {exc}") from exc
+    tables: list[tuple[str, list[list[str]]]] = []
+    if isinstance(data, list):
+        tables.append(_json_rows_to_table(source.stem or "Dados", data))
+    elif isinstance(data, dict):
+        if "tabela" in data and "linhas" in data and isinstance(data["linhas"], list):
+            tables.append((str(data["tabela"] or "Dados"), data["linhas"]))
+        elif any(isinstance(v, list) for v in data.values()):
+            for key, val in data.items():
+                if isinstance(val, list):
+                    tables.append(_json_rows_to_table(str(key), val))
+                else:
+                    tables.append((str(key), [["Chave", "Valor"], [str(key), json.dumps(val, ensure_ascii=False) if isinstance(val, dict) else ("" if val is None else str(val))]]))
+        else:
+            tables.append((
+                source.stem or "Dados",
+                [["Chave", "Valor"], *([[str(k), json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else ("" if v is None else str(v))] for k, v in data.items()])],
+            ))
+    else:
+        tables.append((source.stem or "Dados", [["Valor"], [str(data)]]))
+    return data, tables
+
+
+def _safe_xml_tag(raw: str) -> str:
+    tag = _CONV_XML_TAG_BAD_RE.sub("_", str(raw or "item")).strip("._-") or "item"
+    if tag[0].isdigit():
+        tag = f"n_{tag}"
+    return tag
+
+
+def _build_xml_node(ET, parent, key: str, value: object) -> None:
+    if isinstance(value, list):
+        for item in value:
+            _build_xml_node(ET, parent, key, item)
+    elif isinstance(value, dict):
+        elem = ET.SubElement(parent, _safe_xml_tag(key))
+        for k, v in value.items():
+            _build_xml_node(ET, elem, str(k), v)
+    else:
+        elem = ET.SubElement(parent, _safe_xml_tag(key))
+        elem.text = "" if value is None else (json.dumps(value) if isinstance(value, bool) else str(value))
+
+
+def _parse_xml_root(source: Path):
+    import xml.etree.ElementTree as ET
+
+    text = _read_text_file(source)
+    if _XML_ENTITY_DECL_RE.search(text):
+        raise ValueError("XML não suportado: declarações <!ENTITY> não são permitidas por segurança")
+    try:
+        return ET, ET.fromstring(text), text
+    except ET.ParseError as exc:
+        raise ValueError(f"XML inválido: {exc}") from exc
+
+
+def _xml_elem_to_obj(elem) -> object:
+    children = list(elem)
+    attrs = {f"@{k}": v for k, v in elem.attrib.items()}
+    text = (elem.text or "").strip()
+    if not children and not attrs:
+        return text
+    obj: dict[str, object] = dict(attrs)
+    if text:
+        obj["#text"] = text
+    for child in children:
+        tag = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+        val = _xml_elem_to_obj(child)
+        if tag in obj:
+            if not isinstance(obj[tag], list):
+                obj[tag] = [obj[tag]]
+            obj[tag].append(val)
+        else:
+            obj[tag] = val
+    return obj
+
+
+def _xml_root_to_rows(root) -> list[list[str]]:
+    def _strip_ns(tag: str) -> str:
+        return tag.split("}", 1)[-1] if "}" in tag else tag
+
+    def _flatten(elem, prefix: str = "") -> dict[str, str]:
+        out: dict[str, str] = {}
+        for k, v in elem.attrib.items():
+            out[f"{prefix}@{k}"] = str(v)
+        children = list(elem)
+        if not children:
+            val = (elem.text or "").strip()
+            if prefix:
+                out[prefix] = val
+            elif val:
+                out[_strip_ns(elem.tag)] = val
+        else:
+            for ch in children:
+                name = _strip_ns(ch.tag)
+                sub_key = f"{prefix}.{name}" if prefix else name
+                sub = _flatten(ch, sub_key)
+                for sk, sv in sub.items():
+                    if sk in out and out[sk] and sv:
+                        out[sk] = f"{out[sk]}; {sv}"
+                    else:
+                        out[sk] = sv
+        return out
+
+    children = list(root)
+    if not children:
+        flat = _flatten(root)
+        return [["Campo", "Valor"], *([[k, v] for k, v in flat.items()] or [[_strip_ns(root.tag), ""]])]
+
+    records = [_flatten(ch) for ch in children]
+    headers: list[str] = []
+    seen: set[str] = set()
+    for rec in records:
+        for k in rec:
+            if k not in seen:
+                seen.add(k)
+                headers.append(k)
+    if not headers:
+        return [[_strip_ns(ch.tag)] for ch in children]
+    return [headers, *([[rec.get(h, "") for h in headers] for rec in records])]
+
+
+# --- Word (.docx) ---
+
+def word_to_html(source: Path, name: str) -> Path:
+    """Convert a .docx document into a standalone HTML5 file."""
+    word_dir = str(Path(__file__).resolve().parent.parent / "word")
+    if word_dir not in sys.path:
+        sys.path.insert(0, word_dir)
+    import docx_viewer
+
+    if source.suffix.lower() != ".docx":
+        raise ValueError("selecione um arquivo .docx")
+    preview = docx_viewer.render_docx_preview(source)
+    return _write_utf8(name, ".html", preview["html"])
+
+
+def word_to_txt(source: Path, name: str) -> Path:
+    """Convert a .docx document into a UTF-8 plain-text file."""
+    from docx import Document
+
+    if source.suffix.lower() != ".docx":
+        raise ValueError("selecione um arquivo .docx")
+    doc = Document(str(source))
+    parts: list[str] = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            line = "\t".join(cell.text.replace("\n", " ").strip() for cell in row.cells)
+            if line.strip():
+                parts.append(line)
+    return _write_utf8(name, ".txt", "\n\n".join(parts) + ("\n" if parts else ""))
+
+
+def word_to_powerpoint(source: Path, name: str) -> Path:
+    """Convert a .docx document into a .pptx presentation (headings start new slides)."""
+    from docx import Document
+    from pptx import Presentation
+    from pptx.util import Inches, Pt
+
+    if source.suffix.lower() != ".docx":
+        raise ValueError("selecione um arquivo .docx")
+    doc = Document(str(source))
+    slides_data: list[tuple[str, list[str]]] = []
+    cur_title = source.stem
+    cur_lines: list[str] = []
+
+    for p in doc.paragraphs:
+        text = p.text.strip()
+        if not text:
+            continue
+        style_name = (p.style.name or "").lower() if p.style else ""
+        if style_name.startswith("heading") or style_name == "title":
+            if cur_lines:
+                slides_data.append((cur_title, cur_lines))
+                cur_lines = []
+            elif slides_data or cur_title != source.stem:
+                slides_data.append((cur_title, []))
+            cur_title = text
+        else:
+            cur_lines.append(text)
+    if cur_lines or not slides_data:
+        slides_data.append((cur_title, cur_lines))
+
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank = prs.slide_layouts[6]
+    for title_text, bullets in slides_data:
+        slide = prs.slides.add_slide(blank)
+        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.0))
+        tp = tbox.text_frame.paragraphs[0]
+        tp.text = title_text
+        tp.font.size = Pt(28)
+        tp.font.bold = True
+        if bullets:
+            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(1.8), Inches(11.7), Inches(5.0))
+            tf = bbox.text_frame
+            tf.word_wrap = True
+            for idx, line in enumerate(bullets[:18]):
+                p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+                p.text = f"• {line}" if len(bullets) > 1 else line
+                p.font.size = Pt(16)
+                p.space_after = Pt(6)
+
+    with output_file(with_extension(name, ".pptx")) as (output, file):
+        prs.save(file)
+    return output
+
+
+# --- PowerPoint (.pptx) ---
+
+def _extract_pptx_slides(source: Path) -> list[dict]:
+    from pptx import Presentation
+
+    if source.suffix.lower() != ".pptx":
+        raise ValueError("selecione um arquivo .pptx")
+    prs = Presentation(str(source))
+    slides_out: list[dict] = []
+    for idx, slide in enumerate(prs.slides, start=1):
+        texts: list[str] = []
+        tables: list[list[list[str]]] = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                for p in shape.text_frame.paragraphs:
+                    line = p.text.strip()
+                    if line:
+                        texts.append(line)
+            if shape.has_table:
+                tbl = [[cell.text.replace("\n", " ").strip() for cell in row.cells] for row in shape.table.rows]
+                if tbl:
+                    tables.append(tbl)
+        notes = ""
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
+            notes = slide.notes_slide.notes_text_frame.text.strip()
+        slides_out.append({"index": idx, "texts": texts, "tables": tables, "notes": notes})
+    return slides_out
+
+
+def powerpoint_to_html(source: Path, name: str) -> Path:
+    """Convert a .pptx presentation into a faithful standalone HTML5 slide deck."""
+    ppt_dir = str(Path(__file__).resolve().parent.parent / "powerpoint")
+    if ppt_dir not in sys.path:
+        sys.path.insert(0, ppt_dir)
+    import pptx_viewer
+
+    if source.suffix.lower() != ".pptx":
+        raise ValueError("selecione um arquivo .pptx")
+    preview = pptx_viewer.render_pptx_preview(source)
+    return _write_utf8(name, ".html", preview["html"])
+
+
+def powerpoint_to_markdown(source: Path, name: str) -> Path:
+    """Convert a .pptx presentation into structured Markdown (one heading per slide)."""
+    slides = _extract_pptx_slides(source)
+    blocks: list[str] = [f"# {source.stem}", ""]
+    for s in slides:
+        title = s["texts"][0] if s["texts"] else f"Slide {s['index']}"
+        body = s["texts"][1:] if len(s["texts"]) > 1 else []
+        blocks.append(f"## Slide {s['index']}: {title}")
+        blocks.append("")
+        for line in body:
+            blocks.append(f"- {line}")
+        if body:
+            blocks.append("")
+        for tbl in s["tables"]:
+            col_n = max(len(r) for r in tbl)
+            hdr = tbl[0] + [""] * (col_n - len(tbl[0]))
+            blocks.append("| " + " | ".join(hdr) + " |")
+            blocks.append("| " + " | ".join("---" for _ in range(col_n)) + " |")
+            for r in tbl[1:]:
+                blocks.append("| " + " | ".join(r + [""] * (col_n - len(r))) + " |")
+            blocks.append("")
+        if s["notes"]:
+            blocks.append(f"> **Notas:** {s['notes']}")
+            blocks.append("")
+    return _write_utf8(name, ".md", "\n".join(blocks).strip() + "\n")
+
+
+def powerpoint_to_txt(source: Path, name: str) -> Path:
+    """Convert a .pptx presentation into readable UTF-8 plain text."""
+    slides = _extract_pptx_slides(source)
+    blocks: list[str] = []
+    for s in slides:
+        lines = [f"=== Slide {s['index']} ==="]
+        lines.extend(s["texts"])
+        for tbl in s["tables"]:
+            for r in tbl:
+                lines.append("\t".join(r))
+        if s["notes"]:
+            lines.append(f"[Notas] {s['notes']}")
+        blocks.append("\n".join(lines))
+    return _write_utf8(name, ".txt", "\n\n".join(blocks) + ("\n" if blocks else ""))
+
+
+def powerpoint_to_word(source: Path, name: str) -> Path:
+    """Convert a .pptx presentation into a .docx document (one section per slide)."""
+    from docx import Document
+
+    slides = _extract_pptx_slides(source)
+    doc = Document()
+    for s in slides:
+        title = s["texts"][0] if s["texts"] else f"Slide {s['index']}"
+        doc.add_heading(f"Slide {s['index']}: {title}", level=1)
+        for line in s["texts"][1:]:
+            doc.add_paragraph(line)
+        for tbl in s["tables"]:
+            col_n = max(len(r) for r in tbl)
+            t = doc.add_table(rows=len(tbl), cols=col_n)
+            for ri, row in enumerate(tbl):
+                for ci in range(col_n):
+                    t.cell(ri, ci).text = row[ci] if ci < len(row) else ""
+        if s["notes"]:
+            p = doc.add_paragraph()
+            run = p.add_run(f"Notas: {s['notes']}")
+            run.italic = True
+    with output_file(with_extension(name, ".docx")) as (output, file):
+        doc.save(file)
+    return output
+
+
+# --- JSON (.json) ---
+
+def json_to_csv(source: Path, name: str) -> Path:
+    """Convert a .json file into a UTF-8 CSV file."""
+    _data, tables = _parse_json_tables(source)
+    _title, rows = tables[0]
+    return _write_utf8(name, ".csv", _rows_to_csv_text(rows, delimiter=";"))
+
+
+def json_to_xml(source: Path, name: str) -> Path:
+    """Convert a .json file into well-formed, indented UTF-8 XML."""
+    import xml.etree.ElementTree as ET
+
+    text = _read_text_file(source)
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"JSON inválido: {exc}") from exc
+    root = ET.Element(_safe_xml_tag(source.stem or "dados"))
+    if isinstance(data, dict):
+        for k, v in data.items():
+            _build_xml_node(ET, root, str(k), v)
+    elif isinstance(data, list):
+        _build_xml_node(ET, root, "item", data)
+    else:
+        root.text = "" if data is None else str(data)
+    ET.indent(root, space="  ", level=0)
+    rendered = ET.tostring(root, encoding="unicode", xml_declaration=True)
+    return _write_utf8(name, ".xml", rendered + "\n")
+
+
+def json_to_html(source: Path, name: str) -> Path:
+    """Convert a .json file into a styled HTML table document."""
+    _data, tables = _parse_json_tables(source)
+    title, rows = tables[0]
+    return _write_utf8(name, ".html", _rows_to_html_table_doc(title, rows))
+
+
+def json_to_markdown(source: Path, name: str) -> Path:
+    """Convert a .json file into a Markdown table document."""
+    _data, tables = _parse_json_tables(source)
+    title, rows = tables[0]
+    return _write_utf8(name, ".md", _rows_to_markdown_table(title, rows))
+
+
+def json_to_pdf(source: Path, name: str) -> Path:
+    """Convert a .json file into a clean A4 PDF report."""
+    _data, tables = _parse_json_tables(source)
+    title, rows = tables[0]
+    html_doc = _rows_to_html_table_doc(title, rows)
+    pdf_bytes = _html_string_to_pdf_bytes(html_doc)
+    with output_file(with_extension(name, ".pdf")) as (output, file):
+        file.write(pdf_bytes)
+    return output
+
+
+# --- XML (.xml) ---
+
+def xml_to_json(source: Path, name: str) -> Path:
+    """Convert an .xml file into structured UTF-8 JSON (preserving attributes and repeated tags)."""
+    _ET, root, _raw = _parse_xml_root(source)
+    tag = root.tag.split("}", 1)[-1] if "}" in root.tag else root.tag
+    payload = {tag: _xml_elem_to_obj(root)}
+    return _write_utf8(name, ".json", json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+
+
+def xml_to_csv(source: Path, name: str) -> Path:
+    """Convert an .xml file into a flattened UTF-8 CSV table."""
+    _ET, root, _raw = _parse_xml_root(source)
+    rows = _xml_root_to_rows(root)
+    return _write_utf8(name, ".csv", _rows_to_csv_text(rows, delimiter=";"))
+
+
+def xml_to_excel(source: Path, name: str) -> Path:
+    """Convert an .xml file into an .xlsx workbook."""
+    _ET, root, _raw = _parse_xml_root(source)
+    rows = _xml_root_to_rows(root)
+    return save_tables([(source.stem or "Dados", rows)], output_name(name), "xlsx")
+
+
+def xml_to_html(source: Path, name: str) -> Path:
+    """Convert an .xml file into a styled HTML table document."""
+    _ET, root, _raw = _parse_xml_root(source)
+    rows = _xml_root_to_rows(root)
+    return _write_utf8(name, ".html", _rows_to_html_table_doc(source.stem or "XML", rows))
+
+
+def xml_to_txt(source: Path, name: str) -> Path:
+    """Convert an .xml file into readable indented plain text."""
+    ET, root, _raw = _parse_xml_root(source)
+    _strip_xml_ws(root)
+    ET.indent(root, space="  ", level=0)
+    rendered = ET.tostring(root, encoding="unicode", xml_declaration=True)
+    return _write_utf8(name, ".txt", rendered + "\n")
+
+
+def xml_to_pdf(source: Path, name: str) -> Path:
+    """Convert an .xml file into a clean A4 PDF report."""
+    _ET, root, _raw = _parse_xml_root(source)
+    rows = _xml_root_to_rows(root)
+    html_doc = _rows_to_html_table_doc(source.stem or "XML", rows)
+    pdf_bytes = _html_string_to_pdf_bytes(html_doc)
+    with output_file(with_extension(name, ".pdf")) as (output, file):
+        file.write(pdf_bytes)
+    return output
+
+
+# --- TXT (.txt) ---
+
+def txt_to_html(source: Path, name: str) -> Path:
+    """Convert a .txt file into a clean standalone HTML5 document."""
+    text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+    inner = "\n".join(
+        "<p>" + html_lib.escape(p).replace("\n", "<br>\n") + "</p>"
+        for p in paragraphs
+    ) or "<p></p>"
+    html_doc = (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+        f"<title>{html_lib.escape(source.stem)}</title><style>"
+        "body{max-width:780px;margin:32px auto;padding:0 20px;font:14px/1.65 'Segoe UI',Arial,sans-serif;color:#111827;background:#FFFFFF;}"
+        "p{margin:0 0 12px;word-wrap:break-word;}"
+        f"</style></head><body>{inner}</body></html>\n"
+    )
+    return _write_utf8(name, ".html", html_doc)
+
+
+# --- Markdown (.md) ---
+
+def markdown_to_txt(source: Path, name: str) -> Path:
+    """Strip Markdown syntax cleanly and save as UTF-8 plain text."""
+    text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
+    out_lines: list[str] = []
+    in_fence = False
+    for line in text.split("\n"):
+        if _FMT_MD_FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+        cleaned = _CONV_MD_STRIP_IMG_RE.sub(r"\1", line)
+        cleaned = _CONV_MD_STRIP_LINK_RE.sub(r"\1", cleaned)
+        cleaned = _CONV_MD_STRIP_HEAD_RE.sub("", cleaned)
+        cleaned = _CONV_MD_STRIP_QUOTE_RE.sub("", cleaned)
+        cleaned = _CONV_MD_STRIP_EMPH_RE.sub(r"\2", cleaned)
+        out_lines.append(cleaned)
+    rendered = _CONV_MD_STRIP_HR_RE.sub("", "\n".join(out_lines))
+    rendered = _CONV_MULTI_NL_RE.sub("\n\n", rendered).strip() + "\n"
+    return _write_utf8(name, ".txt", rendered)
+
+
+def markdown_to_powerpoint(source: Path, name: str) -> Path:
+    """Convert a Markdown (.md) file into a .pptx deck (each #/## heading starts a slide)."""
+    from pptx import Presentation
+    from pptx.util import Inches, Pt
+
+    text = _read_text_file(source).replace("\r\n", "\n").replace("\r", "\n")
+    slides_data: list[tuple[str, list[str]]] = []
+    cur_title = source.stem
+    cur_lines: list[str] = []
+    in_fence = False
+    for raw in text.split("\n"):
+        if _FMT_MD_FENCE_RE.match(raw):
+            in_fence = not in_fence
+            continue
+        line = raw.strip()
+        if not line:
+            continue
+        if not in_fence and re.match(r"^#{1,2}\s+", line):
+            if cur_lines or slides_data or cur_title != source.stem:
+                slides_data.append((cur_title, cur_lines))
+            cur_title = re.sub(r"^#{1,2}\s+", "", line).strip()
+            cur_lines = []
+        else:
+            cleaned = re.sub(r"^[-*+]\s+", "", line)
+            cleaned = _CONV_MD_STRIP_LINK_RE.sub(r"\1", cleaned)
+            cleaned = _CONV_MD_STRIP_EMPH_RE.sub(r"\2", cleaned)
+            cur_lines.append(cleaned)
+    if cur_lines or not slides_data:
+        slides_data.append((cur_title, cur_lines))
+
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank = prs.slide_layouts[6]
+    for title_text, bullets in slides_data:
+        slide = prs.slides.add_slide(blank)
+        tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.0))
+        tp = tbox.text_frame.paragraphs[0]
+        tp.text = title_text
+        tp.font.size = Pt(28)
+        tp.font.bold = True
+        if bullets:
+            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(1.8), Inches(11.7), Inches(5.0))
+            tf = bbox.text_frame
+            tf.word_wrap = True
+            for idx, item in enumerate(bullets[:18]):
+                p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+                p.text = f"• {item}" if len(bullets) > 1 else item
+                p.font.size = Pt(16)
+                p.space_after = Pt(6)
+
+    with output_file(with_extension(name, ".pptx")) as (output, file):
+        prs.save(file)
+    return output
+
+
+# --- HTML (.html / .htm) ---
+
+def html_to_markdown(source: Path, name: str) -> Path:
+    """Convert an HTML document into clean Markdown using the stdlib HTMLParser."""
+    from html.parser import HTMLParser
+
+    raw = _read_text_file(source)
+    parts: list[str] = []
+    skip_tags = {"script", "style", "head", "noscript", "svg"}
+    state = {"skip": 0, "href": None, "in_pre": False, "in_table_row": False, "cells": []}
+
+    class _MdParser(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            t = tag.lower()
+            ad = dict(attrs)
+            if t in skip_tags:
+                state["skip"] += 1
+                return
+            if state["skip"]:
+                return
+            if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                parts.append(f"\n\n{'#' * int(t[1])} ")
+            elif t in ("p", "div", "section", "article"):
+                parts.append("\n\n")
+            elif t == "br":
+                parts.append("\n")
+            elif t == "hr":
+                parts.append("\n\n---\n\n")
+            elif t == "li":
+                parts.append("\n- ")
+            elif t == "blockquote":
+                parts.append("\n\n> ")
+            elif t == "pre":
+                state["in_pre"] = True
+                parts.append("\n\n```\n")
+            elif t == "code" and not state["in_pre"]:
+                parts.append("`")
+            elif t in ("strong", "b"):
+                parts.append("**")
+            elif t in ("em", "i"):
+                parts.append("*")
+            elif t == "a":
+                state["href"] = ad.get("href")
+                parts.append("[")
+            elif t == "img":
+                alt = ad.get("alt") or ""
+                src = ad.get("src") or ""
+                if src:
+                    parts.append(f"![{alt}]({src})")
+            elif t == "tr":
+                state["in_table_row"] = True
+                state["cells"] = []
+            elif t in ("td", "th") and state["in_table_row"]:
+                parts.append(" | ")
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t in skip_tags and state["skip"] > 0:
+                state["skip"] -= 1
+                return
+            if state["skip"]:
+                return
+            if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div"):
+                parts.append("\n")
+            elif t == "pre":
+                state["in_pre"] = False
+                parts.append("\n```\n\n")
+            elif t == "code" and not state["in_pre"]:
+                parts.append("`")
+            elif t in ("strong", "b"):
+                parts.append("**")
+            elif t in ("em", "i"):
+                parts.append("*")
+            elif t == "a":
+                href = state["href"] or ""
+                state["href"] = None
+                parts.append(f"]({href})" if href else "]")
+            elif t == "tr":
+                state["in_table_row"] = False
+                parts.append(" |\n")
+
+        def handle_data(self, data: str) -> None:
+            if state["skip"]:
+                return
+            if state["in_pre"]:
+                parts.append(data)
+            else:
+                text = _CONV_HTML_WS_RE.sub(" ", data)
+                if text.strip():
+                    parts.append(text.strip() if (parts and parts[-1].endswith(("\n", " "))) else text)
+
+    parser = _MdParser(convert_charrefs=True)
+    parser.feed(raw)
+    parser.close()
+    rendered = _CONV_MULTI_NL_RE.sub("\n\n", "".join(parts)).strip() + "\n"
+    return _write_utf8(name, ".md", rendered)
+
+
+def html_to_txt(source: Path, name: str) -> Path:
+    """Convert an HTML document into clean UTF-8 plain text."""
+    from html.parser import HTMLParser
+
+    raw = _read_text_file(source)
+    parts: list[str] = []
+    skip_tags = {"script", "style", "head", "noscript", "svg"}
+    block_tags = {"p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "br", "hr"}
+    skip_depth = 0
+
+    class _TxtParser(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            nonlocal skip_depth
+            t = tag.lower()
+            if t in skip_tags:
+                skip_depth += 1
+            elif not skip_depth and t in block_tags:
+                parts.append("\n")
+
+        def handle_endtag(self, tag: str) -> None:
+            nonlocal skip_depth
+            t = tag.lower()
+            if t in skip_tags and skip_depth > 0:
+                skip_depth -= 1
+            elif not skip_depth and t in block_tags:
+                parts.append("\n")
+
+        def handle_data(self, data: str) -> None:
+            if not skip_depth:
+                text = _CONV_HTML_WS_RE.sub(" ", data).strip()
+                if text:
+                    parts.append(text + " ")
+
+    parser = _TxtParser(convert_charrefs=True)
+    parser.feed(raw)
+    parser.close()
+    lines = [ln.strip() for ln in "".join(parts).splitlines()]
+    rendered = _CONV_MULTI_NL_RE.sub("\n\n", "\n".join(lines)).strip() + "\n"
+    return _write_utf8(name, ".txt", rendered)
