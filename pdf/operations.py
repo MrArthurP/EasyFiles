@@ -503,14 +503,17 @@ def _stamp_signature(page, rect, text: str, font, date_font, image_path: Path | 
     if image_path is not None:
         page.insert_image(rect, filename=str(image_path), keep_proportion=True)
         return
-    date_area = min(13.0, max(8.0, rect.height * 0.30))
-    text_area = max(10.0, rect.height - date_area)
-    line_y = rect.y0 + text_area
-    fontsize = min(24.0, max(7.0, text_area * 0.68))
+    min_h = 30.0
+    if rect.height < min_h:
+        rect = pymupdf.Rect(rect.x0, rect.y1 - min_h, rect.x1, rect.y1)
+    date_area = min(13.0, max(9.0, rect.height * 0.30))
+    text_area = max(14.0, rect.height - date_area)
+    line_y = min(rect.y1 - date_area, rect.y0 + text_area)
+    fontsize = min(24.0, max(7.5, text_area * 0.68))
     measured = max(1.0, font.text_length(text, fontsize=fontsize))
-    max_text_width = max(16.0, rect.width - 8.0)
+    max_text_width = max(24.0, rect.width - 8.0)
     if measured > max_text_width:
-        fontsize = max(6.0, fontsize * max_text_width / measured)
+        fontsize = max(6.5, fontsize * max_text_width / measured)
     writer = pymupdf.TextWriter(page.rect)
     writer.append((rect.x0 + 4.0, line_y - 4.0), text, font=font, fontsize=fontsize)
     writer.write_text(page, color=(0.08, 0.09, 0.12))
