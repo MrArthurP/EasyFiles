@@ -216,7 +216,7 @@ let pipelineState = {
   name: "",
   icon: "pipe",
   returnView: "hub",
-  quickMode: false,
+  initialSnapshot: "",
   filterCategories: new Set(),
   filterFileTypes: new Set(),
   search: "",
@@ -236,6 +236,16 @@ const INTERACTIVE_PIPELINE_OPS = new Set([
   "redact",
   "sign",
   "organize_pages",
+  "remove_pages",
+  "extract_pages",
+  "powerpoint_organize_slides",
+  "powerpoint_remove_slides",
+  "powerpoint_extract_slides",
+  "word_organize_sections",
+  "word_remove_sections",
+  "word_extract_sections",
+  "excel_remove_sheets",
+  "excel_extract_sheets",
   "word_redact",
   "excel_redact",
   "image_crop",
@@ -248,9 +258,33 @@ const PER_FILE_MANUAL_OPS = new Set([
   "crop",
   "redact",
   "organize_pages",
+  "remove_pages",
+  "extract_pages",
+  "powerpoint_organize_slides",
+  "powerpoint_remove_slides",
+  "powerpoint_extract_slides",
+  "word_organize_sections",
+  "word_remove_sections",
+  "word_extract_sections",
+  "excel_remove_sheets",
+  "excel_extract_sheets",
   "word_redact",
   "excel_redact",
 ]);
+
+const ORGANIZE_VIEWER_OPS = {
+  organize_pages: { kind: "pdf", action: "reorder", fieldKey: "order", singular: "Página", plural: "páginas", sidebarTitle: "Sequência do PDF", applyLabel: "Organizar PDF", tip: "Arraste as páginas na coluna direita para reordenar • Desmarque a caixa para excluir do PDF", emptyErr: "Mantenha ao menos uma página marcada para gerar o PDF." },
+  remove_pages: { kind: "pdf", action: "remove", fieldKey: "pages", singular: "Página", plural: "páginas", sidebarTitle: "Páginas do PDF", applyLabel: "Remover páginas", tip: "Desmarque as páginas que deseja remover • Clique para pré-visualizar", emptyErr: "Mantenha ao menos uma página no PDF (não é possível remover todas)." },
+  extract_pages: { kind: "pdf", action: "extract", fieldKey: "pages", singular: "Página", plural: "páginas", sidebarTitle: "Páginas do PDF", applyLabel: "Extrair páginas", tip: "Marque as páginas que deseja extrair • Clique para pré-visualizar", emptyErr: "Marque ao menos uma página para extrair." },
+  powerpoint_organize_slides: { kind: "pptx", action: "reorder", fieldKey: "order", singular: "Slide", plural: "slides", sidebarTitle: "Sequência de slides", applyLabel: "Reordenar slides", tip: "Arraste os slides na coluna direita para reordenar • Desmarque para excluir", emptyErr: "Mantenha ao menos um slide marcado." },
+  powerpoint_remove_slides: { kind: "pptx", action: "remove", fieldKey: "pages", singular: "Slide", plural: "slides", sidebarTitle: "Slides da apresentação", applyLabel: "Remover slides", tip: "Desmarque os slides que deseja remover • Clique para pré-visualizar", emptyErr: "Mantenha ao menos um slide na apresentação." },
+  powerpoint_extract_slides: { kind: "pptx", action: "extract", fieldKey: "pages", singular: "Slide", plural: "slides", sidebarTitle: "Slides da apresentação", applyLabel: "Extrair slides", tip: "Marque os slides que deseja extrair • Clique para pré-visualizar", emptyErr: "Marque ao menos um slide para extrair." },
+  word_organize_sections: { kind: "docx", action: "reorder", fieldKey: "order", singular: "Seção", plural: "seções", sidebarTitle: "Sequência de seções", applyLabel: "Reordenar seções", tip: "Arraste as seções na coluna direita para reordenar • Desmarque para excluir", emptyErr: "Mantenha ao menos uma seção marcada." },
+  word_remove_sections: { kind: "docx", action: "remove", fieldKey: "pages", singular: "Seção", plural: "seções", sidebarTitle: "Seções do Word", applyLabel: "Remover seções", tip: "Desmarque as seções que deseja remover • Clique para pré-visualizar", emptyErr: "Mantenha ao menos uma seção no documento." },
+  word_extract_sections: { kind: "docx", action: "extract", fieldKey: "pages", singular: "Seção", plural: "seções", sidebarTitle: "Seções do Word", applyLabel: "Extrair seções", tip: "Marque as seções que deseja extrair • Clique para pré-visualizar", emptyErr: "Marque ao menos uma seção para extrair." },
+  excel_remove_sheets: { kind: "xlsx", action: "remove", fieldKey: "sheets", singular: "Aba", plural: "abas", sidebarTitle: "Abas da planilha", applyLabel: "Remover abas", tip: "Desmarque as abas que deseja remover • Clique para pré-visualizar", emptyErr: "Mantenha ao menos uma aba na planilha." },
+  excel_extract_sheets: { kind: "xlsx", action: "extract", fieldKey: "sheets", singular: "Aba", plural: "abas", sidebarTitle: "Abas da planilha", applyLabel: "Extrair abas", tip: "Marque as abas que deseja extrair • Clique para pré-visualizar", emptyErr: "Marque ao menos uma aba para extrair." },
+};
 
 let pipelineErrorContext = null;
 
@@ -436,8 +470,194 @@ function toggleMinimizeMenu(forceOpen = null) {
   menu.classList.toggle("hidden", !nextOpen);
 }
 
+let activeSelectMenu = null;
+
+function closeActiveSelectMenu() {
+  if (!activeSelectMenu) return;
+  const { menu, trigger } = activeSelectMenu;
+  menu.remove();
+  trigger.classList.remove("open");
+  trigger.setAttribute("aria-expanded", "false");
+  activeSelectMenu = null;
+}
+
+function syncEnhancedSelect(selectEl) {
+  if (!selectEl || !selectEl._efSelect) return;
+  const { wrap, trigger, valueEl } = selectEl._efSelect;
+  wrap.classList.toggle("hidden", selectEl.classList.contains("hidden"));
+  const selectedOpt = selectEl.selectedOptions?.[0] || selectEl.options?.[selectEl.selectedIndex] || null;
+  valueEl.textContent = selectedOpt ? selectedOpt.textContent : "";
+  if (selectedOpt?.style?.fontFamily) {
+    trigger.style.fontFamily = selectedOpt.style.fontFamily;
+    trigger.style.fontStyle = selectedOpt.style.fontStyle || "normal";
+  } else if (selectEl.style?.fontFamily) {
+    trigger.style.fontFamily = selectEl.style.fontFamily;
+    trigger.style.fontStyle = selectEl.style.fontStyle || "normal";
+  } else {
+    trigger.style.fontFamily = "";
+    trigger.style.fontStyle = "";
+  }
+}
+
+function openEnhancedSelectMenu(selectEl) {
+  const ctx = selectEl._efSelect;
+  if (!ctx) return;
+  const { trigger } = ctx;
+  if (activeSelectMenu && activeSelectMenu.selectEl === selectEl) {
+    closeActiveSelectMenu();
+    return;
+  }
+  closeActiveSelectMenu();
+
+  const opts = Array.from(selectEl.options || []);
+  if (!opts.length) return;
+
+  const menu = document.createElement("div");
+  menu.className = "ef-select-menu";
+  menu.setAttribute("role", "listbox");
+
+  let focusedIdx = Math.max(0, selectEl.selectedIndex);
+  const buttons = opts.map((opt, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ef-select-option";
+    btn.setAttribute("role", "option");
+    const isSel = idx === selectEl.selectedIndex;
+    btn.classList.toggle("selected", isSel);
+    btn.setAttribute("aria-selected", isSel ? "true" : "false");
+    btn.textContent = opt.textContent;
+    if (opt.style?.fontFamily) {
+      btn.style.fontFamily = opt.style.fontFamily;
+      btn.style.fontStyle = opt.style.fontStyle || "normal";
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (selectEl.value !== opt.value) {
+        selectEl.value = opt.value;
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      syncEnhancedSelect(selectEl);
+      closeActiveSelectMenu();
+      trigger.focus();
+    });
+    menu.append(btn);
+    return btn;
+  });
+
+  // Mount inside #card so bounds, theme colors (--accent) and window clipping match 100%.
+  card.append(menu);
+  const cardRect = card.getBoundingClientRect();
+  const trigRect = trigger.getBoundingClientRect();
+  const pad = 8;
+  const maxMenuW = Math.max(120, cardRect.width - pad * 2);
+  const width = Math.min(maxMenuW, Math.max(trigRect.width, 150));
+  const left = Math.max(cardRect.left + pad, Math.min(trigRect.left, cardRect.right - width - pad));
+
+  const spaceBelow = cardRect.bottom - trigRect.bottom - pad;
+  const spaceAbove = trigRect.top - cardRect.top - pad;
+  const openUp = spaceBelow < 110 && spaceAbove > spaceBelow;
+  const avail = openUp ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(76, Math.min(180, Math.floor(avail)));
+
+  menu.style.width = `${Math.round(width)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.maxHeight = `${maxHeight}px`;
+  const renderedH = Math.min(menu.scrollHeight, maxHeight);
+  const top = openUp
+    ? Math.max(cardRect.top + pad, trigRect.top - renderedH - 4)
+    : Math.min(cardRect.bottom - renderedH - pad, trigRect.bottom + 4);
+  menu.style.top = `${Math.round(top)}px`;
+
+  if (buttons[focusedIdx]) {
+    buttons[focusedIdx].classList.add("focused");
+    buttons[focusedIdx].scrollIntoView({ block: "nearest" });
+  }
+
+  trigger.classList.add("open");
+  trigger.setAttribute("aria-expanded", "true");
+  activeSelectMenu = {
+    selectEl,
+    trigger,
+    menu,
+    moveFocus(delta) {
+      if (!buttons.length) return;
+      buttons[focusedIdx]?.classList.remove("focused");
+      focusedIdx = (focusedIdx + delta + buttons.length) % buttons.length;
+      buttons[focusedIdx].classList.add("focused");
+      buttons[focusedIdx].scrollIntoView({ block: "nearest" });
+    },
+    chooseFocused() {
+      buttons[focusedIdx]?.click();
+    },
+  };
+}
+
+function enhanceSelect(selectEl, { inline = false } = {}) {
+  if (!selectEl) return selectEl;
+  if (selectEl._efSelect) {
+    syncEnhancedSelect(selectEl);
+    return selectEl;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "ef-select";
+  if (inline) wrap.classList.add("is-inline");
+  if (selectEl.classList.contains("hidden")) wrap.classList.add("hidden");
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "ef-select-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  const ariaLbl = selectEl.getAttribute("aria-label");
+  if (ariaLbl) trigger.setAttribute("aria-label", ariaLbl);
+  if (selectEl.title) trigger.title = selectEl.title;
+
+  const valueEl = document.createElement("span");
+  valueEl.className = "ef-select-value";
+  const chevron = document.createElement("span");
+  chevron.className = "fa ef-select-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  setIcon(chevron, "chevron-down");
+  trigger.append(valueEl, chevron);
+
+  if (selectEl.parentNode) {
+    selectEl.parentNode.insertBefore(wrap, selectEl);
+  }
+  selectEl.classList.add("ef-select-native");
+  wrap.append(selectEl, trigger);
+  selectEl._efSelect = { wrap, trigger, valueEl };
+
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openEnhancedSelectMenu(selectEl);
+  });
+  trigger.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (activeSelectMenu?.selectEl === selectEl) activeSelectMenu.moveFocus(1);
+      else openEnhancedSelectMenu(selectEl);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (activeSelectMenu?.selectEl === selectEl) activeSelectMenu.moveFocus(-1);
+      else openEnhancedSelectMenu(selectEl);
+    } else if (e.key === "Enter" || e.key === " ") {
+      if (activeSelectMenu?.selectEl === selectEl) {
+        e.preventDefault();
+        activeSelectMenu.chooseFocused();
+      } else {
+        e.preventDefault();
+        openEnhancedSelectMenu(selectEl);
+      }
+    }
+  });
+  selectEl.addEventListener("change", () => syncEnhancedSelect(selectEl));
+  syncEnhancedSelect(selectEl);
+  return selectEl;
+}
+
 function showView(view) {
   closeMinimizeMenu();
+  closeActiveSelectMenu();
   if (view !== "main" || !homeEditMode) {
     card.classList.remove("home-edit-wide");
     hideHomeHiddenTooltip();
@@ -1018,13 +1238,17 @@ function goBack() {
     openPipelineHub();
   } else if (state.view === "pipeline-use") {
     if (pipelineUseState.record?.quick) {
-      openPipeline(null, "hub", { quick: true, keepSteps: true });
+      openPipeline(null, pipelineUseState.record.returnView || "hub", { keepDraft: true });
     } else {
       openPipelineList();
     }
   } else if (state.view === "pipeline") {
     if (pendingDeletePipeline) {
       closePipelineDeleteConfirm();
+      return;
+    }
+    if (isPipelineUnsavedConfirmOpen()) {
+      closePipelineUnsavedConfirm();
       return;
     }
     exitPipeline();
@@ -1600,6 +1824,8 @@ async function openFilePicker(
   op,
   {
     initialPaths = [],
+    initialDir = "",
+    autoPreview = false,
     onConfirm,
     onCancel,
     singleSelect = false,
@@ -1620,6 +1846,8 @@ async function openFilePicker(
       color: color || op.color || "multi",
       single_select: Boolean(singleSelect),
       initial_paths: Array.isArray(initialPaths) ? [...initialPaths] : [],
+      initial_dir: String(initialDir || ""),
+      auto_preview: Boolean(autoPreview),
       custom_exts: Array.isArray(customExts) ? customExts.map((e) => String(e).toLowerCase()).filter(Boolean) : null,
     });
     if (opened) return;
@@ -1689,13 +1917,24 @@ async function openFilePicker(
   await api.fit_viewer(960);
   setHeader(title || op.label, color || op.color, { back: true, depth: depth ?? operationDepth() });
   showView("file-picker");
-  // Start in folder of first selected file if any, else Downloads
-  let startDir = "";
-  if (deduped.length) {
+  // Start in explicit initialDir (e.g. processed folder), else folder of first selected file, else Downloads
+  let startDir = String(initialDir || "").trim();
+  if (!startDir && deduped.length) {
     const sep = Math.max(deduped[0].lastIndexOf("\\"), deduped[0].lastIndexOf("/"));
     if (sep > 0) startDir = deduped[0].slice(0, sep);
   }
   await loadPickerDir(startDir, false);
+  if (autoPreview && deduped.length === 1) {
+    const targetPath = deduped[0];
+    const match = (filePickerState?.listing?.files || []).find((f) => f.path === targetPath);
+    openPickerPreview(match || {
+      path: targetPath,
+      name: splitName(targetPath),
+      ext: fileExtLower(targetPath),
+      size: "",
+      created: "",
+    });
+  }
 }
 
 async function pickSinglePngWithAppPicker({ label, color, depth, onRestore, onPicked }) {
@@ -2045,7 +2284,7 @@ function renderForm(op, paths, fields) {
   }
   box.append(buildFileManager(op, box));
 
-  if (op.id === "organize_pages") {
+  if (ORGANIZE_VIEWER_OPS[op.id]) {
     renderOrganizeForm(box, fields);
     return;
   }
@@ -2233,6 +2472,10 @@ function buildFieldElement(field) {
       control.append(item);
     }
     control.value = field.value;
+    control.dataset.key = field.key;
+    wrapper.append(control);
+    enhanceSelect(control);
+    return wrapper;
   } else {
     control = document.createElement("input");
     control.type = field.kind === "password" ? "password" : "text";
@@ -2820,6 +3063,8 @@ function syncSignViewerEditor() {
     const activeSpec = signatureFonts[signState.font] || { css: "inherit", style: "normal" };
     fontSelect.style.fontFamily = activeSpec.css;
     fontSelect.style.fontStyle = activeSpec.style || "normal";
+    enhanceSelect(fontSelect, { inline: true });
+    syncEnhancedSelect(fontSelect);
     if (textInput) {
       textInput.style.fontFamily = activeSpec.css;
       textInput.style.fontStyle = activeSpec.style || "normal";
@@ -4058,13 +4303,24 @@ function defaultCropBox(meta = { width: 595, height: 842 }) {
   return { x: mx, y: my, width: 1 - 2 * mx, height: 1 - 2 * my };
 }
 
+function organizeOpCfg(opId = state.op?.id) {
+  return ORGANIZE_VIEWER_OPS[opId] || ORGANIZE_VIEWER_OPS.organize_pages;
+}
+
 function renderOrganizeForm(box, fields) {
+  const cfg = organizeOpCfg();
   const map = Object.fromEntries(fields.map((f) => [f.key, f]));
+  const specField = map[cfg.fieldKey];
   organizeState = {
+    opId: state.op?.id || "organize_pages",
+    kind: cfg.kind,
+    action: cfg.action,
+    fieldKey: cfg.fieldKey,
     mode: map.mode?.value === "Manual" ? "Manual" : "Automático",
-    order: map.order?.value || "",
+    specValue: specField?.value || "",
+    splitMode: map.split_mode?.value || "Automático",
     name: map.name?.value || "organizado.pdf",
-    pages: [], // [{ page: 1, included: true, src: "...", width, height }]
+    pages: [],
     activeIndex: 0,
     zoom: 1.0,
     dragIndex: null,
@@ -4080,18 +4336,33 @@ function renderOrganizeForm(box, fields) {
   };
 
   box.append(
-    makeSegmented("Modo de organização", ["Automático", "Manual"], organizeState.mode, (mode) => {
+    makeSegmented("Modo", ["Automático", "Manual"], organizeState.mode, (mode) => {
       organizeState.mode = mode;
       syncOrganizeForm();
     }),
   );
 
-  const orderField = buildFieldElement(map.order);
-  const orderInput = orderField.querySelector("input");
-  orderInput.addEventListener("input", (e) => {
-    organizeState.order = e.target.value;
-  });
-  autoGroup.append(orderField);
+  if (map.split_mode) {
+    const splitField = buildFieldElement(map.split_mode);
+    const splitSelect = splitField.querySelector("select");
+    if (splitSelect) {
+      splitSelect.addEventListener("change", (e) => {
+        organizeState.splitMode = e.target.value;
+      });
+    }
+    box.append(splitField);
+  }
+
+  if (specField) {
+    const fieldEl = buildFieldElement(specField);
+    const input = fieldEl.querySelector("input");
+    if (input) {
+      input.addEventListener("input", (e) => {
+        organizeState.specValue = e.target.value;
+      });
+    }
+    autoGroup.append(fieldEl);
+  }
 
   const nameField = buildFieldElement(map.name);
   const nameInput = nameField.querySelector("input");
@@ -4106,6 +4377,7 @@ function renderOrganizeForm(box, fields) {
 function submitOrganizeForm() {
   $("error").textContent = "";
   if (!organizeState) return;
+  const cfg = organizeOpCfg(organizeState.opId);
   syncCheckedPaths();
   if (!state.paths.length) {
     $("error").textContent = "Marque ao menos um arquivo.";
@@ -4119,21 +4391,33 @@ function submitOrganizeForm() {
     openOrganizeViewer();
     return;
   }
-  if (!organizeState.order.trim()) {
-    $("error").textContent = "Informe a nova ordem das páginas.";
+  if (!organizeState.specValue.trim()) {
+    $("error").textContent = `Informe os itens (${cfg.plural}) desejados.`;
     return;
   }
-  runOperation({
+  const values = {
     mode: "Automático",
-    order: organizeState.order.trim(),
     name: organizeState.name.trim(),
-  });
+  };
+  values[cfg.fieldKey] = organizeState.specValue.trim();
+  if (cfg.kind === "docx") values.split_mode = organizeState.splitMode || "Automático";
+  runOperation(values);
 }
 
 function setOrganizeZoom(nextZoom) {
   if (!organizeState) return;
   organizeState.zoom = clampZoom(nextZoom);
   updateZoomUi("organize", organizeState.zoom);
+  if (organizeState.kind !== "pdf") {
+    const frame = $("organize-frame");
+    if (frame) {
+      frame.style.width = "100%";
+      frame.style.height = "100%";
+      frame.style.transform = "none";
+      frame.style.zoom = String(organizeState.zoom);
+    }
+    return;
+  }
   const img = $("organize-img");
   if (!img || !img.naturalWidth) return;
   const stage = $("organize-stage");
@@ -4149,11 +4433,12 @@ function setOrganizeZoom(nextZoom) {
 
 async function selectOrganizePage(index) {
   if (!organizeState || !organizeState.pages.length) return;
+  const cfg = organizeOpCfg(organizeState.opId);
   const clamped = Math.max(0, Math.min(organizeState.pages.length - 1, index));
   organizeState.activeIndex = clamped;
   const entry = organizeState.pages[clamped];
   const total = organizeState.pages.length;
-  $("organize-page-label").textContent = `Página ${clamped + 1} / ${total} (orig. ${entry.page})`;
+  $("organize-page-label").textContent = `${cfg.singular} ${clamped + 1} / ${total}` + (entry.title ? ` — ${entry.title}` : ` (orig. ${entry.page})`);
   $("organize-prev").disabled = clamped === 0;
   $("organize-next").disabled = clamped === total - 1;
 
@@ -4161,6 +4446,20 @@ async function selectOrganizePage(index) {
     cardEl.classList.toggle("active", Number(cardEl.dataset.index) === clamped);
   }
 
+  const pageBox = $("organize-page");
+  const frame = $("organize-frame");
+  if (organizeState.kind !== "pdf") {
+    pageBox?.classList.add("hidden");
+    if (frame) {
+      frame.classList.remove("hidden");
+      frame.srcdoc = injectViewerTextScale(entry.html || "");
+      setOrganizeZoom(organizeState.zoom);
+    }
+    return;
+  }
+
+  frame?.classList.add("hidden");
+  pageBox?.classList.remove("hidden");
   try {
     const rendered = await api.pdf_page_image(state.paths[0], entry.page, 900);
     if (!organizeState || organizeState.activeIndex !== clamped) return;
@@ -4174,15 +4473,24 @@ async function selectOrganizePage(index) {
 
 function updateOrganizeCounts() {
   if (!organizeState) return;
+  const cfg = organizeOpCfg(organizeState.opId);
   const total = organizeState.pages.length;
   const included = organizeState.pages.filter((p) => p.included).length;
+  const removed = total - included;
   $("organize-count").textContent = `${included} / ${total}`;
-  $("organize-sidebar-count").textContent = `${included} incluídas`;
-  $("organize-viewer-apply").disabled = included === 0;
+  $("organize-sidebar-count").textContent = cfg.action === "remove"
+    ? `${removed} para remover`
+    : `${included} incluídas`;
+  const disabled = cfg.action === "remove"
+    ? (removed === 0 || included === 0)
+    : included === 0;
+  $("organize-viewer-apply").disabled = disabled;
 }
 
 function renderOrganizeList() {
   if (!organizeState) return;
+  const cfg = organizeOpCfg(organizeState.opId);
+  const canReorder = cfg.action === "reorder";
   const list = $("organize-list");
   list.replaceChildren();
 
@@ -4197,14 +4505,14 @@ function renderOrganizeList() {
     cardEl.classList.toggle("active", idx === organizeState.activeIndex);
     cardEl.classList.toggle("excluded", !isIncluded);
     cardEl.dataset.index = String(idx);
-    cardEl.draggable = true;
+    cardEl.draggable = canReorder;
 
     const check = document.createElement("input");
     check.type = "checkbox";
     check.className = "organize-page-check";
     check.checked = isIncluded;
-    check.title = isIncluded ? "Desmarcar para remover do PDF" : "Marcar para incluir no PDF";
-    check.setAttribute("aria-label", `Incluir página ${entry.page}`);
+    check.title = isIncluded ? "Desmarcar para excluir" : "Marcar para manter";
+    check.setAttribute("aria-label", `Manter ${cfg.singular.toLowerCase()} ${entry.page}`);
     check.addEventListener("click", (e) => e.stopPropagation());
     check.addEventListener("change", () => {
       entry.included = check.checked;
@@ -4214,108 +4522,143 @@ function renderOrganizeList() {
 
     const thumbWrap = document.createElement("div");
     thumbWrap.className = "organize-thumb-wrap";
-    const sheet = document.createElement("div");
-    sheet.className = "organize-thumb-sheet";
-    const img = document.createElement("img");
-    img.src = entry.src;
-    img.alt = `Página ${entry.page}`;
-    img.draggable = false;
-    sheet.append(img, check);
-    thumbWrap.append(sheet);
+    if (organizeState.kind === "pdf") {
+      const sheet = document.createElement("div");
+      sheet.className = "organize-thumb-sheet";
+      const img = document.createElement("img");
+      img.src = entry.src;
+      img.alt = `Página ${entry.page}`;
+      img.draggable = false;
+      sheet.append(img, check);
+      thumbWrap.append(sheet);
+    } else if (organizeState.kind === "docx" || organizeState.kind === "pptx") {
+      const sheet = document.createElement("div");
+      sheet.className = "organize-mini-sheet";
+      if (organizeState.kind === "pptx") sheet.classList.add("is-slide");
+      const miniFrame = document.createElement("iframe");
+      miniFrame.className = "organize-mini-frame";
+      miniFrame.setAttribute("sandbox", "");
+      miniFrame.setAttribute("tabindex", "-1");
+      miniFrame.setAttribute("scrolling", "no");
+      miniFrame.title = entry.title || `${cfg.singular} ${entry.page}`;
+      miniFrame.srcdoc = entry.html || "";
+      sheet.append(miniFrame, check);
+      thumbWrap.append(sheet);
+    } else {
+      const box = document.createElement("div");
+      box.className = "organize-item-thumb";
+      const t = document.createElement("div");
+      t.className = "organize-item-thumb-title";
+      t.textContent = entry.title || `${cfg.singular} ${entry.page}`;
+      box.append(t);
+      if (entry.summary) {
+        const sub = document.createElement("div");
+        sub.className = "organize-item-thumb-sub";
+        sub.textContent = entry.summary;
+        box.append(sub);
+      }
+      box.style.position = "relative";
+      box.append(check);
+      thumbWrap.append(box);
+    }
 
     const meta = document.createElement("div");
     meta.className = "organize-page-meta";
     const posSpan = document.createElement("span");
     posSpan.className = "organize-page-pos";
-    posSpan.textContent = isIncluded ? `#${displayPos}` : "Excluída";
+    posSpan.textContent = isIncluded
+      ? (canReorder ? `#${displayPos}` : "Manter")
+      : (cfg.action === "remove" ? "Remover" : "Excluída");
     const origSpan = document.createElement("span");
-    origSpan.textContent = `pág. ${entry.page}`;
+    origSpan.textContent = `${cfg.singular.toLowerCase().slice(0, 4)}. ${entry.page}`;
+    meta.append(posSpan, origSpan);
 
-    const arrows = document.createElement("div");
-    arrows.className = "organize-card-arrows";
-    const upBtn = document.createElement("button");
-    upBtn.type = "button";
-    upBtn.className = "file-manager-mini-btn fa file-manager-arrow-btn";
-    setIcon(upBtn, "caret-up");
-    upBtn.title = "Mover para cima";
-    upBtn.setAttribute("aria-label", "Mover para cima");
-    upBtn.disabled = idx === 0;
-    upBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (idx <= 0) return;
-      const [moved] = organizeState.pages.splice(idx, 1);
-      organizeState.pages.splice(idx - 1, 0, moved);
-      if (organizeState.activeIndex === idx) organizeState.activeIndex = idx - 1;
-      else if (organizeState.activeIndex === idx - 1) organizeState.activeIndex = idx;
-      renderOrganizeList();
-      selectOrganizePage(organizeState.activeIndex);
-    });
-    const downBtn = document.createElement("button");
-    downBtn.type = "button";
-    downBtn.className = "file-manager-mini-btn fa file-manager-arrow-btn";
-    setIcon(downBtn, "caret-down");
-    downBtn.title = "Mover para baixo";
-    downBtn.setAttribute("aria-label", "Mover para baixo");
-    downBtn.disabled = idx === organizeState.pages.length - 1;
-    downBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (idx >= organizeState.pages.length - 1) return;
-      const [moved] = organizeState.pages.splice(idx, 1);
-      organizeState.pages.splice(idx + 1, 0, moved);
-      if (organizeState.activeIndex === idx) organizeState.activeIndex = idx + 1;
-      else if (organizeState.activeIndex === idx + 1) organizeState.activeIndex = idx;
-      renderOrganizeList();
-      selectOrganizePage(organizeState.activeIndex);
-    });
-    arrows.append(upBtn, downBtn);
-    meta.append(posSpan, origSpan, arrows);
+    if (canReorder) {
+      const arrows = document.createElement("div");
+      arrows.className = "organize-card-arrows";
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "file-manager-mini-btn fa file-manager-arrow-btn";
+      setIcon(upBtn, "caret-up");
+      upBtn.title = "Mover para cima";
+      upBtn.setAttribute("aria-label", "Mover para cima");
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (idx <= 0) return;
+        const [moved] = organizeState.pages.splice(idx, 1);
+        organizeState.pages.splice(idx - 1, 0, moved);
+        if (organizeState.activeIndex === idx) organizeState.activeIndex = idx - 1;
+        else if (organizeState.activeIndex === idx - 1) organizeState.activeIndex = idx;
+        renderOrganizeList();
+        selectOrganizePage(organizeState.activeIndex);
+      });
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "file-manager-mini-btn fa file-manager-arrow-btn";
+      setIcon(downBtn, "caret-down");
+      downBtn.title = "Mover para baixo";
+      downBtn.setAttribute("aria-label", "Mover para baixo");
+      downBtn.disabled = idx === organizeState.pages.length - 1;
+      downBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (idx >= organizeState.pages.length - 1) return;
+        const [moved] = organizeState.pages.splice(idx, 1);
+        organizeState.pages.splice(idx + 1, 0, moved);
+        if (organizeState.activeIndex === idx) organizeState.activeIndex = idx + 1;
+        else if (organizeState.activeIndex === idx + 1) organizeState.activeIndex = idx;
+        renderOrganizeList();
+        selectOrganizePage(organizeState.activeIndex);
+      });
+      arrows.append(upBtn, downBtn);
+      meta.append(arrows);
+
+      cardEl.addEventListener("dragstart", (e) => {
+        organizeState.dragIndex = idx;
+        cardEl.classList.add("dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(idx));
+        }
+      });
+      cardEl.addEventListener("dragend", () => {
+        organizeState.dragIndex = null;
+        cardEl.classList.remove("dragging");
+        for (const el of list.querySelectorAll(".drop-before,.drop-after")) {
+          el.classList.remove("drop-before", "drop-after");
+        }
+      });
+      cardEl.addEventListener("dragover", (e) => {
+        if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
+        e.preventDefault();
+        const rect = cardEl.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        cardEl.classList.toggle("drop-before", !after);
+        cardEl.classList.toggle("drop-after", after);
+      });
+      cardEl.addEventListener("dragleave", () => {
+        cardEl.classList.remove("drop-before", "drop-after");
+      });
+      cardEl.addEventListener("drop", (e) => {
+        if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
+        e.preventDefault();
+        const fromIdx = organizeState.dragIndex;
+        const rect = cardEl.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        const activePageObj = organizeState.pages[organizeState.activeIndex];
+        const [moved] = organizeState.pages.splice(fromIdx, 1);
+        let target = idx + (after ? 1 : 0);
+        if (fromIdx < target) target -= 1;
+        target = Math.max(0, Math.min(organizeState.pages.length, target));
+        organizeState.pages.splice(target, 0, moved);
+        organizeState.activeIndex = organizeState.pages.indexOf(activePageObj);
+        organizeState.dragIndex = null;
+        renderOrganizeList();
+        selectOrganizePage(organizeState.activeIndex);
+      });
+    }
 
     cardEl.addEventListener("click", () => selectOrganizePage(idx));
-
-    cardEl.addEventListener("dragstart", (e) => {
-      organizeState.dragIndex = idx;
-      cardEl.classList.add("dragging");
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", String(idx));
-      }
-    });
-    cardEl.addEventListener("dragend", () => {
-      organizeState.dragIndex = null;
-      cardEl.classList.remove("dragging");
-      for (const el of list.querySelectorAll(".drop-before,.drop-after")) {
-        el.classList.remove("drop-before", "drop-after");
-      }
-    });
-    cardEl.addEventListener("dragover", (e) => {
-      if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
-      e.preventDefault();
-      const rect = cardEl.getBoundingClientRect();
-      const after = e.clientY > rect.top + rect.height / 2;
-      cardEl.classList.toggle("drop-before", !after);
-      cardEl.classList.toggle("drop-after", after);
-    });
-    cardEl.addEventListener("dragleave", () => {
-      cardEl.classList.remove("drop-before", "drop-after");
-    });
-    cardEl.addEventListener("drop", (e) => {
-      if (organizeState.dragIndex === null || organizeState.dragIndex === idx) return;
-      e.preventDefault();
-      const fromIdx = organizeState.dragIndex;
-      const rect = cardEl.getBoundingClientRect();
-      const after = e.clientY > rect.top + rect.height / 2;
-      const activePageObj = organizeState.pages[organizeState.activeIndex];
-      const [moved] = organizeState.pages.splice(fromIdx, 1);
-      let target = idx + (after ? 1 : 0);
-      if (fromIdx < target) target -= 1;
-      target = Math.max(0, Math.min(organizeState.pages.length, target));
-      organizeState.pages.splice(target, 0, moved);
-      organizeState.activeIndex = organizeState.pages.indexOf(activePageObj);
-      organizeState.dragIndex = null;
-      renderOrganizeList();
-      selectOrganizePage(organizeState.activeIndex);
-    });
-
     cardEl.append(thumbWrap, meta);
     list.append(cardEl);
   });
@@ -4324,36 +4667,74 @@ function renderOrganizeList() {
 
 async function openOrganizeViewer() {
   if (!organizeState) return;
+  const cfg = organizeOpCfg(organizeState.opId);
   $("error").textContent = "";
   $("organize-error").textContent = "";
   if (!ensureSingleFileForManualViewer()) return;
 
-  let thumbs;
   try {
-    thumbs = await api.pdf_thumbnails(state.paths[0], 180);
+    if (cfg.kind === "pdf") {
+      const thumbs = await api.pdf_thumbnails(state.paths[0], 180);
+      if (!thumbs?.pages?.length) throw new Error("O PDF não possui páginas para organizar.");
+      organizeState.pages = thumbs.pages.map((item) => ({
+        page: item.page, src: item.src, width: item.width, height: item.height, included: true,
+      }));
+    } else if (cfg.kind === "pptx") {
+      const data = await api.pptx_slides_preview(state.paths[0]);
+      if (!data?.slides?.length) throw new Error("A apresentação não possui slides.");
+      organizeState.pages = data.slides.map((item) => ({
+        page: item.index, title: item.title, html: item.html, included: true,
+      }));
+    } else if (cfg.kind === "docx") {
+      const data = await api.docx_sections_preview(state.paths[0], organizeState.splitMode || "Automático");
+      if (!data?.sections?.length) throw new Error("O documento Word está vazio.");
+      organizeState.pages = data.sections.map((item) => ({
+        page: item.index, title: item.title, summary: item.summary, html: item.html, included: true,
+      }));
+    } else if (cfg.kind === "xlsx") {
+      const data = await api.xlsx_sheets_preview(state.paths[0]);
+      if (!data?.sheets?.length) throw new Error("A planilha não possui abas.");
+      organizeState.pages = data.sheets.map((item) => ({
+        page: item.index, title: item.title, html: item.html, included: true,
+      }));
+    }
   } catch (err) {
     $("error").textContent = err.message || String(err);
     return;
   }
-  if (!thumbs || !thumbs.pages || !thumbs.pages.length) {
-    $("error").textContent = "O PDF não possui páginas para organizar.";
-    return;
-  }
-  organizeState.pages = thumbs.pages.map((item) => ({
-    page: item.page,
-    src: item.src,
-    width: item.width,
-    height: item.height,
-    included: true,
-  }));
+
   organizeState.activeIndex = 0;
   organizeState.zoom = 1.0;
+  const splitSel = $("organize-split-mode");
+  if (splitSel) {
+    if (cfg.kind === "docx") {
+      const splitField = (state.op?.fields || []).find((f) => f.key === "split_mode");
+      const opts = splitField?.options || ["Automático", "Páginas do Word", "Quebra de página", "Quebra de seção", "Título 1", "Título 2", "Título 3", "Qualquer título (1-3)", "Por tabela", "Por parágrafo", "Linha em branco"];
+      splitSel.replaceChildren();
+      for (const opt of opts) {
+        const o = document.createElement("option");
+        o.value = opt;
+        o.textContent = opt;
+        splitSel.append(o);
+      }
+      splitSel.value = organizeState.splitMode || "Automático";
+      splitSel.classList.remove("hidden");
+    } else {
+      splitSel.classList.add("hidden");
+    }
+    enhanceSelect(splitSel, { inline: true });
+    syncEnhancedSelect(splitSel);
+  }
+  $("organize-sidebar-title").textContent = cfg.sidebarTitle;
+  $("organize-tip").textContent = cfg.tip;
+  $("organize-viewer-apply").textContent = cfg.applyLabel;
+  $("organize-invert").classList.toggle("hidden", cfg.action !== "reorder");
 
   setIcon($("organize-prev"), "chevron-left");
   setIcon($("organize-next"), "chevron-right");
   renderOrganizeList();
   card.classList.add("viewer-mode");
-  await api.fit_viewer(880);
+  await api.fit_viewer(960, 620);
   setHeader(state.op.label, state.op.color, { back: true, depth: operationDepth() });
   showView("organize-viewer");
   await selectOrganizePage(0);
@@ -5776,6 +6157,40 @@ function hasDuplicatePipelineIdentity() {
   );
 }
 
+function pipelineSnapshot() {
+  const nameInp = $("pipeline-name-input");
+  const outInp = $("pipeline-output-name");
+  return JSON.stringify({
+    name: (nameInp ? nameInp.value : pipelineState.name || "").trim(),
+    icon: pipelineState.icon || "pipe",
+    output_name: (outInp ? outInp.value : "").trim(),
+    steps: (pipelineState.steps || []).map(({ op_id, values }) => ({
+      op_id,
+      values: values || {},
+    })),
+  });
+}
+
+function isPipelineDirty() {
+  return Boolean(pipelineState.initialSnapshot) && pipelineSnapshot() !== pipelineState.initialSnapshot;
+}
+
+function isPipelineUnsavedConfirmOpen() {
+  const modal = $("pipeline-unsaved-confirm");
+  return Boolean(modal && !modal.classList.contains("hidden"));
+}
+
+function closePipelineUnsavedConfirm() {
+  const modal = $("pipeline-unsaved-confirm");
+  if (modal) modal.classList.add("hidden");
+}
+
+function askPipelineUnsavedConfirm() {
+  setIcon($("pipeline-unsaved-icon"), "triangle-exclamation");
+  $("pipeline-unsaved-confirm").classList.remove("hidden");
+  $("pipeline-unsaved-cancel").focus();
+}
+
 function syncPipelineIdentityUi() {
   const iconBtn = $("pipeline-icon-btn");
   if (iconBtn) {
@@ -5788,14 +6203,16 @@ function syncPipelineIdentityUi() {
   }
   const saveBtn = $("pipeline-save");
   if (saveBtn) {
-    saveBtn.textContent = pipelineState.quickMode
-      ? tr("pipe_use_now", "Usar pipeline")
-      : (pipelineState.editingId
-        ? tr("pipe_update", "Atualizar")
-        : tr("pipe_save", "Salvar"));
+    saveBtn.textContent = pipelineState.editingId
+      ? tr("pipe_update", "Atualizar")
+      : tr("pipe_save", "Salvar");
+  }
+  const useBtn = $("pipeline-use");
+  if (useBtn) {
+    useBtn.textContent = tr("pipe_use", "Usar");
   }
   const idBar = document.querySelector(".pipeline-identity-bar");
-  if (idBar) idBar.classList.toggle("hidden", Boolean(pipelineState.quickMode));
+  if (idBar) idBar.classList.remove("hidden");
 }
 
 function renderPipelineIconPicker() {
@@ -5824,7 +6241,6 @@ function openPipelineHub() {
   grid.innerHTML = "";
   grid.append(tile(tr("pipe_create", "Criar pipeline"), "plus", "pink", 0, () => openPipeline(null, "hub")));
   grid.append(tile(tr("pipe_list", "Pipelines"), "pipe", "pink", 1, openPipelineList));
-  grid.append(tile(tr("pipe_quick", "Pipe rápido"), "bolt", "pink", 2, () => openPipeline(null, "hub", { quick: true })));
   card.classList.remove("viewer-mode");
   setHeader("Pipeline", "pink", { back: true, depth: 1 });
   showView("pipeline-hub");
@@ -6104,11 +6520,13 @@ async function refreshPipelineState({ renderPalette = true, renderFlow = true } 
 
 function syncPipelineControls() {
   const clearBtn = $("pipeline-clear");
+  const useBtn = $("pipeline-use");
   const saveBtn = $("pipeline-save");
   const errEl = $("pipeline-error");
-  const duplicate = pipelineState.quickMode ? false : hasDuplicatePipelineIdentity();
+  const duplicate = hasDuplicatePipelineIdentity();
 
-  clearBtn.disabled = !pipelineState.steps.length && (pipelineState.quickMode || !pipelineState.name.trim());
+  clearBtn.disabled = !pipelineState.steps.length && !pipelineState.name.trim();
+  if (useBtn) useBtn.disabled = !pipelineState.steps.length || !pipelineState.validation.valid;
   saveBtn.disabled = !pipelineState.steps.length || !pipelineState.validation.valid || duplicate;
   syncPipelineIdentityUi();
 
@@ -6123,8 +6541,8 @@ function syncPipelineControls() {
 
 const PIPELINE_FILE_FILTER_GROUPS = [
   { id: "pdf", label: "PDF", icon: "file-pdf", color: "pdf", types: ["pdf", "pdf_multi", "pdf_pair", "folder(pdf)"] },
-  { id: "word", label: "Word", icon: "file-word", color: "word", types: ["docx", "word_doc"] },
-  { id: "powerpoint", label: "PowerPoint", icon: "file-powerpoint", color: "powerpoint", types: ["pptx", "powerpoint_doc"] },
+  { id: "word", label: "Word", icon: "file-word", color: "word", types: ["docx", "docx_multi", "word_doc", "folder(docx)"] },
+  { id: "powerpoint", label: "PowerPoint", icon: "file-powerpoint", color: "powerpoint", types: ["pptx", "pptx_multi", "powerpoint_doc", "folder(pptx)"] },
   { id: "excel", label: "Excel", icon: "file-excel", color: "excel", types: ["xlsx", "xlsx_multi", "xlsx_pair", "excel_doc", "folder(xlsx)"] },
   { id: "image", label: "Imagens", icon: "file-image", color: "image", types: ["image", "image_multi", "png", "jpg", "webp", "tiff", "bmp", "ico", "folder(png)", "folder(jpg)", "folder(webp)", "folder(tiff)", "folder(bmp)", "folder(ico)"] },
   { id: "csv", label: "CSV", icon: "table", color: "data", types: ["csv", "folder(csv)"] },
@@ -7079,12 +7497,12 @@ function type_label_client(ioType, meta) {
   return meta ? meta.output_label : String(ioType || "").toUpperCase();
 }
 
-async function openPipeline(savedRecord = null, returnView = "hub", { quick = false, keepSteps = false } = {}) {
+async function openPipeline(savedRecord = null, returnView = "hub", { keepDraft = false } = {}) {
   await ensurePipelineCatalog();
   pipelineState.existing = await api.list_pipelines();
   pipelineReturnPending = null;
   pipelineState.returnView = returnView;
-  pipelineState.quickMode = Boolean(quick && !savedRecord);
+  closePipelineUnsavedConfirm();
   $("pipeline-error").textContent = "";
   $("pipeline-save-msg").classList.add("hidden");
   $("pipeline-icon-popover").classList.add("hidden");
@@ -7104,19 +7522,17 @@ async function openPipeline(savedRecord = null, returnView = "hub", { quick = fa
     });
     pipelineState.selectedIdx = null;
     $("pipeline-output-name").value = savedRecord.output_name || "";
-  } else {
+  } else if (!keepDraft) {
     pipelineState.editingId = null;
-    pipelineState.name = pipelineState.quickMode ? tr("pipe_quick", "Pipe rápido") : "";
-    pipelineState.icon = pipelineState.quickMode ? "bolt" : pickRandomPipelineIcon();
-    if (!keepSteps) {
-      pipelineState.steps = [];
-      pipelineState.selectedIdx = null;
-      $("pipeline-output-name").value = "";
-    }
+    pipelineState.name = "";
+    pipelineState.icon = pickRandomPipelineIcon();
+    pipelineState.steps = [];
+    pipelineState.selectedIdx = null;
+    $("pipeline-output-name").value = "";
   }
 
   const deleteBtn = $("pipeline-delete");
-  if (deleteBtn) deleteBtn.classList.toggle("hidden", pipelineState.quickMode || !pipelineState.editingId);
+  if (deleteBtn) deleteBtn.classList.toggle("hidden", !pipelineState.editingId);
   closePipelineFilterPopover();
   renderPipelineFilters();
   renderPipelineIconPicker();
@@ -7125,19 +7541,26 @@ async function openPipeline(savedRecord = null, returnView = "hub", { quick = fa
   renderPipelineFlow();
   renderPipelineEditor();
   await refreshPipelineState({ renderPalette: true, renderFlow: true });
+  if (!keepDraft) {
+    pipelineState.initialSnapshot = pipelineSnapshot();
+  }
   card.classList.add("viewer-mode");
   await api.fit_viewer(1060, 620);
-  const titleText = pipelineState.quickMode
-    ? tr("pipe_quick", "Pipe rápido")
-    : (pipelineState.name || tr("pipe_create", "Criar pipeline"));
+  const titleText = pipelineState.name || tr("pipe_create", "Criar pipeline");
   setHeader(titleText, "pink", { back: true, depth: returnView === "list" ? 3 : 2 });
   showView("pipeline");
 }
 
-function exitPipeline() {
+function exitPipeline({ force = false } = {}) {
+  if (!force && isPipelineDirty()) {
+    askPipelineUnsavedConfirm();
+    return;
+  }
   closePipelineDeleteConfirm();
+  closePipelineUnsavedConfirm();
   closePipelineFilterPopover();
   pipelineReturnPending = null;
+  pipelineState.initialSnapshot = "";
   $("pipeline-icon-popover").classList.add("hidden");
   card.classList.remove("viewer-mode");
   if (pipelineState.returnView === "list") {
@@ -7389,10 +7812,16 @@ async function openManualViewerForPipelineStep(stepIdx, fileIdx = 0) {
     $("viewer-apply").textContent = actionLabel;
     return;
   }
-  if (step.op_id === "organize_pages") {
+  if (ORGANIZE_VIEWER_OPS[step.op_id]) {
+    const cfg = organizeOpCfg(step.op_id);
     organizeState = {
+      opId: step.op_id,
+      kind: cfg.kind,
+      action: cfg.action,
+      fieldKey: cfg.fieldKey,
       mode: "Manual",
-      order: v.order || "",
+      specValue: v[cfg.fieldKey] || "",
+      splitMode: v.split_mode || "Automático",
       name: fallbackName,
       pages: [],
       activeIndex: 0,
@@ -7904,6 +8333,66 @@ function quitApplication() {
   api.quit();
 }
 
+async function openProcessedInPicker(targetPath, { returnView = "result", opId = null, title = null, color = null, fromHistory = false } = {}) {
+  const raw = String(targetPath || "").trim();
+  if (!raw) throw new Error("Não há resultado disponível para abrir.");
+  const info = api.path_info ? await api.path_info(raw) : { exists: true, is_dir: false, path: raw, parent: "" };
+  if (!info.exists) throw new Error("Arquivo ou pasta não encontrado no computador.");
+  const isDir = Boolean(info.is_dir);
+  const label = title || (isDir ? "Abrir pasta" : "Arquivo processado");
+  await openFilePicker(
+    { id: "__result__", label, color: color || "multi" },
+    {
+      initialDir: isDir ? info.path : info.parent,
+      initialPaths: isDir ? [] : [info.path],
+      autoPreview: !isDir,
+      singleSelect: true,
+      customExts: ["*"],
+      title: label,
+      color: color || "multi",
+      depth: returnView === "history" ? 2 : operationDepth() + 1,
+      onConfirm: async (paths) => {
+        const chosen = paths[0];
+        if (!chosen) return;
+        await openOutputFile(chosen, {
+          returnView,
+          opId,
+          title: chosen.split(/[\\/]/).pop() || label,
+          color,
+          fromHistory,
+          forceInternal: true,
+        });
+      },
+      onCancel: () => {
+        if (state.view === "file-picker") {
+          if (returnView === "history") openHistory();
+          else {
+            setHeader(state.op?.label || "Resultado", state.op?.color || "multi", { back: true, depth: operationDepth() });
+            showView("result");
+            fit();
+          }
+        }
+      },
+    },
+  );
+}
+
+function isHistoryClearConfirmOpen() {
+  const modal = $("history-clear-confirm");
+  return Boolean(modal && !modal.classList.contains("hidden"));
+}
+
+function closeHistoryClearConfirm() {
+  const modal = $("history-clear-confirm");
+  if (modal) modal.classList.add("hidden");
+}
+
+function askHistoryClearConfirm() {
+  setIcon($("history-clear-icon"), "triangle-exclamation");
+  $("history-clear-confirm").classList.remove("hidden");
+  $("history-clear-cancel").focus();
+}
+
 async function openHistory() {
   const items = await api.get_history();
   const list = $("history-list");
@@ -7912,7 +8401,7 @@ async function openHistory() {
   if (!items.length) {
     const empty = document.createElement("p");
     empty.className = "history-empty";
-    empty.textContent = "Nenhum arquivo gerado nesta sessão.";
+    empty.textContent = "Nenhum arquivo gerado ainda.";
     list.append(empty);
   } else {
     for (const item of items) {
@@ -7932,7 +8421,8 @@ async function openHistory() {
       name.title = item.path;
       const meta = document.createElement("span");
       meta.className = "history-meta";
-      meta.textContent = `${item.op_label} • ${item.time}`;
+      const when = item.date ? `${item.date} ${item.time}` : item.time;
+      meta.textContent = `${item.op_label} • ${when}`;
       info.append(name, meta);
 
       const openBtn = document.createElement("button");
@@ -7942,13 +8432,27 @@ async function openHistory() {
       openBtn.addEventListener("click", async () => {
         $("history-error").textContent = "";
         try {
-          await openOutputFile(item.path, {
-            returnView: "history",
-            opId: item.op_id,
-            title: item.op_label,
-            color: item.color,
-            fromHistory: true,
-          });
+          const info = api.path_info ? await api.path_info(item.path) : null;
+          if (info && !info.exists) {
+            throw new Error("Arquivo ou pasta não encontrado no computador.");
+          }
+          if (info && info.is_dir) {
+            await openProcessedInPicker(item.path, {
+              returnView: "history",
+              opId: item.op_id,
+              title: item.op_label,
+              color: item.color,
+              fromHistory: true,
+            });
+          } else {
+            await openOutputFile(item.path, {
+              returnView: "history",
+              opId: item.op_id,
+              title: item.op_label,
+              color: item.color,
+              fromHistory: true,
+            });
+          }
         } catch (error) {
           $("history-error").textContent = `Não foi possível abrir o resultado: ${error.message || error}`;
         }
@@ -8186,6 +8690,7 @@ const UI_I18N = {
     pipe_create: "Criar pipeline",
     pipe_list: "Pipelines",
     pipe_quick: "Pipe rápido",
+    pipe_use: "Usar",
     pipe_use_now: "Usar pipeline",
     pipe_empty_list: "Nenhum pipeline salvo ainda.",
     pipe_name_placeholder: "Nome do pipeline (ex.: Contrato pronto)",
@@ -8242,6 +8747,7 @@ const UI_I18N = {
     pipe_create: "Create pipeline",
     pipe_list: "Pipelines",
     pipe_quick: "Quick pipe",
+    pipe_use: "Use",
     pipe_use_now: "Use pipeline",
     pipe_empty_list: "No saved pipelines yet.",
     pipe_name_placeholder: "Pipeline name (e.g. Ready contract)",
@@ -8298,6 +8804,7 @@ const UI_I18N = {
     pipe_create: "Crear pipeline",
     pipe_list: "Pipelines",
     pipe_quick: "Pipe rápido",
+    pipe_use: "Usar",
     pipe_use_now: "Usar pipeline",
     pipe_empty_list: "Aún no hay pipelines guardados.",
     pipe_name_placeholder: "Nombre del pipeline (ej.: Contrato listo)",
@@ -8362,6 +8869,8 @@ function applyLanguageUi() {
   if (pipeNameEl) pipeNameEl.placeholder = tr("pipe_name_placeholder", "Nome do pipeline (ex.: Contrato pronto)");
   const pipeOutEl = $("pipeline-output-name");
   if (pipeOutEl) pipeOutEl.placeholder = tr("pipe_output_placeholder", "Nome de saída padrão em Downloads (opcional)");
+  const pipeUseEl = $("pipeline-use");
+  if (pipeUseEl) pipeUseEl.textContent = tr("pipe_use", "Usar");
   const pipeSaveEl = $("pipeline-save");
   if (pipeSaveEl) {
     pipeSaveEl.textContent = pipelineState.editingId
@@ -9116,7 +9625,7 @@ const booted = ready.then(async (bridge) => {
   const setCtrlZoomShield = (active) => {
     document.body.classList.toggle(
       "ctrl-zoom-active",
-      Boolean(active && (state.view === "word-viewer" || state.view === "compare-viewer" || state.view === "eml-editor")),
+      Boolean(active && (state.view === "word-viewer" || state.view === "compare-viewer" || state.view === "eml-editor" || (state.view === "organize-viewer" && organizeState && organizeState.kind !== "pdf"))),
     );
   };
   window.addEventListener("keydown", (event) => {
@@ -9254,7 +9763,7 @@ const booted = ready.then(async (bridge) => {
   $("open-result").addEventListener("click", async () => {
     $("open-error").textContent = "";
     try {
-      await openOutputFile(state.lastResultPath, {
+      await openProcessedInPicker(state.lastResultPath, {
         returnView: "result",
         opId: state.op ? state.op.id : null,
         title: state.op ? state.op.label : null,
@@ -9331,7 +9840,7 @@ const booted = ready.then(async (bridge) => {
       submitCropForm();
       return;
     }
-    if (state.op && state.op.id === "organize_pages") {
+    if (state.op && ORGANIZE_VIEWER_OPS[state.op.id]) {
       submitOrganizeForm();
       return;
     }
@@ -9783,6 +10292,24 @@ const booted = ready.then(async (bridge) => {
   $("organize-next").addEventListener("click", () => {
     if (organizeState) selectOrganizePage(organizeState.activeIndex + 1);
   });
+  $("organize-split-mode")?.addEventListener("change", async (e) => {
+    if (!organizeState || organizeState.kind !== "docx") return;
+    const nextMode = e.target.value || "Automático";
+    organizeState.splitMode = nextMode;
+    $("organize-error").textContent = "";
+    try {
+      const data = await api.docx_sections_preview(state.paths[0], nextMode);
+      if (!data?.sections?.length) throw new Error("O documento Word está vazio.");
+      organizeState.pages = data.sections.map((item) => ({
+        page: item.index, title: item.title, summary: item.summary, html: item.html, included: true,
+      }));
+      organizeState.activeIndex = 0;
+      renderOrganizeList();
+      await selectOrganizePage(0);
+    } catch (err) {
+      $("organize-error").textContent = err.message || String(err);
+    }
+  });
   $("organize-all").addEventListener("click", () => {
     if (!organizeState) return;
     for (const p of organizeState.pages) p.included = true;
@@ -9805,16 +10332,29 @@ const booted = ready.then(async (bridge) => {
   $("organize-viewer-close").addEventListener("click", exitOrganizeViewer);
   $("organize-viewer-apply").addEventListener("click", () => {
     if (!organizeState) return;
-    const included = organizeState.pages.filter((p) => p.included).map((p) => p.page);
-    if (!included.length) {
-      $("organize-error").textContent = "Mantenha ao menos uma página marcada para gerar o PDF.";
+    const cfg = organizeOpCfg(organizeState.opId);
+    const chosen = cfg.action === "remove"
+      ? organizeState.pages.filter((p) => !p.included).map((p) => p.page)
+      : organizeState.pages.filter((p) => p.included).map((p) => p.page);
+    if (cfg.action === "remove") {
+      if (!chosen.length) {
+        $("organize-error").textContent = "Desmarque ao menos um item para remover.";
+        return;
+      }
+      if (chosen.length >= organizeState.pages.length) {
+        $("organize-error").textContent = cfg.emptyErr;
+        return;
+      }
+    } else if (!chosen.length) {
+      $("organize-error").textContent = cfg.emptyErr;
       return;
     }
     const vals = {
       mode: "Manual",
-      order: included.join(", "),
       name: organizeState.name.trim(),
     };
+    vals[cfg.fieldKey] = chosen.join(", ");
+    if (cfg.kind === "docx") vals.split_mode = organizeState.splitMode || "Automático";
     if (pipelineReturnPending) {
       card.classList.remove("viewer-mode");
       resumePipelineFromManualStep(vals);
@@ -10177,12 +10717,24 @@ const booted = ready.then(async (bridge) => {
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (activeSelectMenu) {
+        closeActiveSelectMenu();
+        return;
+      }
       if (pipelineErrorContext) {
         handlePipelineErrorCancel();
         return;
       }
       if (pendingDeletePipeline) {
         closePipelineDeleteConfirm();
+        return;
+      }
+      if (isPipelineUnsavedConfirmOpen()) {
+        closePipelineUnsavedConfirm();
+        return;
+      }
+      if (isHistoryClearConfirmOpen()) {
+        closeHistoryClearConfirm();
         return;
       }
       if (!$("minimize-menu").classList.contains("hidden")) {
@@ -10344,29 +10896,33 @@ const booted = ready.then(async (bridge) => {
     renderPipelineIconPicker();
   });
   document.addEventListener("mousedown", (event) => {
+    if (activeSelectMenu && !activeSelectMenu.menu.contains(event.target) && !activeSelectMenu.trigger.contains(event.target)) {
+      closeActiveSelectMenu();
+    }
     const pop = $("pipeline-icon-popover");
     if (pop && !pop.classList.contains("hidden") && !event.target.closest(".pipeline-icon-wrap")) {
       pop.classList.add("hidden");
     }
   });
-  $("pipeline-save").addEventListener("click", async () => {
-    if (pipelineState.quickMode) {
-      if (!pipelineState.steps.length || !pipelineState.validation.valid) {
-        syncPipelineControls();
-        return;
-      }
-      const tempRecord = {
-        id: "__quick__",
-        name: tr("pipe_quick", "Pipe rápido"),
-        icon: "bolt",
-        color: "pink",
-        steps: pipelineState.steps.map(({ op_id, values }) => ({ op_id, values: { ...(values || {}) } })),
-        output_name: $("pipeline-output-name").value.trim(),
-        quick: true,
-      };
-      await openPipelineUse(tempRecord);
+  $("pipeline-use").addEventListener("click", async () => {
+    if (!pipelineState.steps.length || !pipelineState.validation.valid) {
+      syncPipelineControls();
       return;
     }
+    const tempName = $("pipeline-name-input").value.trim() || pipelineState.name || "Pipeline";
+    const tempRecord = {
+      id: "__quick__",
+      name: tempName,
+      icon: pipelineState.icon || "pipe",
+      color: "pink",
+      steps: pipelineState.steps.map(({ op_id, values }) => ({ op_id, values: { ...(values || {}) } })),
+      output_name: $("pipeline-output-name").value.trim(),
+      quick: true,
+      returnView: pipelineState.returnView,
+    };
+    await openPipelineUse(tempRecord);
+  });
+  $("pipeline-save").addEventListener("click", async () => {
     if (hasDuplicatePipelineIdentity()) {
       syncPipelineControls();
       return;
@@ -10384,7 +10940,7 @@ const booted = ready.then(async (bridge) => {
       pipelineState.editingId = saved.id;
       pipelineState.name = saved.name;
       pipelineState.icon = saved.icon;
-      exitPipeline();
+      exitPipeline({ force: true });
     } catch (error) {
       $("pipeline-error").textContent = error.message || String(error);
     }
@@ -10470,6 +11026,27 @@ const booted = ready.then(async (bridge) => {
     if (event.target === $("pipeline-delete-confirm")) {
       closePipelineDeleteConfirm();
     }
+  });
+  $("pipeline-unsaved-cancel").addEventListener("click", closePipelineUnsavedConfirm);
+  $("pipeline-unsaved-confirm").addEventListener("click", (event) => {
+    if (event.target === $("pipeline-unsaved-confirm")) {
+      closePipelineUnsavedConfirm();
+    }
+  });
+  $("pipeline-unsaved-ok").addEventListener("click", () => {
+    closePipelineUnsavedConfirm();
+    exitPipeline({ force: true });
+  });
+  $("settings-clear-history")?.addEventListener("click", askHistoryClearConfirm);
+  $("history-clear-cancel")?.addEventListener("click", closeHistoryClearConfirm);
+  $("history-clear-confirm")?.addEventListener("click", (event) => {
+    if (event.target === $("history-clear-confirm")) {
+      closeHistoryClearConfirm();
+    }
+  });
+  $("history-clear-ok")?.addEventListener("click", async () => {
+    await api.clear_history();
+    closeHistoryClearConfirm();
   });
   $("pipeline-delete-ok").addEventListener("click", async () => {
     const target = pendingDeletePipeline;

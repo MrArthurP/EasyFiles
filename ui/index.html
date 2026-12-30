@@ -210,6 +210,10 @@
           </div>
           <span id="folder-path" class="path"></span>
         </div>
+        <div class="row history-setting-row">
+          <span id="settings-history-label" class="label">Histórico</span>
+          <button id="settings-clear-history" class="btn danger btn-sm" type="button">Limpar histórico</button>
+        </div>
       </div>
 
       <p id="settings-warning" class="settings-warning hidden" role="alert"></p>
@@ -520,6 +524,7 @@
           <button id="organize-zoom-in" class="icon-btn" type="button" aria-label="Aumentar zoom"></button>
         </div>
         <div class="viewer-meta">
+          <select id="organize-split-mode" class="organize-split-select hidden" aria-label="Forma de divisão do Word" title="Forma de divisão do Word"></select>
           <button id="organize-all" class="btn ghost btn-sm" type="button">Todas</button>
           <button id="organize-none" class="btn ghost btn-sm" type="button">Nenhuma</button>
           <button id="organize-invert" class="btn ghost btn-sm" type="button">Inverter</button>
@@ -531,10 +536,11 @@
           <div id="organize-page" class="viewer-page">
             <img id="organize-img" class="viewer-img" alt="Pré-visualização da página" draggable="false">
           </div>
+          <iframe id="organize-frame" class="compare-frame hidden" title="Pré-visualização do item" sandbox=""></iframe>
         </div>
-        <aside class="organize-sidebar" aria-label="Sequência de páginas">
+        <aside class="organize-sidebar" aria-label="Sequência de itens">
           <div class="organize-sidebar-head">
-            <span>Sequência do PDF</span>
+            <span id="organize-sidebar-title">Sequência do PDF</span>
             <span id="organize-sidebar-count" class="organize-sidebar-count"></span>
           </div>
           <div id="organize-list" class="organize-list"></div>
@@ -542,7 +548,7 @@
       </div>
       <p id="organize-error" class="error" role="alert"></p>
       <div class="viewer-footer">
-        <span class="viewer-tip">Arraste as páginas na coluna direita para reordenar • Desmarque a caixa para excluir do PDF</span>
+        <span id="organize-tip" class="viewer-tip">Arraste as páginas na coluna direita para reordenar • Desmarque a caixa para excluir do PDF</span>
         <div class="actions">
           <button id="organize-viewer-back" class="btn ghost" type="button">Voltar</button>
           <button id="organize-viewer-close" class="btn ghost" type="button">Fechar</button>
@@ -906,6 +912,7 @@
             <div class="actions">
               <button id="pipeline-delete" class="btn danger hidden" type="button">Remover</button>
               <button id="pipeline-clear" class="btn ghost" type="button">Limpar</button>
+              <button id="pipeline-use" class="btn ghost" type="button" disabled>Usar</button>
               <button id="pipeline-save" class="btn primary" type="button" disabled>Salvar pipeline</button>
             </div>
           </div>
@@ -954,6 +961,30 @@
         <div class="pipeline-confirm-actions">
           <button id="pipeline-delete-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
           <button id="pipeline-delete-ok" class="btn danger btn-sm" type="button">Excluir</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pipeline-unsaved-confirm" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="pipeline-unsaved-title">
+      <div class="pipeline-confirm-dialog">
+        <div id="pipeline-unsaved-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
+        <p id="pipeline-unsaved-title" class="pipeline-confirm-title">Sair sem salvar?</p>
+        <p class="pipeline-confirm-note">Você está saindo sem salvar este pipeline. Não será possível recuperá-lo.</p>
+        <div class="pipeline-confirm-actions">
+          <button id="pipeline-unsaved-cancel" class="btn ghost btn-sm" type="button">Continuar editando</button>
+          <button id="pipeline-unsaved-ok" class="btn danger btn-sm" type="button">Sair sem salvar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="history-clear-confirm" class="pipeline-confirm-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="history-clear-title">
+      <div class="pipeline-confirm-dialog">
+        <div id="history-clear-icon" class="pipeline-confirm-icon fa" aria-hidden="true"></div>
+        <p id="history-clear-title" class="pipeline-confirm-title">Limpar histórico?</p>
+        <p class="pipeline-confirm-note">Esta ação é irreversível. Apenas o registro do histórico será apagado — os arquivos não serão excluídos do computador.</p>
+        <div class="pipeline-confirm-actions">
+          <button id="history-clear-cancel" class="btn ghost btn-sm" type="button">Cancelar</button>
+          <button id="history-clear-ok" class="btn danger btn-sm" type="button">Limpar histórico</button>
         </div>
       </div>
     </div>
