@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -67,6 +68,7 @@ TYPE_LABELS: dict[str, str] = {
     "txt": "TXT",
     "md": "Markdown (.md)",
     "html": "HTML",
+    "eml": "E-mail (.eml)",
     "json": "JSON",
     "csv": "CSV",
     "ref_source": "TXT / MD / HTML",
@@ -113,6 +115,7 @@ _EXTENSIONS_FOR_INPUT: dict[str, tuple[str, ...]] = {
     "txt": (".txt",),
     "md": (".md", ".markdown"),
     "html": (".html", ".htm"),
+    "eml": (".eml",),
     "ref_source": (".txt", ".md", ".markdown", ".html", ".htm"),
 }
 
@@ -141,15 +144,23 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "pdf_images": ("pdf", "image_fmt"),
     "pdf_to_png": ("pdf", "folder(png)"),
     "pdf_to_jpg": ("pdf", "folder(jpg)"),
+    "pdf_to_webp": ("pdf", "folder(webp)"),
+    "pdf_to_tiff": ("pdf", "folder(tiff)"),
+    "pdf_to_bmp": ("pdf", "folder(bmp)"),
+    "pdf_to_ico": ("pdf", "folder(ico)"),
     "pdf_to_word": ("pdf", "docx"),
     "pdf_to_powerpoint": ("pdf", "pptx"),
     "pdf_to_excel": ("pdf", "xlsx"),
     "pdf_to_markdown": ("pdf", "md"),
+    "pdf_to_html": ("pdf", "html"),
     "word_replace": ("docx", "docx"),
     "word_extract_text": ("docx", "txt"),
     "word_page_numbers": ("docx", "docx"),
     "word_to_pdf": ("word_doc", "pdf"),
     "word_to_markdown": ("docx", "md"),
+    "word_to_html": ("docx", "html"),
+    "word_to_txt": ("docx", "txt"),
+    "word_to_powerpoint": ("docx", "pptx"),
     "word_redact": ("docx", "docx"),
     "word_strip_metadata": ("docx", "docx"),
     "word_tables": ("docx", "table_fmt"),
@@ -158,6 +169,10 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "powerpoint_extract_text": ("pptx", "txt"),
     "powerpoint_remove_notes": ("pptx", "pptx"),
     "powerpoint_to_pdf": ("powerpoint_doc", "pdf"),
+    "powerpoint_to_word": ("pptx", "docx"),
+    "powerpoint_to_markdown": ("pptx", "md"),
+    "powerpoint_to_html": ("pptx", "html"),
+    "powerpoint_to_txt": ("pptx", "txt"),
     "powerpoint_tables": ("pptx", "table_fmt"),
     "powerpoint_images": ("pptx", "image_fmt"),
     "excel_merge": ("xlsx_multi", "xlsx"),
@@ -180,7 +195,23 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "csv_to_txt": ("csv", "txt"),
     "csv_to_pdf": ("csv", "pdf"),
     "json_to_excel": ("json", "xlsx"),
+    "json_to_csv": ("json", "csv"),
+    "json_to_xml": ("json", "xml"),
+    "json_to_html": ("json", "html"),
+    "json_to_markdown": ("json", "md"),
+    "json_to_pdf": ("json", "pdf"),
+    "xml_to_json": ("xml", "json"),
+    "xml_to_csv": ("xml", "csv"),
+    "xml_to_excel": ("xml", "xlsx"),
+    "xml_to_html": ("xml", "html"),
+    "xml_to_txt": ("xml", "txt"),
+    "xml_to_pdf": ("xml", "pdf"),
     "json_format": ("json", "json"),
+    "xml_format": ("xml", "xml"),
+    "html_format": ("html", "html"),
+    "csv_format": ("csv", "csv"),
+    "markdown_format": ("md", "md"),
+    "txt_format": ("txt", "txt"),
     "image_compress": ("image_multi", "image"),
     "image_crop": ("image_multi", "image"),
     "image_resize": ("image_multi", "image"),
@@ -195,12 +226,23 @@ _OPERATION_SPECS: dict[str, tuple[str, str]] = {
     "txt_to_pdf": ("txt", "pdf"),
     "txt_to_word": ("txt", "docx"),
     "txt_to_markdown": ("txt", "md"),
+    "txt_to_html": ("txt", "html"),
     "markdown_to_pdf": ("md", "pdf"),
     "markdown_to_word": ("md", "docx"),
+    "markdown_to_powerpoint": ("md", "pptx"),
     "markdown_to_html": ("md", "html"),
+    "markdown_to_txt": ("md", "txt"),
     "html_to_pdf": ("html", "pdf"),
     "html_to_word": ("html", "docx"),
     "html_to_powerpoint": ("html", "pptx"),
+    "html_to_markdown": ("html", "md"),
+    "html_to_txt": ("html", "txt"),
+    "eml_edit": ("eml", "eml"),
+    "eml_to_html": ("eml", "html"),
+    "eml_to_pdf": ("eml", "pdf"),
+    "eml_to_txt": ("eml", "txt"),
+    "eml_to_markdown": ("eml", "md"),
+    "eml_to_word": ("eml", "docx"),
 }
 
 for _src_img in ("png", "jpg", "webp", "tiff", "bmp"):
@@ -468,6 +510,29 @@ def _unpack_output_paths(result_path: Path, step_num: int, label: str) -> list[P
     return [result_path]
 
 
+class PipelineStepError(RuntimeError):
+    """Structured error raised when a pipeline step fails on a specific file."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        step_index: int = 0,
+        op_id: str = "",
+        op_label: str = "",
+        failed_file: str = "",
+        remaining_files: int = 0,
+        original_error: Exception | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.step_index = step_index
+        self.op_id = op_id
+        self.op_label = op_label
+        self.failed_file = failed_file
+        self.remaining_files = remaining_files
+        self.original_error = original_error
+
+
 def execute_pipeline(
     input_paths: list[str],
     steps: list[dict],
@@ -477,6 +542,7 @@ def execute_pipeline(
     final_output: bool = True,
     temp_dir: Path | None = None,
     file_progress_callback: Callable[[int, int, str], None] | None = None,
+    out_paths: list[Path] | None = None,
 ) -> Path:
     """Execute each pipeline step sequentially, adapting to 1→1, 1→N, N→1 and N→N flows.
 
@@ -535,14 +601,50 @@ def execute_pipeline(
                     final_output_name=output_name if save_to_downloads else "",
                 )
                 if save_to_downloads:
-                    result_path = op.run(current_paths, step_values)
+                    try:
+                        if op.id == "excel_merge" and len(current_paths) == 1:
+                            target_name = Path(step_values["name"]).name if str(step_values.get("name") or "").strip() else current_paths[0].name
+                            if not target_name.lower().endswith((".xlsx", ".xlsm")):
+                                target_name += current_paths[0].suffix or ".xlsx"
+                            from downloads import output_file as _dl_output_file
+                            with _dl_output_file(target_name) as (out_dest, handle):
+                                handle.write(current_paths[0].read_bytes())
+                            result_path = out_dest
+                        else:
+                            result_path = op.run(current_paths, step_values)
+                    except Exception as exc:
+                        raise PipelineStepError(
+                            str(exc) or type(exc).__name__,
+                            step_index=idx,
+                            op_id=op.id,
+                            op_label=op.label,
+                            failed_file=str(current_paths[0]) if len(current_paths) == 1 else "",
+                            remaining_files=0,
+                            original_error=exc,
+                        ) from exc
                     out_desc = "1 arquivo gerado" if not result_path.is_dir() else f"{len(list(result_path.iterdir()))} arquivos gerados"
                     _emit_files(count, count, f"{count}/{count} processados • {out_desc}")
                 else:
                     step_dir = work_dir / f"seg_{uuid4().hex[:6]}_step_{idx + 1}"
                     step_dir.mkdir(parents=True, exist_ok=True)
-                    with temporary_output_dir(step_dir):
-                        result_path = op.run(current_paths, step_values)
+                    try:
+                        if op.id == "excel_merge" and len(current_paths) == 1:
+                            copied = step_dir / current_paths[0].name
+                            shutil.copy2(current_paths[0], copied)
+                            result_path = copied
+                        else:
+                            with temporary_output_dir(step_dir):
+                                result_path = op.run(current_paths, step_values)
+                    except Exception as exc:
+                        raise PipelineStepError(
+                            str(exc) or type(exc).__name__,
+                            step_index=idx,
+                            op_id=op.id,
+                            op_label=op.label,
+                            failed_file=str(current_paths[0]) if len(current_paths) == 1 else "",
+                            remaining_files=0,
+                            original_error=exc,
+                        ) from exc
                     next_paths = _unpack_output_paths(result_path, idx + 1, op.label)
                     out_n = len(next_paths)
                     _emit_files(
@@ -550,10 +652,10 @@ def execute_pipeline(
                         count,
                         f"{count} {'arquivo' if count == 1 else 'arquivos'} → {out_n} {'arquivo' if out_n == 1 else 'arquivos'}",
                     )
-                    if not is_last_in_run:
-                        current_paths = next_paths
+                    current_paths = next_paths
             else:
                 # Single-input operation over multiple files (N -> N or N -> M batch)
+                per_file = step.get("per_file_values")
                 if save_to_downloads:
                     folder_base = Path(output_name.strip()).stem if output_name.strip() else f"{op.id}_lote"
                     batch_dir = output_directory(safe_output_name(folder_base or f"{op.id}_lote"))
@@ -567,15 +669,33 @@ def execute_pipeline(
                                     f"Etapa {idx + 1}/{total_steps} ({f_idx}/{count}): {src.name}…",
                                     pct,
                                 )
+                            file_raw = (
+                                dict(per_file[f_idx - 1])
+                                if isinstance(per_file, list)
+                                and (f_idx - 1) < len(per_file)
+                                and isinstance(per_file[f_idx - 1], dict)
+                                else raw_values
+                            )
                             item_values = _resolved_step_values(
                                 op,
-                                raw_values,
+                                file_raw,
                                 src.stem,
                                 is_final=True,
                                 step_num=idx + 1,
                                 final_output_name="",
                             )
-                            op.run([src], item_values)
+                            try:
+                                op.run([src], item_values)
+                            except Exception as exc:
+                                raise PipelineStepError(
+                                    str(exc) or type(exc).__name__,
+                                    step_index=idx,
+                                    op_id=op.id,
+                                    op_label=op.label,
+                                    failed_file=str(src),
+                                    remaining_files=max(0, count - 1),
+                                    original_error=exc,
+                                ) from exc
                             succeeded += 1
                     result_path = batch_dir
                     _emit_files(succeeded, count, f"{succeeded} de {count} arquivos processados")
@@ -594,16 +714,34 @@ def execute_pipeline(
                                 )
                             item_dir = step_dir / f"item_{f_idx}"
                             item_dir.mkdir(parents=True, exist_ok=True)
+                            file_raw = (
+                                dict(per_file[f_idx - 1])
+                                if isinstance(per_file, list)
+                                and (f_idx - 1) < len(per_file)
+                                and isinstance(per_file[f_idx - 1], dict)
+                                else raw_values
+                            )
                             item_values = _resolved_step_values(
                                 op,
-                                raw_values,
+                                file_raw,
                                 src.stem,
                                 is_final=False,
                                 step_num=idx + 1,
                                 final_output_name="",
                             )
-                            with temporary_output_dir(item_dir):
-                                out_item = op.run([src], item_values)
+                            try:
+                                with temporary_output_dir(item_dir):
+                                    out_item = op.run([src], item_values)
+                            except Exception as exc:
+                                raise PipelineStepError(
+                                    str(exc) or type(exc).__name__,
+                                    step_index=idx,
+                                    op_id=op.id,
+                                    op_label=op.label,
+                                    failed_file=str(src),
+                                    remaining_files=max(0, count - 1),
+                                    original_error=exc,
+                                ) from exc
                             next_paths.extend(_unpack_output_paths(out_item, idx + 1, op.label))
                     _emit_files(
                         count,
@@ -611,9 +749,11 @@ def execute_pipeline(
                         f"{count} {'arquivo' if count == 1 else 'arquivos'} → {len(next_paths)} {'arquivo' if len(next_paths) == 1 else 'arquivos'}",
                     )
                     result_path = next_paths[0] if len(next_paths) == 1 else step_dir
-                    if not is_last_in_run:
-                        current_paths = next_paths
+                    current_paths = next_paths
 
+        if out_paths is not None:
+            out_paths.clear()
+            out_paths.extend(current_paths)
         if progress_callback is not None:
             progress_callback("Etapa concluída — aguardando interação…" if not final_output else "Pipeline concluído!", 100)
         return result_path
