@@ -698,6 +698,39 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(csv_dir.name, "multi")
         self.assertEqual(sorted(p.name for p in csv_dir.iterdir()), ["01_Aba 1.csv", "02_Aba 2.csv"])
 
+    def test_pdf_to_all_image_formats_and_html_modes(self):
+        import pymupdf
+
+        src = self.root / "sample_html.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page(width=400, height=300)
+        page.insert_text((40, 60), "Titulo PDF para HTML", fontsize=18)
+        page.insert_text((40, 100), "Conteudo de teste em paragrafo.", fontsize=12)
+        doc.save(src)
+        doc.close()
+
+        for fmt in ("png", "jpg", "webp", "tiff", "bmp", "ico"):
+            fn = getattr(conversions, f"pdf_to_{fmt}")
+            out_dir = fn(src, f"imgs_{fmt}")
+            self.assertTrue(out_dir.is_dir())
+            files = sorted(out_dir.glob(f"*.{fmt}"))
+            self.assertEqual(len(files), 1)
+            self.assertGreater(files[0].stat().st_size, 0)
+
+        fixed_html = conversions.pdf_to_html(src, "fixo", mode="Layout fiel")
+        self.assertTrue(fixed_html.is_file())
+        self.assertEqual(fixed_html.suffix.lower(), ".html")
+        fixed_text = fixed_html.read_text(encoding="utf-8")
+        self.assertIn("ef-pdf-page", fixed_text)
+        self.assertIn("Titulo PDF para HTML", fixed_text)
+
+        flow_html = conversions.pdf_to_html(src, "corrido", mode="Texto corrido")
+        self.assertTrue(flow_html.is_file())
+        self.assertEqual(flow_html.suffix.lower(), ".html")
+        flow_text = flow_html.read_text(encoding="utf-8")
+        self.assertIn("Titulo PDF para HTML", flow_text)
+        self.assertIn("Conteudo de teste em paragrafo.", flow_text)
+
 
 if __name__ == "__main__":
     unittest.main()

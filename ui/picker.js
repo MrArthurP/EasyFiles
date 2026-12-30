@@ -5,6 +5,11 @@ const COLORS = {
   word: "#3B82F6",
   powerpoint: "#F97316",
   excel: "#22C55E",
+  image: "#06B6D4",
+  data: "#FACC15",
+  html: "#38BDF8",
+  email: "#FB7185",
+  text: "#B8C0CC",
   multi: "#9CA3AF",
   indigo: "#818CF8",
   teal: "#2DD4BF",
@@ -23,6 +28,7 @@ const ICONS = {
   "code": "f121",
   "desktop": "f390",
   "download": "f019",
+  "envelope": "f0e0",
   "file": "f15b",
   "file-code": "f1c9",
   "file-excel": "f1c3",
@@ -75,16 +81,20 @@ function pickerFileVisual(ext) {
   if (e === ".pdf") return { icon: "file-pdf", color: COLORS.pdf };
   if (e === ".doc" || e === ".docx") return { icon: "file-word", color: COLORS.word };
   if (e === ".ppt" || e === ".pptx") return { icon: "file-powerpoint", color: COLORS.powerpoint };
-  if (e === ".xls" || e === ".xlsx" || e === ".xlsm" || e === ".csv" || e === ".tsv") {
-    return { icon: "file-excel", color: COLORS.excel };
-  }
+  if (e === ".xls" || e === ".xlsx" || e === ".xlsm") return { icon: "file-excel", color: COLORS.excel };
   if ([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"].includes(e)) {
-    return { icon: "file-image", color: COLORS.multi };
+    return { icon: "file-image", color: COLORS.image };
   }
-  if (e === ".json" || e === ".jsonl") return { icon: "file-code", color: "#FACC15" };
-  if ([".html", ".htm", ".xml", ".rdf"].includes(e)) return { icon: "code", color: "#38BDF8" };
-  if ([".md", ".markdown"].includes(e)) return { icon: "hashtag", color: COLORS.multi };
-  if ([".txt", ".bib", ".ris", ".nbib", ".enw"].includes(e)) return { icon: "file-lines", color: COLORS.multi };
+  if ([".csv", ".tsv"].includes(e)) return { icon: "table", color: COLORS.data };
+  if ([".json", ".jsonl", ".xml", ".rdf", ".yaml", ".yml"].includes(e)) {
+    return { icon: "file-code", color: COLORS.data };
+  }
+  if ([".html", ".htm"].includes(e)) return { icon: "code", color: COLORS.html };
+  if (e === ".eml") return { icon: "envelope", color: COLORS.email };
+  if ([".md", ".markdown"].includes(e)) return { icon: "hashtag", color: COLORS.text };
+  if ([".txt", ".bib", ".ris", ".nbib", ".enw", ".log", ".rst", ".tex"].includes(e)) {
+    return { icon: "file-lines", color: COLORS.text };
+  }
   return { icon: "file", color: COLORS.multi };
 }
 
@@ -121,9 +131,36 @@ function formatExtList(exts) {
   return exts.slice(0, 6).join(", ") + (exts.length > 6 ? "…" : "");
 }
 
-function injectViewerTextScale(html) {
+function injectViewerTextScale(html, options = {}) {
   const scale = getComputedStyle(document.documentElement).getPropertyValue("--text-scale").trim() || "1";
-  const css = `<style>html,body{font-size:calc(13px * ${scale});}</style>`;
+  const whiteBg = Boolean(options.whiteBg);
+  const scrollbarCss =
+    "*{scrollbar-width:thin;scrollbar-color:#3F4452 transparent;}" +
+    "::-webkit-scrollbar{width:7px;height:7px;}" +
+    "::-webkit-scrollbar-track{background:transparent;}" +
+    "::-webkit-scrollbar-thumb{background:#3F4452;border-radius:999px;}" +
+    "::-webkit-scrollbar-thumb:hover{background:#52586A;}" +
+    "::-webkit-scrollbar-corner{background:transparent;}";
+  const responsiveCss = whiteBg
+    ? "html,body{max-width:100%;overflow-wrap:anywhere;}img,svg,table{max-width:100%;height:auto;}"
+    : "html,body{padding:6px !important;margin:0 !important;max-width:100% !important;box-sizing:border-box !important;}" +
+      ".code-canvas,.md-canvas,.word-canvas{align-items:stretch !important;justify-content:flex-start !important;width:100% !important;}" +
+      ".code-sheet,.code-banner,.md-page,.word-page,.eml-card{width:100% !important;max-width:100% !important;min-width:0 !important;min-height:0 !important;box-sizing:border-box !important;box-shadow:none !important;}" +
+      ".code-sheet{padding:8px 0 !important;font-size:calc(11px * " + scale + ") !important;line-height:1.45 !important;}" +
+      ".code-banner{padding:5px 8px !important;font-size:calc(10.5px * " + scale + ") !important;}" +
+      ".code-row{padding:0 8px 0 0 !important;}" +
+      ".line-no{width:30px !important;padding-right:6px !important;font-size:calc(10px * " + scale + ") !important;}" +
+      ".line-code{white-space:pre-wrap !important;overflow-wrap:anywhere !important;word-break:break-word !important;}" +
+      ".md-page,.word-page{padding:12px 14px !important;}" +
+      ".csv-wrap,.xlsx-wrap{min-width:0 !important;width:100% !important;align-items:stretch !important;}" +
+      ".csv-card,.xlsx-card{min-width:0 !important;width:100% !important;max-width:100% !important;overflow-x:auto !important;box-shadow:none !important;}" +
+      ".csv-banner,.xlsx-banner{padding:5px 8px !important;font-size:calc(10.5px * " + scale + ") !important;}" +
+      ".csv-card table,.xlsx-card table{width:max-content !important;min-width:100% !important;font-size:calc(10.5px * " + scale + ") !important;}" +
+      ".csv-card th,.csv-card td,.xlsx-card th,.xlsx-card td{white-space:nowrap !important;overflow-wrap:normal !important;word-break:normal !important;padding:4px 6px !important;}" +
+      ".csv-card th.row-num,.xlsx-card .row-hdr,.xlsx-card .corner{width:24px !important;min-width:24px !important;padding:4px !important;}" +
+      ".eml-card > .eml-head,.eml-body{padding:10px 12px !important;}" +
+      ".eml-card > .eml-head > .eml-subject{font-size:calc(14px * " + scale + ") !important;}";
+  const css = `<style>${scrollbarCss}html,body{font-size:calc(12.5px * ${scale});}${responsiveCss}</style>`;
   if (typeof html !== "string") return "";
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${css}</head>`);
   return css + html;
@@ -390,7 +427,7 @@ async function openPreview(file) {
       frame.setAttribute("sandbox", "");
       frame.title = file.name;
       if (res.white_bg) frame.classList.add("white-bg");
-      frame.srcdoc = injectViewerTextScale(res.html);
+      frame.srcdoc = injectViewerTextScale(res.html, { whiteBg: Boolean(res.white_bg) });
       body.append(frame);
     } else {
       const msg = document.createElement("div");
@@ -1037,6 +1074,64 @@ window.addEventListener("pywebviewready", async () => {
     }
     api.cancel();
   });
+
+  const bindPickerResize = () => {
+    const handles = document.querySelectorAll(".win-resize[data-edge]");
+    if (!handles.length) return;
+    let resizeState = null;
+    let rafPending = false;
+    let latestDx = 0;
+    let latestDy = 0;
+    const stopResize = () => {
+      if (!resizeState) return;
+      if (resizeState.handle?.hasPointerCapture?.(resizeState.pointerId)) {
+        try { resizeState.handle.releasePointerCapture(resizeState.pointerId); } catch (_) {}
+      }
+      resizeState = null;
+      rafPending = false;
+      document.body.classList.remove("win-resizing");
+    };
+    for (const handle of handles) {
+      handle.addEventListener("pointerdown", async (event) => {
+        if (event.button !== 0 || !api?.start_window_resize) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const st = {
+          handle,
+          pointerId: event.pointerId,
+          startX: event.screenX,
+          startY: event.screenY,
+          ready: false,
+        };
+        resizeState = st;
+        document.body.classList.add("win-resizing");
+        if (handle.setPointerCapture) {
+          try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+        }
+        await api.start_window_resize(handle.dataset.edge);
+        if (resizeState === st) st.ready = true;
+      });
+    }
+    window.addEventListener("pointermove", (event) => {
+      if (!resizeState || !resizeState.ready) return;
+      latestDx = event.screenX - resizeState.startX;
+      latestDy = event.screenY - resizeState.startY;
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        if (!resizeState || !resizeState.ready || !api?.resize_window) return;
+        api.resize_window(latestDx, latestDy);
+      });
+    });
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+  };
+  bindPickerResize();
+
+  window.addEventListener("wheel", (event) => {
+    if (event.ctrlKey) event.preventDefault();
+  }, { passive: false });
 
   const cfg = await api.get_init();
   await applyInit(cfg);

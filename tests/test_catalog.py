@@ -67,14 +67,27 @@ class CatalogTests(unittest.TestCase):
             [category.label for category in CATEGORIES],
             ["Organizar", "Otimizar", "Editar", "Segurança", "Extrair", "Converter"],
         )
-        file_colors = {"pdf", "word", "powerpoint", "excel", "multi"}
+        file_colors = {"pdf", "word", "powerpoint", "excel", "image", "data", "html", "email", "text", "multi"}
         cat_colors = [category.color for category in CATEGORIES]
         self.assertEqual(len(cat_colors), len(set(cat_colors)))
         for color in cat_colors:
             self.assertNotIn(color, file_colors)
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
-        for color in (*cat_colors, "pink", "silver"):
+        picker_js = (_ROOT / "ui" / "picker.js").read_text(encoding="utf-8")
+        for color in (*cat_colors, "pink", "silver", "image", "data", "html", "email", "text"):
             self.assertIn(f"{color}:", js)
+        for color in ("pdf", "word", "powerpoint", "excel", "image", "data", "html", "email", "text"):
+            self.assertIn(f"{color}:", picker_js)
+        for op in OPERATIONS.values():
+            if op.icon in ("file-pdf", "file-word", "file-powerpoint", "file-excel", "file-image"):
+                self.assertNotEqual(op.color, "multi", op.id)
+        # Related families share unified colors
+        self.assertEqual(OPERATIONS["image_crop"].color, "image")
+        self.assertEqual(OPERATIONS["png_to_jpg"].color, "image")
+        self.assertEqual(OPERATIONS["csv_to_json"].color, "data")
+        self.assertEqual(OPERATIONS["json_format"].color, "data")
+        self.assertEqual(OPERATIONS["txt_to_markdown"].color, "text")
+        self.assertEqual(OPERATIONS["csv_to_txt"].color, "text")
         security = next(c for c in CATEGORIES if c.id == "security")
         redact = next(g for g in security.groups if g.id == "sec_redact")
         self.assertEqual(redact.operations, ("redact", "word_redact", "excel_redact"))
@@ -94,14 +107,38 @@ class CatalogTests(unittest.TestCase):
         mark = next(g for g in edit.groups if g.id == "edit_mark")
         self.assertEqual([g.id for g in mark.groups], ["edit_page_numbers", "edit_watermark"])
         fmt = next(g for g in edit.groups if g.id == "edit_format")
-        self.assertEqual(fmt.operations, ("json_format",))
+        self.assertEqual(
+            fmt.operations,
+            ("json_format", "xml_format", "html_format", "csv_format", "markdown_format", "txt_format"),
+        )
+        self.assertEqual(
+            dict(fmt.op_colors),
+            {
+                "json_format": "data",
+                "xml_format": "data",
+                "html_format": "html",
+                "csv_format": "data",
+                "markdown_format": "text",
+                "txt_format": "text",
+            },
+        )
 
     def test_conversor_is_grouped_by_source_format(self):
         conversor = next(c for c in CATEGORIES if c.id == "conversor")
         labels = [group.label for group in conversor.groups]
         self.assertEqual(
             labels,
-            ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "CSV", "JSON", "TXT", "Markdown", "HTML"],
+            ["PDF", "Word", "PowerPoint", "Excel", "Imagens", "CSV", "JSON", "XML", "TXT", "Markdown", "HTML", "E-mail (.eml)"],
+        )
+        conv_pdf = next(g for g in conversor.groups if g.id == "conv_pdf")
+        self.assertEqual(
+            conv_pdf.operations,
+            ("pdf_to_word", "pdf_to_powerpoint", "pdf_to_excel", "pdf_to_markdown", "pdf_to_html"),
+        )
+        pdf_imgs = next(sub for sub in conv_pdf.groups if sub.id == "conv_pdf_images")
+        self.assertEqual(
+            pdf_imgs.operations,
+            ("pdf_to_png", "pdf_to_jpg", "pdf_to_webp", "pdf_to_tiff", "pdf_to_bmp", "pdf_to_ico"),
         )
         imagens = next(g for g in conversor.groups if g.id == "conv_images")
         self.assertEqual([sub.label for sub in imagens.groups], ["PNG", "JPG", "WEBP", "TIFF", "BMP"])
@@ -123,11 +160,22 @@ class CatalogTests(unittest.TestCase):
             ("csv_to_excel", "csv_to_json", "csv_to_markdown", "csv_to_html", "csv_to_txt", "csv_to_pdf"),
         )
         txt_group = next(g for g in conversor.groups if g.id == "conv_txt")
-        self.assertEqual(txt_group.operations, ("txt_to_pdf", "txt_to_word", "txt_to_markdown"))
+        self.assertEqual(txt_group.operations, ("txt_to_pdf", "txt_to_word", "txt_to_markdown", "txt_to_html"))
         html_group = next(g for g in conversor.groups if g.id == "conv_html")
-        self.assertEqual(html_group.operations, ("html_to_pdf", "html_to_word", "html_to_powerpoint"))
+        self.assertEqual(
+            html_group.operations,
+            ("html_to_pdf", "html_to_word", "html_to_powerpoint", "html_to_markdown", "html_to_txt"),
+        )
         json_group = next(g for g in conversor.groups if g.id == "conv_json")
-        self.assertEqual(json_group.operations, ("json_to_excel",))
+        self.assertEqual(
+            json_group.operations,
+            ("json_to_excel", "json_to_csv", "json_to_xml", "json_to_html", "json_to_markdown", "json_to_pdf"),
+        )
+        xml_group = next(g for g in conversor.groups if g.id == "conv_xml")
+        self.assertEqual(
+            xml_group.operations,
+            ("xml_to_json", "xml_to_csv", "xml_to_excel", "xml_to_html", "xml_to_txt", "xml_to_pdf"),
+        )
 
     def test_single_item_groups_never_auto_skip_in_ui(self):
         js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
