@@ -280,7 +280,7 @@ class SplashScreen:
 
         # Resolve crisp .ico logo (prefer poppings.ico next to poppings.png)
         h_icon = None
-        icon_size = _s(54)
+        icon_size = _s(68)
         ico_candidates: list[Path] = []
         if self._logo_path is not None:
             ico_candidates.append(self._logo_path.with_suffix(".ico"))
@@ -326,20 +326,11 @@ class SplashScreen:
                 old_br = gdi32.SelectObject(mem_dc, null_brush)
                 gdi32.RoundRect(mem_dc, 0, 0, w - 1, h - 1, rad * 2, rad * 2)
 
-                # Centered logo halo & white squircle badge
+                # Centered logo (render the full icon directly without a second box around it)
                 cx = w // 2
                 bh = _s(34)
                 by0 = _s(26)
                 by1 = by0 + bh * 2
-                hp = _s(4)
-                gdi32.SelectObject(mem_dc, gdi32.GetStockObject(8))  # NULL_PEN
-                gdi32.SelectObject(mem_dc, halo_brush)
-                gdi32.RoundRect(mem_dc, cx - bh - hp, by0 - hp, cx + bh + hp, by1 + hp, _s(34), _s(34))
-
-                gdi32.SelectObject(mem_dc, border_pen)
-                gdi32.SelectObject(mem_dc, badge_brush)
-                gdi32.RoundRect(mem_dc, cx - bh, by0, cx + bh, by1, _s(28), _s(28))
-
                 if h_icon:
                     user32.DrawIconEx(
                         mem_dc,
@@ -353,6 +344,13 @@ class SplashScreen:
                         DI_NORMAL,
                     )
                 else:
+                    hp = _s(4)
+                    gdi32.SelectObject(mem_dc, gdi32.GetStockObject(8))  # NULL_PEN
+                    gdi32.SelectObject(mem_dc, halo_brush)
+                    gdi32.RoundRect(mem_dc, cx - bh - hp, by0 - hp, cx + bh + hp, by1 + hp, _s(34), _s(34))
+                    gdi32.SelectObject(mem_dc, border_pen)
+                    gdi32.SelectObject(mem_dc, badge_brush)
+                    gdi32.RoundRect(mem_dc, cx - bh, by0, cx + bh, by1, _s(28), _s(28))
                     gdi32.SetBkMode(mem_dc, TRANSPARENT)
                     gdi32.SelectObject(mem_dc, font_title)
                     gdi32.SetTextColor(mem_dc, _rgb(0x81, 0x8C, 0xF8))
