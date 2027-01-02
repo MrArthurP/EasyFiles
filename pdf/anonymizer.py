@@ -302,10 +302,12 @@ def _clean_entity_candidate(text: str) -> bool:
     if len(stripped) < 2:
         return False
     tokens = [tok.strip(".,;:-()[]{}\"'").casefold() for tok in stripped.split() if tok.strip(".,;:-()[]{}\"'")]
-    while tokens and tokens[0] in _CONNECTORS:
-        tokens.pop(0)
-    while tokens and tokens[-1] in _CONNECTORS:
-        tokens.pop()
+    lo, hi = 0, len(tokens)
+    while lo < hi and tokens[lo] in _CONNECTORS:
+        lo += 1
+    while hi > lo and tokens[hi - 1] in _CONNECTORS:
+        hi -= 1
+    tokens = tokens[lo:hi]
     if not tokens:
         return False
     if all(tok in _STOP_ENTITIES or tok in _CONNECTORS for tok in tokens):

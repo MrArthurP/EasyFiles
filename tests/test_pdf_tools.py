@@ -731,6 +731,103 @@ class ConversionTests(unittest.TestCase):
         self.assertIn("Titulo PDF para HTML", flow_text)
         self.assertIn("Conteudo de teste em paragrafo.", flow_text)
 
+    def test_pdf_to_word_preserves_alignment_dividers_blanks_and_signature_rule(self):
+        from docx import Document
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+        w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        pdf = pymupdf.open()
+        page = pdf.new_page(width=595, height=842)
+        title = "TITULO CENTRALIZADO"
+        tw = pymupdf.get_text_length(title, fontname="hebo", fontsize=14)
+        page.insert_text(((595 - tw) / 2, 50), title, fontname="hebo", fontsize=14, color=(0.1, 0.2, 0.5))
+        page.draw_line((45, 62), (550, 62), color=(0.1, 0.2, 0.5), width=1.5)
+        page.insert_text((45, 110), "CPF:", fontname="hebo", fontsize=10.5)
+        page.draw_line((78, 112), (220, 112), color=(0, 0, 0), width=0.8)
+        page.insert_text((240, 110), "RG:", fontname="hebo", fontsize=10.5)
+        page.draw_line((265, 112), (380, 112), color=(0, 0, 0), width=0.8)
+        page.draw_line((45, 150), (550, 150), color=(0.6, 0.6, 0.6), width=0.8)
+        page.draw_line((190, 420), (405, 420), color=(0, 0, 0), width=0.9)
+        sig = "Assinatura do Responsável"
+        sw = pymupdf.get_text_length(sig, fontname="helv", fontsize=9.5)
+        page.insert_text(((595 - sw) / 2, 434), sig, fontname="helv", fontsize=9.5)
+        src = self.root / "form_audit.pdf"
+        pdf.save(str(src))
+        pdf.close()
+
+        out_docx = conversions.pdf_to_word(src, "form_audit_out")
+        doc = Document(str(out_docx))
+        title_ps = [p for p in doc.paragraphs if "TITULO CENTRALIZADO" in p.text]
+        self.assertEqual(len(title_ps), 1)
+        self.assertEqual(title_ps[0].alignment, WD_ALIGN_PARAGRAPH.CENTER)
+
+        bdr_ps = [p for p in doc.paragraphs if p._p.find(f".//{w_ns}pBdr") is not None]
+        self.assertGreaterEqual(len(bdr_ps), 3)
+
+        all_text = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+            c.text for t in doc.tables for r in t.rows for c in r.cells
+        )
+        self.assertIn("CPF:", all_text)
+        self.assertIn("RG:", all_text)
+        self.assertIn("______", all_text)
+
+        md_out = conversions.pdf_to_markdown(src, "form_audit_md").read_text(encoding="utf-8")
+        self.assertIn("---", md_out)
+        self.assertIn("CPF: ", md_out)
+        self.assertIn("______", md_out)
+
+        html_fix = conversions.pdf_to_html(src, "form_audit_fix", mode="Layout fiel").read_text(encoding="utf-8")
+        self.assertIn('class="ef-pdf-vec"', html_fix)
+
+    def test_cross_format_conversions_preserve_structure(self):
+        from docx import Document
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from pptx import Presentation
+
+        w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+        html_src = self.root / "rich.html"
+        html_src.write_text(
+            '<html><body><h1 style="text-align:center">Cab</h1>'
+            '<p>Ola <b>mundo</b></p><hr><ul><li>A</li><li>B</li></ul>'
+            '<table><tr><th>H1</th><th>H2</th></tr><tr><td><b>V1</b></td><td><i>V2</i></td></tr></table>'
+            '</body></html>',
+            encoding="utf-8",
+        )
+        h2m = conversions.html_to_markdown(html_src, "rich_h2m").read_text(encoding="utf-8")
+        self.assertIn("Ola **mundo**", h2m)
+        self.assertIn("| H1 | H2 |\n| --- | --- |", h2m)
+        self.assertIn("| **V1** | *V2* |", h2m)
+
+        h2w = Document(str(conversions.html_to_word(html_src, "rich_h2w")))
+        self.assertEqual(h2w.paragraphs[0].alignment, WD_ALIGN_PARAGRAPH.CENTER)
+        self.assertTrue(any(p._p.find(f".//{w_ns}pBdr") is not None for p in h2w.paragraphs))
+        self.assertTrue(any(r.bold for r in h2w.tables[0].cell(1, 0).paragraphs[0].runs))
+
+        md_src = self.root / "rich.md"
+        md_src.write_text(
+            "# Slide\n\n---\n\n> Citacao\n\n| K | V |\n| --- | --- |\n| **A** | *B* |\n",
+            encoding="utf-8",
+        )
+        m2w = Document(str(conversions.markdown_to_word(md_src, "rich_m2w")))
+        self.assertNotIn("---", [p.text.strip() for p in m2w.paragraphs])
+        self.assertIn("Citacao", [p.text.strip() for p in m2w.paragraphs])
+        self.assertEqual(m2w.tables[0].cell(1, 0).text, "A")
+        self.assertTrue(any(r.bold for r in m2w.tables[0].cell(1, 0).paragraphs[0].runs))
+
+        m2p = Presentation(str(conversions.markdown_to_powerpoint(md_src, "rich_m2p")))
+        self.assertTrue(any(sh.has_table for sh in m2p.slides[0].shapes))
+
+        w_src = self.root / "rich_src.docx"
+        wd = Document()
+        wd.add_heading("Secao", level=1)
+        t = wd.add_table(rows=2, cols=2)
+        t.cell(0, 0).text, t.cell(0, 1).text = "C1", "C2"
+        t.cell(1, 0).text, t.cell(1, 1).text = "D1", "D2"
+        wd.save(str(w_src))
+        w2p = Presentation(str(conversions.word_to_powerpoint(w_src, "rich_w2p")))
+        self.assertTrue(any(sh.has_table for sh in w2p.slides[0].shapes))
+
 
 if __name__ == "__main__":
     unittest.main()
