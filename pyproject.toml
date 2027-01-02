@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "easyfiles"
-version = "1.6.3"
+version = "1.6.4"
 description = "Aplicativo desktop Windows 100% local para manipulação e conversão de PDF, Office, imagens, dados e e-mails."
 readme = "README.md"
 requires-python = ">=3.10"
