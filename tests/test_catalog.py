@@ -3,6 +3,13 @@ import unittest
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read_ui_js() -> str:
+    js_dir = _ROOT / "ui" / "js"
+    if js_dir.is_dir():
+        return "\n".join(p.read_text(encoding="utf-8") for p in sorted(js_dir.glob("*.js")))
+    return (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
 for _folder in ("main", "pdf", "word", "powerpoint", "convert"):
     sys.path.insert(0, str(_ROOT / _folder))
 import catalog
@@ -72,7 +79,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(cat_colors), len(set(cat_colors)))
         for color in cat_colors:
             self.assertNotIn(color, file_colors)
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        js = _read_ui_js()
         picker_js = (_ROOT / "ui" / "picker.js").read_text(encoding="utf-8")
         for color in (*cat_colors, "pink", "silver", "image", "data", "html", "email", "text"):
             self.assertIn(f"{color}:", js)
@@ -189,7 +196,7 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_single_item_groups_never_auto_skip_in_ui(self):
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        js = _read_ui_js()
         self.assertNotIn("if (!subgroups.length && ops.length === 1)", js)
         self.assertIn('"book-open": "f518"', js)
 
