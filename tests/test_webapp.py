@@ -1,3 +1,4 @@
+import re
 import sys
 import tempfile
 import unittest
@@ -5,6 +6,26 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 _ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read_ui_css(base: Path | None = None) -> str:
+    ui_dir = (base or _ROOT) / "ui"
+    entry = (ui_dir / "styles.css").read_text(encoding="utf-8")
+    parts = [entry]
+    for match in re.finditer(r'@import\s+url\(["\']?\.?/([^"\')]+)["\']?\);', entry):
+        target = ui_dir / match.group(1)
+        if target.is_file():
+            parts.append(target.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
+def _read_ui_js(base: Path | None = None) -> str:
+    ui_dir = (base or _ROOT) / "ui"
+    index_html = (ui_dir / "index.html").read_text(encoding="utf-8")
+    srcs = re.findall(r'<script\s+src=["\'](js/[^"\']+)["\']></script>', index_html)
+    if srcs:
+        return "\n".join((ui_dir / rel).read_text(encoding="utf-8") for rel in srcs)
+    return (ui_dir / "app.js").read_text(encoding="utf-8")
 for _folder in ("main", "pdf", "word", "powerpoint", "convert", "pipeline"):
     sys.path.insert(0, str(_ROOT / _folder))
 
@@ -23,8 +44,8 @@ class WebApiTests(unittest.TestCase):
 
     def test_ui_has_fixed_card_size_depth_dots_and_open_result_button(self):
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
 
         self.assertIn('id="navigation-depth"', html)
         self.assertIn('id="back-result"', html)
@@ -579,8 +600,8 @@ class OpenResultTests(unittest.TestCase):
     def test_rounded_window_region_and_minimize_animation(self):
         import types
 
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
         self.assertIn(".card.sink > :not(.accent)", css)
         min_start = js.index("async function minimizeWindow(")
         min_block = js[min_start : min_start + 700]
@@ -684,8 +705,8 @@ class OpenResultTests(unittest.TestCase):
         from pptx.dml.color import RGBColor
         from pptx.util import Inches, Pt
 
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = _read_ui_js()
+        css = _read_ui_css()
         self.assertIn('"eye": "f06e"', js)
         self.assertIn('label: "Visualizar"', js)
         self.assertIn("action: openQuickViewer", js)
@@ -771,8 +792,8 @@ class OpenResultTests(unittest.TestCase):
         import time
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
 
         self.assertIn('id="view-pipeline-hub"', html)
         self.assertIn('id="view-pipeline-list"', html)
@@ -967,8 +988,8 @@ class OpenResultTests(unittest.TestCase):
         import app_updater
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
 
         self.assertIn('id="gear-dot"', html)
         self.assertIn('infoDot.id = "settings-about-dot"', js)
@@ -1053,8 +1074,8 @@ class OpenResultTests(unittest.TestCase):
         from openpyxl import Workbook
 
         html_src = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css_src = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js_src = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css_src = _read_ui_css()
+        js_src = _read_ui_js()
         self.assertIn('id="xlsx-sheet-bar"', html_src)
         self.assertIn(".xlsx-sheet-bar", css_src)
         self.assertIn("openExcelViewer", js_src)
@@ -1182,8 +1203,8 @@ class OpenResultTests(unittest.TestCase):
         import time
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
         for marker in (
             'id="home-mode-segmented"',
             'id="custom-home-panel"',
@@ -1315,8 +1336,8 @@ class OpenResultTests(unittest.TestCase):
         import catalog
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
 
         # UI wiring checks
         self.assertIn('id="view-organize-viewer"', html)
@@ -1621,9 +1642,9 @@ class OpenResultTests(unittest.TestCase):
 
         index_html = (webapp.BASE / "ui" / "index.html").read_text(encoding="utf-8")
         picker_html = (webapp.BASE / "ui" / "picker.html").read_text(encoding="utf-8")
-        app_js = (webapp.BASE / "ui" / "app.js").read_text(encoding="utf-8")
+        app_js = _read_ui_js(webapp.BASE)
         picker_js = (webapp.BASE / "ui" / "picker.js").read_text(encoding="utf-8")
-        styles_css = (webapp.BASE / "ui" / "styles.css").read_text(encoding="utf-8")
+        styles_css = _read_ui_css(webapp.BASE)
         self.assertIn('class="win-resize-handles"', index_html)
         self.assertIn('class="win-resize-handles"', picker_html)
         self.assertIn("bindViewerWindowResize", app_js)
@@ -1739,8 +1760,8 @@ class OpenResultTests(unittest.TestCase):
         import catalog
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
+        js = _read_ui_js()
+        css = _read_ui_css()
         self.assertIn('id="repair-retry-result"', html)
         self.assertIn('id="repair-retry-icon"', html)
         self.assertIn(".btn-repair", css)
@@ -1814,8 +1835,8 @@ class OpenResultTests(unittest.TestCase):
         import types
 
         html = (_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        css = (_ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        js = (_ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+        css = _read_ui_css()
+        js = _read_ui_js()
 
         self.assertIn('id="drop-overlay"', html)
         self.assertIn(".drop-overlay", css)
