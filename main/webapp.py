@@ -390,6 +390,8 @@ class WebApi:
         self._corner_handler = None
         self._drag_origin: tuple[int, int, float] | None = None
         self._resize_origin: tuple[int, int, int, int, float, str] | None = None
+        self._resize_compact = False
+        self._last_viewer_fit: tuple[int | None, int | None] = (None, None)
         self._update_info: dict = app_updater.default_update_status()
         self._update_job: dict = {"state": "idle", "percent": 0, "message": ""}
 
@@ -523,6 +525,7 @@ class WebApi:
             "places": self.get_picker_places(),
             "file_types": self.get_picker_file_types(),
             "text_size": int(settings.get("text_size", app_settings.DEFAULT_TEXT_SIZE)),
+            "theme": str(settings.get("theme", app_settings.DEFAULT_THEME)),
             "window_animation": bool(settings.get("window_animation", True)),
         }
 
@@ -692,6 +695,7 @@ class WebApi:
 
     def fit_viewer(self, target_width: int | None = None, target_height: int | None = None) -> dict[str, int]:
         """Resize the window centered on screen; expand width/height up to the work area when requested."""
+        self._last_viewer_fit = (target_width, target_height)
         left, top, right, bottom = _work_area()
         work_w = max(460.0, right - left)
         work_h = max(460.0, bottom - top)
@@ -761,8 +765,9 @@ class WebApi:
             return
         self._window.move(int(x0 + round(float(dx))), int(y0 + round(float(dy))))
 
-    def start_window_resize(self, edge: str) -> list[int] | None:
-        """Record the window bounds before resizing a viewer window from an edge or corner."""
+    def start_window_resize(self, edge: str, compact: bool = False) -> list[int] | None:
+        """Record the window bounds before resizing a main or viewer window from an edge or corner."""
+        self._resize_compact = bool(compact)
         self._resize_origin = _capture_resize_origin(self._window, edge)
         if self._resize_origin is None:
             return None
@@ -770,10 +775,16 @@ class WebApi:
         return [l, t, r - l, b - t]
 
     def resize_window(self, dx: float, dy: float) -> None:
-        """Resize the viewer window relative to the drag start point (logical DIP delta)."""
+        """Resize the main or viewer window relative to the drag start point (logical DIP delta)."""
+        min_w, min_h = (192, 220) if self._resize_compact else (540, 380)
         _apply_resize_bounds(
-            self._window, self._resize_origin, dx, dy, min_w=540, min_h=380,
+            self._window, self._resize_origin, dx, dy, min_w=min_w, min_h=min_h,
         )
+
+    def reset_viewer_size(self) -> dict[str, int]:
+        """Restore the active viewer window to its original centered size."""
+        target_width, target_height = self._last_viewer_fit
+        return self.fit_viewer(target_width, target_height)
 
     def show(self, operation: str | None = None) -> None:
         """Called by the tray menu: show the window, optionally starting an operation."""
@@ -2170,12 +2181,17 @@ class WebApi:
             "viewer_modes": list(app_settings.VIEWER_MODES),
             "home_modes": list(app_settings.HOME_MODES),
             "languages": list(app_settings.LANGUAGES),
+            "themes": list(app_settings.THEMES),
             "default_home_order": list(app_settings.DEFAULT_HOME_ORDER),
             "download_dir": folder,
             "custom_download_dir": app_settings.download_dir() is not None,
         }
 
     def _validate_setting_value(self, key: str, value) -> bool | int | str | list[str] | dict:
+        if key == "theme":
+            if not isinstance(value, str) or value not in app_settings.THEMES:
+                raise ValueError("tema inválido")
+            return value
         if key == "language":
             if not isinstance(value, str) or value not in app_settings.LANGUAGES:
                 raise ValueError("idioma inválido")
@@ -2236,6 +2252,14 @@ class WebApi:
                 to_save[key] = self._validate_setting_value(key, updates[key])
         if to_save:
             app_settings.save(to_save)
+            if "theme" in to_save and self._picker_window is not None:
+                try:
+                    theme_json = json.dumps(to_save["theme"])
+                    self._picker_window.evaluate_js(
+                        f"if (window.applyTheme) window.applyTheme({theme_json})"
+                    )
+                except Exception:
+                    pass
         download_dir_value = updates.get("download_dir")
         if isinstance(download_dir_value, str) and download_dir_value.strip():
             chosen = Path(download_dir_value)
@@ -2348,6 +2372,17 @@ class _PickerBridge:
         _apply_resize_bounds(
             self._owner._picker_window, self._resize_origin, dx, dy, min_w=540, min_h=360,
         )
+
+    def reset_window_size(self) -> dict[str, int] | None:
+        """Restore the standalone picker window to its default size and position."""
+        win = self._owner._picker_window
+        if win is None:
+            return None
+        px, py, pw, ph = self._owner._picker_window_bounds()
+        win.resize(pw, ph)
+        win.move(px, py)
+        _apply_rounded_corners(win, pw, ph)
+        return {"width": pw, "height": ph}
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):

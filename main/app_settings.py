@@ -22,6 +22,8 @@ HOME_MODES = ("Fixo", "Dinâmico", "Personalizado")
 DEFAULT_HOME_MODE = "Fixo"
 LANGUAGES = ("pt-BR", "en", "es")
 DEFAULT_LANGUAGE = "pt-BR"
+THEMES = ("dark", "light", "cyber", "ocean", "forest", "sunset")
+DEFAULT_THEME = "dark"
 HOME_ITEM_IDS = ("organize", "optimize", "edit", "security", "extract", "conversor", "pipeline", "visualizar")
 DEFAULT_HOME_ORDER: list[str] = list(HOME_ITEM_IDS)
 DEFAULT_HOME_HIDDEN: list[str] = []
@@ -35,6 +37,7 @@ _CHOICE_OPTIONS: dict[str, tuple[str, ...]] = {
     "viewer_mode": VIEWER_MODES,
     "home_mode": HOME_MODES,
     "language": LANGUAGES,
+    "theme": THEMES,
 }
 
 DEFAULTS: dict[str, bool | int | str | list[str] | dict[str, str] | dict[str, int]] = {
@@ -45,6 +48,7 @@ DEFAULTS: dict[str, bool | int | str | list[str] | dict[str, str] | dict[str, in
     "icon_size": DEFAULT_ICON_SIZE,
     "text_size": DEFAULT_TEXT_SIZE,
     "language": DEFAULT_LANGUAGE,
+    "theme": DEFAULT_THEME,
     "viewer_mode": DEFAULT_VIEWER_MODE,
     "custom_viewers": dict(DEFAULT_CUSTOM_VIEWERS),
     "home_mode": DEFAULT_HOME_MODE,
