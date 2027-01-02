@@ -1,4 +1,4 @@
-"""Download and extract a portable LibreOffice copy for EasyFiles without installing it as a Windows app."""
+"""Download and extract a portable LibreOffice copy for Poppings without installing it as a Windows app."""
 
 import argparse
 import sys
@@ -16,7 +16,7 @@ def install_portable(destination: Path, msi_path: Path | None = None) -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prepara o LibreOffice portátil para o EasyFiles em segundo plano.")
+    parser = argparse.ArgumentParser(description="Prepara o LibreOffice portátil para o Poppings em segundo plano.")
     parser.add_argument(
         "--dest",
         type=Path,

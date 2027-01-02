@@ -58,7 +58,7 @@ class WebApiTests(unittest.TestCase):
         self.assertIn('id="settings-discard"', html)
         self.assertIn('id="settings-apply"', html)
         self.assertNotIn('id="icon-size-toggle"', html)
-        self.assertIn('src="../assets/EF.ico"', html)
+        self.assertIn('src="../assets/poppings.ico"', html)
         self.assertIn('id="view-sign-viewer"', html)
         self.assertIn('id="view-redact-viewer"', html)
         self.assertIn('id="redact-tool-text"', html)
@@ -587,7 +587,7 @@ class OpenResultTests(unittest.TestCase):
         api.attach(window)
 
         info = api.get_app_info()
-        self.assertEqual(info["name"], "EasyFiles")
+        self.assertEqual(info["name"], "Poppings")
         self.assertTrue(info["version"])
         self.assertTrue(info["last_updated"])
         self.assertEqual(info["operations_count"], len(OPERATIONS))
@@ -946,11 +946,11 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("--tray", tray_src)
         self.assertIn("window.events.loaded", tray_src)
         self.assertIn("SplashScreen", tray_src)
-        self.assertIn("EasyFiles-Setup-", iss_src)
+        self.assertIn("Poppings-Setup-", iss_src)
 
         import splash
 
-        sp = splash.SplashScreen(logo_path=_ROOT / "assets" / "EF.png", version="1.6.3", enabled=False)
+        sp = splash.SplashScreen(logo_path=_ROOT / "assets" / "poppings.png", version="1.6.3", enabled=False)
         sp.start(10, "Iniciando…")
         sp.update(150, "Pronto!")
         self.assertEqual(sp._target_pct, 100.0)
@@ -975,7 +975,7 @@ class OpenResultTests(unittest.TestCase):
                 dist_dir = Path(tmp) / "dist"
                 dist_dir.mkdir()
                 (dist_dir / "easyfiles.exe").write_bytes(b"exe")
-                setup_file = dist_dir / f"EasyFiles-Setup-{build_installer.APP_VERSION}.exe"
+                setup_file = dist_dir / f"Poppings-Setup-{build_installer.APP_VERSION}.exe"
                 setup_file.write_bytes(b"setup")
                 out = build_installer.build_installer(rebuild_exe=False)
                 self.assertEqual(out, setup_file)

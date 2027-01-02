@@ -1,4 +1,4 @@
-/* EasyFiles modular stylesheet entrypoint (native @import, zero bundler). */
+/* Poppings modular stylesheet entrypoint (native @import, zero bundler). */
 @import url("./css/base.css");
 @import url("./css/viewers.css");
 @import url("./css/components.css");
