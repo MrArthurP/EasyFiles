@@ -1,0 +1,488 @@
+/* ----- hint line: typed text under the grid, always reserves its height ----- */
+
+.hint {
+  height: calc(18px * var(--text-scale, 1));
+  flex: none;
+  margin: 8px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale, 1));
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ----- keyframes ----- */
+
+@keyframes rise {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes sink {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: translateY(8px);
+    opacity: 0.72;
+  }
+}
+
+@keyframes jump {
+  0% {
+    transform: translateY(18px) scale(0.7);
+    opacity: 0;
+  }
+  60% {
+    transform: translateY(-8px) scale(1.05);
+    opacity: 1;
+  }
+  80% {
+    transform: translateY(2px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+/* ----- settings switches (body classes set from the Configurações screen) ----- */
+
+.no-window-anim .card.rise,
+.no-window-anim .card.sink,
+.no-window-anim .card.rise > :not(.accent),
+.no-window-anim .card.sink > :not(.accent) {
+  animation: none;
+}
+
+.no-appear-anim .tile-hit.pop .tile-card {
+  animation: none;
+}
+
+.no-hover-anim .tile-hit:hover .tile-card,
+.no-hover-anim .tile-hit:focus-visible .tile-card {
+  transform: none;
+}
+
+/* ----- minimize context menu & about screen ----- */
+
+.min-menu {
+  position: absolute;
+  top: 46px;
+  right: 12px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 154px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #252730;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  animation: menu-drop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes menu-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.min-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: calc(12.5px * var(--text-scale, 1)) "Segoe UI", system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.min-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.min-menu-item.danger {
+  color: #FCA5A5;
+}
+
+.min-menu-item.danger:hover {
+  background: rgba(229, 72, 77, 0.18);
+  color: #FECACA;
+}
+
+.min-menu-icon {
+  width: 14px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.notif-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 1.5px solid var(--panel);
+  pointer-events: none;
+}
+
+.tile-notif-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 2px solid var(--panel);
+  pointer-events: none;
+}
+
+#view-settings:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-sub-section {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.settings-sub-section.hidden {
+  display: none;
+}
+
+/* ----- cross-folder multi-file manager (checkboxes + add + reorder) ----- */
+
+.file-manager {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 7px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.file-manager-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.file-manager-summary {
+  font-size: calc(11px * var(--text-scale, 1));
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.file-manager-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-manager-add {
+  font-size: calc(11px * var(--text-scale, 1));
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.12s;
+}
+
+.file-manager-add:hover {
+  background: var(--accent);
+  color: #111216;
+}
+
+#view-form:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.picker-window-body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+.picker-window-card {
+  width: 100vw;
+  height: 100vh;
+}
+
+.picker-window-card #view-file-picker {
+  flex: 1;
+  min-height: 0;
+}
+
+#view-form.picker-drop-active,
+#view-pipeline-use.picker-drop-active {
+  background: transparent;
+}
+
+.picker-drag-ghost {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  z-index: 9999;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 210px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: #1E2028;
+  border: 1.5px solid var(--c, var(--accent));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.picker-drag-ghost .fa {
+  flex: none;
+  font-size: 14px;
+  color: var(--c, var(--accent));
+}
+
+.picker-drag-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-drag-ghost-count {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--c, var(--accent));
+  color: #111216;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.picker-row[draggable="true"] {
+  cursor: pointer;
+}
+
+.picker-row.dragging {
+  opacity: 0.45;
+}
+
+#form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#fields {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+#form > .error {
+  flex: none;
+}
+
+#form > .actions {
+  flex: none;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.file-manager-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 112px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.file-manager-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  transition: border-color 0.12s, opacity 0.12s, background 0.12s;
+}
+
+.file-manager-row.unchecked {
+  opacity: 0.48;
+}
+
+.file-manager-row.reorderable {
+  cursor: grab;
+}
+
+.file-manager-row.dragging {
+  opacity: 0.35;
+}
+
+.file-manager-row.drop-before {
+  border-top: 2px solid var(--accent);
+}
+
+.file-manager-row.drop-after {
+  border-bottom: 2px solid var(--accent);
+}
+
+.file-manager-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.file-manager-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.file-manager-name {
+  font-size: calc(11.5px * var(--text-scale, 1));
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-manager-dir {
+  font-size: calc(9.5px * var(--text-scale, 1));
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-manager-row-btns {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.file-manager-mini-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-manager-mini-btn.fa {
+  font-family: "FA";
+  font-weight: 900;
+}
+
+.file-manager-arrow-btn {
+  font-size: 13px;
+}
+
+.file-manager-mini-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.file-manager-mini-btn.remove:hover {
+  color: var(--pdf);
+  background: rgba(229, 72, 77, 0.16);
+}
+
+.file-manager-mini-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.file-manager-note {
+  font-size: calc(10.5px * var(--text-scale, 1));
+  color: var(--muted);
+  padding: 2px 4px 0;
+  line-height: 1.3;
+}
+
+.file-manager-note.warn {
+  color: #FBBF24;
+}
+
