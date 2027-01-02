@@ -108,6 +108,12 @@ function bindViewerWindowResize() {
 
   const stopResize = () => {
     if (!resizeState) return;
+    if (resizeState.compact && resizeState.moved) {
+      mainCustomSize = {
+        width: Math.max(192, Math.round(window.innerWidth)),
+        height: Math.max(220, Math.round(window.innerHeight)),
+      };
+    }
     if (resizeState.handle?.hasPointerCapture?.(resizeState.pointerId)) {
       try {
         resizeState.handle.releasePointerCapture(resizeState.pointerId);
@@ -121,12 +127,16 @@ function bindViewerWindowResize() {
   };
 
   for (const handle of handles) {
+    const edge = handle.dataset.edge || "";
     handle.addEventListener("pointerdown", async (event) => {
-      if (!card.classList.contains("viewer-mode") || event.button !== 0 || !api?.start_window_resize) return;
+      if (event.button !== 0 || !api?.start_window_resize) return;
       event.preventDefault();
       event.stopPropagation();
+      const compact = !card.classList.contains("viewer-mode");
       const state = {
         handle,
+        compact,
+        moved: false,
         pointerId: event.pointerId,
         startX: event.screenX,
         startY: event.screenY,
@@ -141,15 +151,42 @@ function bindViewerWindowResize() {
           // ignore on synthetic test events
         }
       }
-      await api.start_window_resize(handle.dataset.edge);
+      await api.start_window_resize(edge, compact);
       if (resizeState === state) state.ready = true;
     });
+
+    if (edge.length === 2) {
+      handle.addEventListener("dblclick", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        stopResize();
+        if (!api) return;
+        if (card.classList.contains("viewer-mode")) {
+          if (api.reset_viewer_size) await api.reset_viewer_size();
+          return;
+        }
+        mainUserResized = false;
+        mainCustomSize = null;
+        card.classList.remove("user-resized");
+        const baseWidth = parseFloat(card.style.getPropertyValue("--card-width")) || cardDimensions(iconSizeBounds.default).width;
+        card.classList.toggle("compact", baseWidth < 220);
+        fit();
+      });
+    }
   }
 
   window.addEventListener("pointermove", (event) => {
     if (!resizeState || !resizeState.ready) return;
     latestDx = event.screenX - resizeState.startX;
     latestDy = event.screenY - resizeState.startY;
+    if (!resizeState.moved && (Math.abs(latestDx) > 1 || Math.abs(latestDy) > 1)) {
+      resizeState.moved = true;
+      if (resizeState.compact) {
+        mainUserResized = true;
+        card.classList.add("user-resized");
+        card.classList.remove("compact");
+      }
+    }
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => {
@@ -329,6 +366,7 @@ const booted = ready.then(async (bridge) => {
   $("gear").addEventListener("click", openSettingsHub);
   $("gear").addEventListener("mouseenter", () => typeHint(tr("settings", "Configurações")));
   $("gear").addEventListener("mouseleave", clearHint);
+  bindSettingsAccordions();
   for (const btn of document.querySelectorAll("#language-segmented .seg-btn")) {
     btn.addEventListener("click", () => {
       if (!draftSettings) return;

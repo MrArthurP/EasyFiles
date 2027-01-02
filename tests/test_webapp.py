@@ -1528,7 +1528,7 @@ class OpenResultTests(unittest.TestCase):
 
             picker_js_text = (_ROOT / "ui" / "picker.js").read_text(encoding="utf-8")
             self.assertIn(".code-sheet,.code-banner,.md-page,.word-page,.eml-card", picker_js_text)
-            self.assertIn("scrollbar-color:#3F4452 transparent", picker_js_text)
+            self.assertIn("scrollbar-color:${thumb} transparent", picker_js_text)
 
             bin_path = dir_a / "dados.bin"
             bin_path.write_bytes(b"\x00\x01\x02")
@@ -1710,7 +1710,7 @@ class OpenResultTests(unittest.TestCase):
         self.assertIn("auto_preview", picker_js)
         self.assertIn("function enhanceSelect(", app_js)
         self.assertIn(".ef-select-menu", styles_css)
-        self.assertIn("scrollbar-color: #464B59 transparent;", styles_css)
+        self.assertIn("scrollbar-color: var(--scrollbar-thumb) transparent;", styles_css)
 
         # Updater extracts version from installer filename when GitHub tag is non-numeric (e.g. "update")
         import io
@@ -1958,6 +1958,73 @@ class OpenResultTests(unittest.TestCase):
             js_call = fake_window.evaluate_js.call_args[0][0]
             self.assertIn("window.onExternalFilesDropped", js_call)
             self.assertIn("arrastado.pdf", js_call)
+
+
+class ThemeAndMainResizeTests(unittest.TestCase):
+    def test_theme_setting_roundtrip_and_picker_sync(self):
+        import os
+        import app_settings
+
+        api = webapp.WebApi()
+        fake_picker = Mock()
+        api._picker_window = fake_picker
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            data = api.get_settings()
+            self.assertIn("themes", data)
+            self.assertGreaterEqual(len(data["themes"]), 5)
+            self.assertEqual(data["settings"]["theme"], "dark")
+
+            updated = api.set_settings({"theme": "cyber"})
+            self.assertEqual(updated["settings"]["theme"], "cyber")
+            fake_picker.evaluate_js.assert_called_once()
+            self.assertIn('"cyber"', fake_picker.evaluate_js.call_args[0][0])
+
+            with self.assertRaisesRegex(ValueError, "tema"):
+                api.set_setting("theme", "neon-inexistente")
+
+    def test_main_compact_resize_and_viewer_reset(self):
+        api = webapp.WebApi()
+        win = Mock()
+        win.native = None
+        win.x = 100
+        win.y = 100
+        win.width = 260
+        win.height = 388
+        api.attach(win)
+
+        with patch.object(webapp, "_work_area", return_value=(0, 0, 1920, 1040)):
+            api.start_window_resize("se", compact=True)
+            api.resize_window(-200, -300)
+            # Compact min bounds allow shrinking below viewer 540x380 while protecting layout
+            self.assertEqual(win.resize.call_args[0], (192, 220))
+
+            api.fit_viewer(1020, 660)
+            win.resize.reset_mock()
+            win.move.reset_mock()
+            restored = api.reset_viewer_size()
+            self.assertEqual(restored, {"width": 1020, "height": 660})
+            win.resize.assert_called_once_with(1020, 660)
+
+            picker = webapp._PickerBridge(api)
+            picker_win = Mock()
+            api._picker_window = picker_win
+            reset_picker = picker.reset_window_size()
+            self.assertIsNotNone(reset_picker)
+            picker_win.resize.assert_called_once_with(reset_picker["width"], reset_picker["height"])
+
+    def test_ui_exposes_themes_and_corner_double_click_reset(self):
+        base_css = (Path(__file__).resolve().parents[1] / "ui" / "css" / "base.css").read_text(encoding="utf-8")
+        org_css = (Path(__file__).resolve().parents[1] / "ui" / "css" / "organize_picker.css").read_text(encoding="utf-8")
+        bootstrap_js = (Path(__file__).resolve().parents[1] / "ui" / "js" / "bootstrap.js").read_text(encoding="utf-8")
+        settings_js = (Path(__file__).resolve().parents[1] / "ui" / "js" / "settings.js").read_text(encoding="utf-8")
+        for theme in ("light", "cyber", "ocean", "forest", "sunset"):
+            self.assertIn(f':root[data-theme="{theme}"]', base_css)
+            self.assertIn(f'id: "{theme}"', settings_js)
+        self.assertIn("repeat(auto-fit, var(--tile-size", base_css)
+        self.assertIn(".card.user-resized", base_css)
+        self.assertIn("display: contents;", org_css)
+        self.assertIn('handle.addEventListener("dblclick"', bootstrap_js)
+        self.assertIn("reset_viewer_size", bootstrap_js)
 
 
 if __name__ == "__main__":

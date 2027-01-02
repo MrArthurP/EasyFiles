@@ -91,74 +91,134 @@
 
     <section id="view-settings" class="view hidden">
       <div id="settings-design-section" class="settings-sub-section">
-        <div id="setting-list" class="list"></div>
-        <div class="setting-group">
-          <div class="row">
-            <span id="settings-icon-size-label" class="label">Tamanho dos ícones</span>
-            <span id="icon-size-value" class="state">88 px</span>
-          </div>
-          <div class="size-controls">
-            <div class="slider-wrap">
-              <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
-              <div class="size-bounds">
-                <span id="icon-size-min">48 px</span>
-                <span id="icon-size-max">96 px</span>
-              </div>
-            </div>
-            <div class="preview-slot" title="Pré-visualização real">
-              <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
-                <img src="../assets/EF.ico" alt="Logo EasyFiles">
+        <div class="settings-acc open" data-acc="theme">
+          <button type="button" class="settings-acc-head" aria-expanded="true">
+            <span id="settings-theme-label" class="settings-acc-title">Tema de aparência</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-theme" class="settings-acc-summary">Escuro</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body">
+                <div id="theme-grid" class="theme-grid" role="group" aria-label="Tema de aparência"></div>
               </div>
             </div>
           </div>
         </div>
-        <div class="setting-group">
-          <div class="row">
-            <span id="settings-text-size-label" class="label">Tamanho do texto</span>
-            <span id="text-size-value" class="state">13 px</span>
-          </div>
-          <div class="size-controls">
-            <div class="slider-wrap">
-              <input id="text-size-slider" class="size-slider" type="range" min="11" max="16" step="1" value="13" aria-label="Tamanho do texto">
-              <div class="size-bounds">
-                <span id="text-size-min">11 px</span>
-                <span id="text-size-max">16 px</span>
+
+        <div class="settings-acc" data-acc="sizes">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-sizes-label" class="settings-acc-title">Tamanhos</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-sizes" class="settings-acc-summary">88 · 13 px</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body settings-acc-stack">
+                <div class="settings-sub-block">
+                  <div class="row compact-row">
+                    <span id="settings-icon-size-label" class="label">Tamanho dos ícones</span>
+                    <span id="icon-size-value" class="state">88 px</span>
+                  </div>
+                  <div class="size-controls">
+                    <div class="slider-wrap">
+                      <input id="icon-size-slider" class="size-slider" type="range" min="48" max="96" step="1" value="88" aria-label="Tamanho dos ícones">
+                      <div class="size-bounds">
+                        <span id="icon-size-min">48 px</span>
+                        <span id="icon-size-max">96 px</span>
+                      </div>
+                    </div>
+                    <div class="preview-slot" title="Pré-visualização real">
+                      <div id="icon-size-preview" class="tile icon-preview" aria-label="Pré-visualização do tamanho do ícone">
+                        <img src="../assets/EF.ico" alt="Logo EasyFiles">
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-sub-block">
+                  <div class="row compact-row">
+                    <span id="settings-text-size-label" class="label">Tamanho do texto</span>
+                    <span id="text-size-value" class="state">13 px</span>
+                  </div>
+                  <div class="size-controls">
+                    <div class="slider-wrap">
+                      <input id="text-size-slider" class="size-slider" type="range" min="11" max="16" step="1" value="13" aria-label="Tamanho do texto">
+                      <div class="size-bounds">
+                        <span id="text-size-min">11 px</span>
+                        <span id="text-size-max">16 px</span>
+                      </div>
+                    </div>
+                    <div class="text-preview-slot" title="Pré-visualização do texto">
+                      <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="text-preview-slot" title="Pré-visualização do texto">
-              <span id="text-size-preview" class="text-size-preview">Exemplo Aa</span>
             </div>
           </div>
         </div>
-        <div class="setting-group viewer-setting-group home-setting-group">
-          <div class="row viewer-header-row">
-            <div class="viewer-label-wrap">
-              <span id="settings-home-mode-label" class="label">Tela de Início</span>
-              <button id="home-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos da tela de início" aria-expanded="false" title="Explicação das opções"></button>
-            </div>
-          </div>
-          <div id="home-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
-            <div class="help-collapse-inner">
-              <div id="home-mode-help-box" class="help-box viewer-help-box">
-                <div><strong>Fixo:</strong> mantém todos os ícones na ordem padrão do EasyFiles.</div>
-                <div><strong>Dinâmico:</strong> organiza automaticamente os ícones pelos recursos mais usados.</div>
-                <div><strong>Personalizado:</strong> libera o botão Alterar para arrastar, remover ou adicionar ícones.</div>
+
+        <div class="settings-acc" data-acc="animations">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-animations-label" class="settings-acc-title">Animações</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-animations" class="settings-acc-summary">4/4</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body settings-acc-list-body">
+                <div id="setting-list" class="list"></div>
               </div>
             </div>
           </div>
-          <div id="home-mode-segmented" class="segmented home-tri" role="group" aria-label="Modo da tela de início">
-            <button type="button" class="seg-btn" data-home-mode="Fixo" title="Ordem padrão fixa">Fixo</button>
-            <button type="button" class="seg-btn" data-home-mode="Dinâmico" title="Ordenar pela frequência de uso">Dinâmico</button>
-            <button type="button" class="seg-btn" data-home-mode="Personalizado" title="Organizar manualmente">Personalizado</button>
-          </div>
-          <div id="custom-home-panel" class="custom-viewer-panel" aria-hidden="true">
-            <div class="custom-viewer-inner">
-              <div class="custom-home-card">
-                <span id="custom-home-desc" class="custom-home-desc">Arraste, remova ou adicione ícones</span>
-                <button id="home-edit-btn" class="btn primary btn-sm custom-home-btn" type="button">
-                  <span id="home-edit-icon" class="fa" aria-hidden="true"></span>
-                  <span id="home-edit-btn-label">Alterar</span>
-                </button>
+        </div>
+
+        <div class="settings-acc home-setting-group" data-acc="home">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-home-mode-label" class="settings-acc-title">Tela de Início</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-home" class="settings-acc-summary">Fixo</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body">
+                <div class="settings-acc-inline-head">
+                  <span id="settings-home-hint" class="settings-acc-note">Ordem dos ícones principais</span>
+                  <button id="home-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos da tela de início" aria-expanded="false" title="Explicação das opções"></button>
+                </div>
+                <div id="home-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
+                  <div class="help-collapse-inner">
+                    <div id="home-mode-help-box" class="help-box viewer-help-box">
+                      <div><strong>Fixo:</strong> mantém todos os ícones na ordem padrão do EasyFiles.</div>
+                      <div><strong>Dinâmico:</strong> organiza automaticamente os ícones pelos recursos mais usados.</div>
+                      <div><strong>Personalizado:</strong> libera o botão Alterar para arrastar, remover ou adicionar ícones.</div>
+                    </div>
+                  </div>
+                </div>
+                <div id="home-mode-segmented" class="segmented home-tri" role="group" aria-label="Modo da tela de início">
+                  <button type="button" class="seg-btn" data-home-mode="Fixo" title="Ordem padrão fixa">Fixo</button>
+                  <button type="button" class="seg-btn" data-home-mode="Dinâmico" title="Ordenar pela frequência de uso">Dinâmico</button>
+                  <button type="button" class="seg-btn" data-home-mode="Personalizado" title="Organizar manualmente">Personalizado</button>
+                </div>
+                <div id="custom-home-panel" class="custom-viewer-panel" aria-hidden="true">
+                  <div class="custom-viewer-inner">
+                    <div class="custom-home-card">
+                      <span id="custom-home-desc" class="custom-home-desc">Arraste, remova ou adicione ícones</span>
+                      <button id="home-edit-btn" class="btn primary btn-sm custom-home-btn" type="button">
+                        <span id="home-edit-icon" class="fa" aria-hidden="true"></span>
+                        <span id="home-edit-btn-label">Alterar</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -166,53 +226,100 @@
       </div>
 
       <div id="settings-general-section" class="settings-sub-section">
-        <div class="setting-group viewer-setting-group">
-          <div class="row viewer-header-row">
-            <span id="settings-lang-label" class="label">Idioma</span>
-          </div>
-          <div id="language-segmented" class="segmented tri" role="group" aria-label="Idioma do aplicativo">
-            <button type="button" class="seg-btn" data-lang="pt-BR" title="Português (Brasil)">PT-BR</button>
-            <button type="button" class="seg-btn" data-lang="en" title="English">EN</button>
-            <button type="button" class="seg-btn" data-lang="es" title="Español">ES</button>
-          </div>
-        </div>
-        <div class="setting-group viewer-setting-group">
-          <div class="row viewer-header-row">
-            <div class="viewer-label-wrap">
-              <span id="settings-viewer-mode-label" class="label">Abrir arquivos via</span>
-              <button id="viewer-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos de visualização" aria-expanded="false" title="Explicação das opções"></button>
-            </div>
-          </div>
-          <div id="viewer-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
-            <div class="help-collapse-inner">
-              <div id="viewer-mode-help-box" class="help-box viewer-help-box">
-                <div><strong>Local:</strong> abre pelo aplicativo padrão do computador (ou pelo visualizador do EasyFiles caso não haja leitor instalado).</div>
-                <div><strong>App:</strong> abre diretamente nos visualizadores internos do EasyFiles (PDF, DOCX, PPTX, XLSX, MD, HTML e texto).</div>
-                <div><strong>Configurar:</strong> permite escolher individualmente para cada tipo de arquivo entre Local ou App.</div>
+        <div class="settings-acc open" data-acc="language">
+          <button type="button" class="settings-acc-head" aria-expanded="true">
+            <span id="settings-lang-label" class="settings-acc-title">Idioma</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-language" class="settings-acc-summary">PT-BR</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body">
+                <div id="language-segmented" class="segmented tri" role="group" aria-label="Idioma do aplicativo">
+                  <button type="button" class="seg-btn" data-lang="pt-BR" title="Português (Brasil)">PT-BR</button>
+                  <button type="button" class="seg-btn" data-lang="en" title="English">EN</button>
+                  <button type="button" class="seg-btn" data-lang="es" title="Español">ES</button>
+                </div>
               </div>
             </div>
           </div>
-          <div id="viewer-mode-segmented" class="segmented tri" role="group" aria-label="Modo de visualização">
-            <button type="button" class="seg-btn" data-viewer-mode="Apps locais" title="Abrir pelos aplicativos locais">Local</button>
-            <button type="button" class="seg-btn" data-viewer-mode="EasyFiles" title="Abrir pelo EasyFiles">App</button>
-            <button type="button" class="seg-btn" data-viewer-mode="Personalizado" title="Configurar por tipo de arquivo">Configurar</button>
-          </div>
-          <div id="custom-viewer-panel" class="custom-viewer-panel" aria-hidden="true">
-            <div class="custom-viewer-inner">
-              <div id="custom-viewer-list" class="custom-viewer-list"></div>
+        </div>
+
+        <div class="settings-acc" data-acc="viewer">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-viewer-mode-label" class="settings-acc-title">Abrir arquivos via</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-viewer" class="settings-acc-summary">Local</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body">
+                <div class="settings-acc-inline-head">
+                  <span id="settings-viewer-hint" class="settings-acc-note">Padrão ao visualizar arquivos</span>
+                  <button id="viewer-mode-help-btn" class="help-btn" type="button" aria-label="Explicação dos modos de visualização" aria-expanded="false" title="Explicação das opções"></button>
+                </div>
+                <div id="viewer-mode-help" class="help-collapse viewer-help-collapse" aria-hidden="true">
+                  <div class="help-collapse-inner">
+                    <div id="viewer-mode-help-box" class="help-box viewer-help-box">
+                      <div><strong>Local:</strong> abre pelo aplicativo padrão do computador (ou pelo visualizador do EasyFiles caso não haja leitor instalado).</div>
+                      <div><strong>App:</strong> abre diretamente nos visualizadores internos do EasyFiles (PDF, DOCX, PPTX, XLSX, MD, HTML e texto).</div>
+                      <div><strong>Configurar:</strong> permite escolher individualmente para cada tipo de arquivo entre Local ou App.</div>
+                    </div>
+                  </div>
+                </div>
+                <div id="viewer-mode-segmented" class="segmented tri" role="group" aria-label="Modo de visualização">
+                  <button type="button" class="seg-btn" data-viewer-mode="Apps locais" title="Abrir pelos aplicativos locais">Local</button>
+                  <button type="button" class="seg-btn" data-viewer-mode="EasyFiles" title="Abrir pelo EasyFiles">App</button>
+                  <button type="button" class="seg-btn" data-viewer-mode="Personalizado" title="Configurar por tipo de arquivo">Configurar</button>
+                </div>
+                <div id="custom-viewer-panel" class="custom-viewer-panel" aria-hidden="true">
+                  <div class="custom-viewer-inner">
+                    <div id="custom-viewer-list" class="custom-viewer-list"></div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-        <div class="row column">
-          <div class="row-top">
-            <span id="settings-folder-label" class="label">Pasta de downloads</span>
-            <button id="pick-folder" class="icon-btn" type="button" aria-label="Escolher pasta"></button>
+
+        <div class="settings-acc" data-acc="downloads">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-folder-label" class="settings-acc-title">Pasta de downloads</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-folder" class="settings-acc-summary">Downloads</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body settings-acc-folder">
+                <span id="folder-path" class="path"></span>
+                <button id="pick-folder" class="icon-btn settings-acc-pick-btn" type="button" title="Escolher pasta" aria-label="Escolher pasta"></button>
+              </div>
+            </div>
           </div>
-          <span id="folder-path" class="path"></span>
         </div>
-        <div class="row history-setting-row">
-          <span id="settings-history-label" class="label">Histórico</span>
-          <button id="settings-clear-history" class="btn danger btn-sm" type="button">Limpar histórico</button>
+
+        <div class="settings-acc" data-acc="history">
+          <button type="button" class="settings-acc-head" aria-expanded="false">
+            <span id="settings-history-label" class="settings-acc-title">Histórico</span>
+            <span class="settings-acc-right">
+              <span id="acc-summary-history" class="settings-acc-summary">Gerenciar</span>
+              <span class="fa settings-acc-chevron" aria-hidden="true"></span>
+            </span>
+          </button>
+          <div class="settings-acc-collapse">
+            <div class="settings-acc-inner">
+              <div class="settings-acc-body settings-acc-history">
+                <span id="settings-history-note" class="settings-acc-note">Remove apenas os registros do app. Seus arquivos permanecem no computador.</span>
+                <button id="settings-clear-history" class="btn danger btn-sm" type="button">Limpar histórico</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
