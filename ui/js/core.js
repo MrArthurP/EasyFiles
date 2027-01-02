@@ -170,6 +170,9 @@ let homeEditOrder = [...DEFAULT_HOME_ORDER];
 let homeEditHidden = [];
 let homeDragCleanup = null;
 let currentLang = "pt-BR";
+let currentTheme = "dark";
+let mainCustomSize = null;
+let mainUserResized = false;
 let settingsSection = "design";
 let viewerMode = "Apps locais";
 let customViewers = {
@@ -454,7 +457,10 @@ function setIcon(element, name) {
 function fit() {
   if (card.classList.contains("viewer-mode")) return;
   requestAnimationFrame(() => {
-    if (api && !card.classList.contains("viewer-mode")) {
+    if (!api || card.classList.contains("viewer-mode")) return;
+    if (mainUserResized && mainCustomSize) {
+      api.fit(mainCustomSize.width, mainCustomSize.height);
+    } else {
       api.fit(card.offsetWidth, card.offsetHeight);
     }
   });

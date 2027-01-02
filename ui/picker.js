@@ -131,15 +131,29 @@ function formatExtList(exts) {
   return exts.slice(0, 6).join(", ") + (exts.length > 6 ? "…" : "");
 }
 
+function applyTheme(themeId) {
+  const valid = new Set(["dark", "light", "cyber", "ocean", "forest", "sunset"]);
+  const normalized = valid.has(themeId) ? themeId : "dark";
+  if (normalized === "dark") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", normalized);
+  }
+}
+
+window.applyTheme = applyTheme;
+
 function injectViewerTextScale(html, options = {}) {
   const scale = getComputedStyle(document.documentElement).getPropertyValue("--text-scale").trim() || "1";
+  const thumb = getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-thumb").trim() || "#3F4452";
+  const thumbHover = getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-thumb-hover").trim() || "#52586A";
   const whiteBg = Boolean(options.whiteBg);
   const scrollbarCss =
-    "*{scrollbar-width:thin;scrollbar-color:#3F4452 transparent;}" +
+    `*{scrollbar-width:thin;scrollbar-color:${thumb} transparent;}` +
     "::-webkit-scrollbar{width:7px;height:7px;}" +
     "::-webkit-scrollbar-track{background:transparent;}" +
-    "::-webkit-scrollbar-thumb{background:#3F4452;border-radius:999px;}" +
-    "::-webkit-scrollbar-thumb:hover{background:#52586A;}" +
+    `::-webkit-scrollbar-thumb{background:${thumb};border-radius:999px;}` +
+    `::-webkit-scrollbar-thumb:hover{background:${thumbHover};}` +
     "::-webkit-scrollbar-corner{background:transparent;}";
   const responsiveCss = whiteBg
     ? "html,body{max-width:100%;overflow-wrap:anywhere;}img,svg,table{max-width:100%;height:auto;}"
@@ -682,6 +696,7 @@ async function applyInit(cfg) {
   const textSize = Number(cfg.text_size) || 13;
   document.documentElement.style.setProperty("--text-size", `${textSize}px`);
   document.documentElement.style.setProperty("--text-scale", String(textSize / 13));
+  applyTheme(cfg.theme);
   document.body.classList.toggle("no-window-anim", cfg.window_animation === false);
 
   const colorKey = cfg.color || "multi";
@@ -1103,6 +1118,7 @@ window.addEventListener("pywebviewready", async () => {
       document.body.classList.remove("win-resizing");
     };
     for (const handle of handles) {
+      const edge = handle.dataset.edge || "";
       handle.addEventListener("pointerdown", async (event) => {
         if (event.button !== 0 || !api?.start_window_resize) return;
         event.preventDefault();
@@ -1119,9 +1135,17 @@ window.addEventListener("pywebviewready", async () => {
         if (handle.setPointerCapture) {
           try { handle.setPointerCapture(event.pointerId); } catch (_) {}
         }
-        await api.start_window_resize(handle.dataset.edge);
+        await api.start_window_resize(edge);
         if (resizeState === st) st.ready = true;
       });
+      if (edge.length === 2) {
+        handle.addEventListener("dblclick", async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          stopResize();
+          if (api?.reset_window_size) await api.reset_window_size();
+        });
+      }
     }
     window.addEventListener("pointermove", (event) => {
       if (!resizeState || !resizeState.ready) return;

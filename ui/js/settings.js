@@ -30,6 +30,72 @@ function updateIconSizePreview(size) {
   return clamped;
 }
 
+const THEME_OPTIONS = [
+  { id: "dark", labelKey: "theme_dark", fallback: "Escuro", panel: "#1E1F24", field: "#15161A", line: "#34363E", accent: "#818CF8" },
+  { id: "light", labelKey: "theme_light", fallback: "Claro", panel: "#F3F5F9", field: "#FFFFFF", line: "#CFD5E2", accent: "#3B82F6" },
+  { id: "cyber", labelKey: "theme_cyber", fallback: "Cyber", panel: "#0D1120", field: "#070A14", line: "#1E3A5A", accent: "#22D3EE" },
+  { id: "ocean", labelKey: "theme_ocean", fallback: "Oceano", panel: "#16212E", field: "#0F1822", line: "#2A3D52", accent: "#38BDF8" },
+  { id: "forest", labelKey: "theme_forest", fallback: "Floresta", panel: "#16201A", field: "#0F1612", line: "#2B3D31", accent: "#4ADE80" },
+  { id: "sunset", labelKey: "theme_sunset", fallback: "Âmbar", panel: "#211A1D", field: "#171214", line: "#3F3035", accent: "#F59E0B" },
+];
+
+const VALID_THEME_IDS = new Set(THEME_OPTIONS.map((t) => t.id));
+
+function normalizeThemeId(value) {
+  return VALID_THEME_IDS.has(value) ? value : "dark";
+}
+
+function applyTheme(themeId) {
+  const normalized = normalizeThemeId(themeId);
+  if (normalized === "dark") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", normalized);
+  }
+  return normalized;
+}
+
+function renderThemeButtons(activeTheme = currentTheme) {
+  const grid = $("theme-grid");
+  if (!grid) return;
+  const active = normalizeThemeId(activeTheme);
+  grid.replaceChildren();
+  for (const item of THEME_OPTIONS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "theme-card" + (item.id === active ? " active" : "");
+    btn.dataset.themeId = item.id;
+    btn.setAttribute("aria-pressed", String(item.id === active));
+
+    const swatch = document.createElement("span");
+    swatch.className = "theme-swatch";
+    swatch.style.setProperty("--sw-panel", item.panel);
+    swatch.style.setProperty("--sw-field", item.field);
+    swatch.style.setProperty("--sw-line", item.line);
+    swatch.style.setProperty("--sw-accent", item.accent);
+    swatch.setAttribute("aria-hidden", "true");
+    const dot = document.createElement("span");
+    dot.className = "theme-swatch-dot";
+    const acc = document.createElement("span");
+    acc.className = "theme-swatch-accent";
+    swatch.append(dot, acc);
+
+    const lbl = document.createElement("span");
+    lbl.className = "theme-card-label";
+    lbl.textContent = tr(item.labelKey, item.fallback);
+
+    btn.append(swatch, lbl);
+    btn.addEventListener("click", () => {
+      if (!draftSettings) return;
+      draftSettings.theme = item.id;
+      applyTheme(item.id);
+      renderThemeButtons(item.id);
+      syncSettingsDirtyUi();
+    });
+    grid.append(btn);
+  }
+}
+
 function applyIconSize(size, { resize = true } = {}) {
   const clamped = updateIconSizePreview(size);
   const { width, height, rowGap, colGap } = cardDimensions(clamped);
@@ -40,7 +106,7 @@ function applyIconSize(size, { resize = true } = {}) {
   if (resize) {
     card.style.setProperty("--card-width", `${width}px`);
     card.style.setProperty("--card-height", `${height}px`);
-    card.classList.toggle("compact", width < 220);
+    card.classList.toggle("compact", !mainUserResized && width < 220);
   }
   return clamped;
 }
@@ -68,6 +134,15 @@ const UI_I18N = {
     execute: "Executar",
     icon_size: "Tamanho dos ícones",
     text_size: "Tamanho do texto",
+    sizes_group: "Tamanhos",
+    animations_group: "Animações",
+    theme_label: "Tema de aparência",
+    theme_dark: "Escuro",
+    theme_light: "Claro",
+    theme_cyber: "Cyber",
+    theme_ocean: "Oceano",
+    theme_forest: "Floresta",
+    theme_sunset: "Âmbar",
     home_mode: "Tela de Início",
     home_edit: "Alterar",
     language: "Idioma",
@@ -125,6 +200,15 @@ const UI_I18N = {
     execute: "Run",
     icon_size: "Icon size",
     text_size: "Text size",
+    sizes_group: "Sizes",
+    animations_group: "Animations",
+    theme_label: "Appearance theme",
+    theme_dark: "Dark",
+    theme_light: "Light",
+    theme_cyber: "Cyber",
+    theme_ocean: "Ocean",
+    theme_forest: "Forest",
+    theme_sunset: "Amber",
     home_mode: "Home Screen",
     home_edit: "Edit",
     language: "Language",
@@ -182,6 +266,15 @@ const UI_I18N = {
     execute: "Ejecutar",
     icon_size: "Tamaño de iconos",
     text_size: "Tamaño del texto",
+    sizes_group: "Tamaños",
+    animations_group: "Animaciones",
+    theme_label: "Tema de apariencia",
+    theme_dark: "Oscuro",
+    theme_light: "Claro",
+    theme_cyber: "Cyber",
+    theme_ocean: "Océano",
+    theme_forest: "Bosque",
+    theme_sunset: "Ámbar",
     home_mode: "Pantalla de inicio",
     home_edit: "Editar",
     language: "Idioma",
@@ -241,7 +334,12 @@ function applyLanguageUi() {
   };
   setTxt("settings-icon-size-label", "icon_size");
   setTxt("settings-text-size-label", "text_size");
+  setTxt("settings-sizes-label", "sizes_group");
+  setTxt("settings-animations-label", "animations_group");
+  setTxt("settings-theme-label", "theme_label");
   setTxt("settings-home-mode-label", "home_mode");
+  renderThemeButtons(draftSettings ? draftSettings.theme : currentTheme);
+  updateSettingsAccordionSummaries();
   setTxt("home-edit-btn-label", "home_edit");
   setTxt("settings-lang-label", "language");
   setTxt("settings-viewer-mode-label", "viewer_mode");
@@ -318,6 +416,7 @@ function snapshotFromSettings(data) {
     icon_size: Number(data.settings.icon_size ?? iconSizeBounds.default),
     text_size: Number(data.settings.text_size ?? textSizeBounds.default),
     language: data.settings.language || "pt-BR",
+    theme: normalizeThemeId(data.settings.theme),
     viewer_mode: data.settings.viewer_mode || "Apps locais",
     custom_viewers: normalizeCustomViewersClient(data.settings.custom_viewers),
     home_mode: data.settings.home_mode || "Fixo",
@@ -358,6 +457,67 @@ function hasSettingsChanges() {
   });
 }
 
+function updateSettingsAccordionSummaries() {
+  const src = draftSettings || null;
+  const setSum = (id, text) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  };
+  const activeThemeId = normalizeThemeId(src ? src.theme : currentTheme);
+  const themeOpt = THEME_OPTIONS.find((t) => t.id === activeThemeId);
+  setSum("acc-summary-theme", themeOpt ? tr(themeOpt.labelKey, themeOpt.fallback) : activeThemeId);
+
+  const iSize = src ? Number(src.icon_size ?? iconSizeBounds.default) : Number($("icon-size-slider")?.value || iconSizeBounds.default);
+  const tSize = src ? Number(src.text_size ?? textSizeBounds.default) : Number($("text-size-slider")?.value || textSizeBounds.default);
+  setSum("acc-summary-sizes", `${Math.round(iSize)} · ${Math.round(tSize)} px`);
+
+  let animOn = 0;
+  for (const [key] of SETTINGS) {
+    if (src ? Boolean(src[key]) : Boolean(settingsControls[key]?.input?.checked)) animOn += 1;
+  }
+  setSum("acc-summary-animations", `${animOn}/${SETTINGS.length}`);
+
+  const hMode = src ? src.home_mode : homeMode;
+  const homeMap = { Fixo: tr("home_fixo", "Fixo"), Dinâmico: tr("home_dinamico", "Dinâmico"), Personalizado: tr("home_personalizado", "Personalizado") };
+  setSum("acc-summary-home", homeMap[hMode] || hMode || "Fixo");
+
+  const langVal = (src ? src.language : currentLang) || "pt-BR";
+  setSum("acc-summary-language", langVal.toUpperCase());
+
+  const vMode = src ? src.viewer_mode : viewerMode;
+  const viewerMap = {
+    "Apps locais": tr("viewer_local", "Local"),
+    EasyFiles: tr("viewer_app", "App"),
+    Personalizado: tr("viewer_configurar", "Configurar"),
+  };
+  setSum("acc-summary-viewer", viewerMap[vMode] || vMode || "Local");
+
+  const folderRaw = String((src ? src.download_dir : $("folder-path")?.textContent) || "").trim();
+  const folderName = folderRaw ? (folderRaw.split(/[\\/]/).filter(Boolean).pop() || folderRaw) : "Downloads";
+  setSum("acc-summary-folder", folderName);
+}
+
+function setSettingsAccordionOpen(accEl, open) {
+  if (!accEl) return;
+  const isOpen = Boolean(open);
+  accEl.classList.toggle("open", isOpen);
+  const head = accEl.querySelector(".settings-acc-head");
+  if (head) head.setAttribute("aria-expanded", String(isOpen));
+}
+
+function bindSettingsAccordions() {
+  for (const acc of document.querySelectorAll("#view-settings .settings-acc")) {
+    const chevron = acc.querySelector(".settings-acc-chevron");
+    if (chevron) setIcon(chevron, "chevron-right");
+    const head = acc.querySelector(".settings-acc-head");
+    if (!head || head.dataset.accBound) continue;
+    head.dataset.accBound = "1";
+    head.addEventListener("click", () => {
+      setSettingsAccordionOpen(acc, !acc.classList.contains("open"));
+    });
+  }
+}
+
 function syncSettingsDirtyUi() {
   const dirty = hasSettingsChanges();
   $("settings-apply").disabled = !dirty;
@@ -366,6 +526,7 @@ function syncSettingsDirtyUi() {
     $("settings-warning").textContent = "";
     $("settings-warning").classList.add("hidden");
   }
+  updateSettingsAccordionSummaries();
 }
 
 function warnUnsavedSettings() {
@@ -389,6 +550,8 @@ function paintDraftSettings() {
   }
   updateIconSizePreview(draftSettings.icon_size);
   updateTextSizePreview(draftSettings.text_size);
+  applyTheme(draftSettings.theme || currentTheme);
+  renderThemeButtons(draftSettings.theme || currentTheme);
   paintLanguageButtons(draftSettings.language || currentLang);
   paintViewerModeButtons(draftSettings.viewer_mode, draftSettings.custom_viewers);
   paintHomeModeButtons(draftSettings.home_mode, draftSettings.home_hidden);
@@ -575,6 +738,7 @@ function applySettings(data) {
     document.body.classList.toggle(bodyClass, !Boolean(data.settings[key]));
   }
   currentLang = data.settings.language || "pt-BR";
+  currentTheme = applyTheme(data.settings.theme);
   paintLanguageButtons(currentLang);
   applyLanguageUi();
   viewerMode = data.settings.viewer_mode || "Apps locais";
@@ -663,6 +827,7 @@ async function openSettings(section = settingsSection) {
   if (designEl) designEl.classList.toggle("hidden", settingsSection !== "design");
   if (generalEl) generalEl.classList.toggle("hidden", settingsSection !== "general");
   paintDraftSettings();
+  updateSettingsAccordionSummaries();
   setViewerModeHelpOpen(false);
   setHomeModeHelpOpen(false);
   const title = settingsSection === "general"
