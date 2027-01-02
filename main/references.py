@@ -117,6 +117,13 @@ _REF_ACCESS_TAIL_RE = re.compile(r"(?:Acesso\s+em|Retrieved(?:\s+from)?|Accessed
 _REF_DOI_URL_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi\s*:?\s*)10\.\d{4,9}/\S+", flags=re.IGNORECASE)
 _REF_WS_COLLAPSE_RE = re.compile(r"\s+")
 _REF_YEAR_HEAD_RE = re.compile(r"^\d{4}")
+_IEEE_AUTH_SPLIT_RE = re.compile(r",\s+and\s+|\band\b|,")
+_APA_AUTH_SPLIT_RE = re.compile(r",\s*(?:and\s+)?")
+_GEN_AUTH_SPLIT_RE = re.compile(
+    r";|\band\b|,\s*(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-zà-ÿ]+,\s|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÀ-ÿ\-]+\s+[A-Z]{1,3}\b)"
+)
+_APA_CONT_SPLIT_RE = re.compile(r",\s*\d+\s*\(|,\s*vol\.|,\s*pp?\.")
+_IEEE_CONT_SPLIT_RE = re.compile(r",\s*(?:vol\.|no\.|pp?\.|(?:19|20)\d{2})")
 
 _MONTH_MAP = {
     "jan": "01", "fev": "02", "feb": "02", "mar": "03", "abr": "04", "apr": "04",
@@ -401,11 +408,11 @@ def detect_reference_style(section_lines: list[str]) -> str:
 def _normalize_entry_text(raw_lines: list[str]) -> tuple[str, str]:
     joined = "\n".join(ln.strip() for ln in raw_lines if ln.strip())
     joined = _HYPHEN_WRAP_RE.sub(r"\1\2", joined)
-    joined = re.sub(r"\s+", " ", joined).strip()
+    joined = _REF_WS_COLLAPSE_RE.sub(" ", joined).strip()
     italic_match = _ITALIC_MARKER_RE.search(joined)
     italic_span = italic_match.group(1).strip() if italic_match else ""
     plain = _strip_italic_markers(joined)
-    plain = re.sub(r"\s+", " ", plain).strip()
+    plain = _REF_WS_COLLAPSE_RE.sub(" ", plain).strip()
     return plain, italic_span
 
 
@@ -437,10 +444,12 @@ def split_reference_entries(section_lines: list[str], style: str) -> list[tuple[
     """Split raw section lines into individual (plain_text, first_italic_span) entries."""
     # Preserve blank-line paragraph grouping if the document uses blank lines cleanly between references.
     cleaned_lines = [ln.rstrip() for ln in section_lines]
-    while cleaned_lines and not _strip_italic_markers(cleaned_lines[0]).strip():
-        cleaned_lines.pop(0)
-    while cleaned_lines and not _strip_italic_markers(cleaned_lines[-1]).strip():
-        cleaned_lines.pop()
+    lo, hi = 0, len(cleaned_lines)
+    while lo < hi and not _strip_italic_markers(cleaned_lines[lo]).strip():
+        lo += 1
+    while hi > lo and not _strip_italic_markers(cleaned_lines[hi - 1]).strip():
+        hi -= 1
+    cleaned_lines = cleaned_lines[lo:hi]
     if not cleaned_lines:
         return []
 
@@ -548,11 +557,11 @@ def _parse_authors(chunk: str, style: str) -> list[str]:
     elif " and " in text:
         text = text.replace(" and ", ", and ")
     if style == "IEEE":
-        parts = [p.strip().strip(".,") for p in re.split(r",\s+and\s+|\band\b|,", text) if p.strip().strip(".,")]
+        parts = [p.strip().strip(".,") for p in _IEEE_AUTH_SPLIT_RE.split(text) if p.strip().strip(".,")]
         return [p for p in parts if len(p) >= 2][:20]
     if style == "APA":
         # Pairs like "Smith, J. A., Doe, R. B."
-        tokens = [t.strip() for t in re.split(r",\s*(?:and\s+)?", text) if t.strip()]
+        tokens = [t.strip() for t in _APA_AUTH_SPLIT_RE.split(text) if t.strip()]
         authors: list[str] = []
         i = 0
         while i < len(tokens):
@@ -565,7 +574,7 @@ def _parse_authors(chunk: str, style: str) -> list[str]:
                 i += 1
         return [a for a in authors if len(a) >= 2][:20]
     # Generic fallback (Vancouver/Chicago)
-    parts = [p.strip().strip(".,") for p in re.split(r";|\band\b|,\s*(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-zà-ÿ]+,\s|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÀ-ÿ\-]+\s+[A-Z]{1,3}\b)", text) if p.strip().strip(".,")]
+    parts = [p.strip().strip(".,") for p in _GEN_AUTH_SPLIT_RE.split(text) if p.strip().strip(".,")]
     return [p for p in parts if len(p) >= 2][:20]
 
 
@@ -701,11 +710,11 @@ def parse_reference_entry(
         if not authors:
             authors = _parse_authors(core[: m_apa_y.start()], style)
         after = core[m_apa_y.end() :].strip().lstrip(". ")
-        parts = [p.strip() for p in re.split(r"\.\s+", after, maxsplit=2) if p.strip()]
+        parts = [p.strip() for p in _DOT_SPACE_RE.split(after, maxsplit=2) if p.strip()]
         if parts:
             title = parts[0].rstrip(".")
         if len(parts) >= 2:
-            cont_seg = re.split(r",\s*\d+\s*\(|,\s*vol\.|,\s*pp?\.", parts[1], maxsplit=1)[0].strip().rstrip(".,")
+            cont_seg = _APA_CONT_SPLIT_RE.split(parts[1], maxsplit=1)[0].strip().rstrip(".,")
             container = cont_seg
     elif style == "IEEE":
         m_q = _QUOTED_TITLE_RE.search(core)
@@ -714,10 +723,10 @@ def parse_reference_entry(
                 authors = _parse_authors(core[: m_q.start()].rstrip(" ,"), style)
             title = m_q.group(1).strip().rstrip(",.")
             rest = core[m_q.end() :].strip().lstrip(", ")
-            cont_seg = re.split(r",\s*(?:vol\.|no\.|pp?\.|(?:19|20)\d{2})", rest, maxsplit=1)[0].strip().rstrip(",.")
+            cont_seg = _IEEE_CONT_SPLIT_RE.split(rest, maxsplit=1)[0].strip().rstrip(",.")
             container = cont_seg
         else:
-            parts = [p.strip() for p in re.split(r"\.\s+", core, maxsplit=2) if p.strip()]
+            parts = [p.strip() for p in _DOT_SPACE_RE.split(core, maxsplit=2) if p.strip()]
             if len(parts) >= 2:
                 if not authors:
                     authors = _parse_authors(parts[0], style)
@@ -727,7 +736,7 @@ def parse_reference_entry(
     else:
         # ABNT / Vancouver / Chicago
         if inherited_authors:
-            segments = [s.strip() for s in re.split(r"\.\s+", core) if s.strip()]
+            segments = [s.strip() for s in _DOT_SPACE_RE.split(core) if s.strip()]
             if segments:
                 title = segments[0]
             rest_segments = segments[1:]
@@ -750,9 +759,9 @@ def parse_reference_entry(
             if auth_end is not None:
                 authors = _parse_authors(core[: auth_end.start()], style)
                 rest = core[auth_end.end() :].strip()
-                segments = [s.strip() for s in re.split(r"\.\s+", rest) if s.strip()]
+                segments = [s.strip() for s in _DOT_SPACE_RE.split(rest) if s.strip()]
             else:
-                segments = [s.strip() for s in re.split(r"\.\s+", core) if s.strip()]
+                segments = [s.strip() for s in _DOT_SPACE_RE.split(core) if s.strip()]
                 if len(segments) >= 2:
                     authors = _parse_authors(segments[0], style)
                     segments = segments[1:]
@@ -766,7 +775,7 @@ def parse_reference_entry(
             m_cp = _CITY_PUB_RE.search(cand)
             if m_cp and not volume and not issue:
                 address = m_cp.group(1).strip()
-                publisher = re.sub(r",?\s*(?:19|20)\d{2}.*$", "", m_cp.group(2)).strip()
+                publisher = _YEAR_TAIL_RE.sub("", m_cp.group(2)).strip()
             else:
                 container = re.split(r",\s*(?:v\.|vol\.|n\.|no\.|p\.|pp\.|\d+\s*\()", cand, maxsplit=1)[0].strip().rstrip(".,")
             for seg in rest_segments[1:]:

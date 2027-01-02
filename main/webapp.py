@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from collections import OrderedDict
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime
@@ -154,6 +155,28 @@ def _parse_operation_extensions(operation_id: str) -> tuple[str, str]:
             exts.append(ext)
     label = first.split("(", 1)[0].strip() or "Arquivos suportados"
     return label, tuple(exts)
+
+
+_PDF_RENDER_CACHE_MAX = 40
+_pdf_render_cache: "OrderedDict[tuple, dict]" = OrderedDict()
+_pdf_render_cache_lock = threading.Lock()
+
+
+def _pdf_cache_get(key: tuple) -> dict | None:
+    with _pdf_render_cache_lock:
+        hit = _pdf_render_cache.get(key)
+        if hit is not None:
+            _pdf_render_cache.move_to_end(key)
+            return hit
+    return None
+
+
+def _pdf_cache_put(key: tuple, value: dict) -> None:
+    with _pdf_render_cache_lock:
+        _pdf_render_cache[key] = value
+        _pdf_render_cache.move_to_end(key)
+        while len(_pdf_render_cache) > _PDF_RENDER_CACHE_MAX:
+            _pdf_render_cache.popitem(last=False)
 
 
 def _format_file_size(num_bytes: int) -> str:
@@ -1278,9 +1301,11 @@ class WebApi:
                                 "modified_ts": float(st.st_mtime),
                                 "ext": "",
                             })
-                        elif entry.is_file(follow_symlinks=False):
-                            ext = Path(name).suffix.lower()
+                        else:
+                            ext = os.path.splitext(name)[1].lower()
                             if use_filter and ext not in ext_set:
+                                continue
+                            if not entry.is_file(follow_symlinks=False):
                                 continue
                             st = entry.stat(follow_symlinks=False)
                             files.append({
@@ -1342,6 +1367,10 @@ class WebApi:
         }
         try:
             if ext == ".pdf":
+                cache_key = ("picker", str(target), st.st_mtime_ns, st.st_size, 1, 560)
+                cached = _pdf_cache_get(cache_key)
+                if cached is not None:
+                    return {**base, **cached}
                 import pymupdf
 
                 with operations._open_unlocked(target) as document:
@@ -1352,12 +1381,13 @@ class WebApi:
                     pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
                     encoded = base64.b64encode(pix.tobytes("png")).decode("ascii")
                     count = document.page_count
-                    return {
-                        **base,
+                    payload = {
                         "kind": "image",
                         "src": f"data:image/png;base64,{encoded}",
                         "meta": f"{count} {'página' if count == 1 else 'páginas'}",
                     }
+                    _pdf_cache_put(cache_key, payload)
+                    return {**base, **payload}
             if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".ico"):
                 with Image.open(target) as img:
                     orig_w, orig_h = img.size
@@ -1497,28 +1527,43 @@ class WebApi:
             }
 
     def pdf_page_image(self, path: str, page_number: int, max_width: int = 900) -> dict:
+        target = Path(path)
+        st = target.stat()
+        width_key = int(max_width or 900)
+        cache_key = ("page", str(target), st.st_mtime_ns, st.st_size, int(page_number), width_key)
+        cached = _pdf_cache_get(cache_key)
+        if cached is not None:
+            return cached
         import pymupdf
 
-        with operations._open_unlocked(Path(path)) as document:
+        with operations._open_unlocked(target) as document:
             if not 1 <= page_number <= document.page_count:
                 raise ValueError(f"página fora do intervalo: {page_number}")
             page = document[page_number - 1]
-            scale = max(0.5, min(4.0, max_width / max(float(page.rect.width), 1.0)))
+            scale = max(0.5, min(4.0, width_key / max(float(page.rect.width), 1.0)))
             pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
             encoded = base64.b64encode(pix.tobytes("png")).decode("ascii")
-            return {
+            payload = {
                 "src": f"data:image/png;base64,{encoded}",
                 "width": float(page.rect.width),
                 "height": float(page.rect.height),
             }
+            _pdf_cache_put(cache_key, payload)
+            return payload
 
     def pdf_thumbnails(self, path: str, max_width: int = 180) -> dict:
-        """Render lightweight PNG thumbnails for every page in one PDF open."""
+        """Render lightweight PNG thumbnails for every page in one PDF open (cached by mtime/size)."""
+        target_path = Path(path)
+        target = max(96, min(320, int(max_width or 180)))
+        st = target_path.stat()
+        cache_key = ("thumbs", str(target_path), st.st_mtime_ns, st.st_size, 0, target)
+        cached = _pdf_cache_get(cache_key)
+        if cached is not None:
+            return cached
         import pymupdf
 
-        target = max(96, min(320, int(max_width or 180)))
         pages: list[dict] = []
-        with operations._open_unlocked(Path(path)) as document:
+        with operations._open_unlocked(target_path) as document:
             for index, page in enumerate(document, start=1):
                 scale = max(0.18, min(1.5, target / max(float(page.rect.width), 1.0)))
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csRGB, alpha=False)
@@ -1529,7 +1574,9 @@ class WebApi:
                     "height": pix.height,
                     "src": f"data:image/png;base64,{encoded}",
                 })
-            return {"page_count": document.page_count, "pages": pages}
+            payload = {"page_count": document.page_count, "pages": pages}
+            _pdf_cache_put(cache_key, payload)
+            return payload
 
     def pptx_slides_preview(self, path: str) -> dict:
         """Render per-slide HTML previews for the visual PowerPoint organizer."""

@@ -329,6 +329,7 @@ def _group_ocr_rows(
 
 
 def _has_vertical_separator(dark_mask, x0: int, x1: int, y0: int, y1: int) -> bool:
+    """Check if a vertical dark line spans [y0, y1) inside [x0, x1) touching only gap pixels."""
     if x1 - x0 < 2 or y1 - y0 < 6:
         return False
     band = dark_mask[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)]
@@ -342,6 +343,8 @@ def _ocr_rows_to_table(
     h_med: float,
     bgr,
 ) -> list[list[str]]:
+    from bisect import bisect_left
+
     if not rows:
         return []
     gray = bgr.mean(axis=2)
@@ -367,33 +370,46 @@ def _ocr_rows_to_table(
 
     max_cells = max(len(merged_rows[idx]) for idx in multi_indices)
     seed_rows = [merged_rows[idx] for idx in multi_indices if len(merged_rows[idx]) >= max(2, max_cells - 1)]
+    # Sweep-Line interval merge in O(S log S): sorted by x0, only the rightmost active column can overlap
     seed_spans = sorted((x0, x1) for row in seed_rows for x0, _y0, x1, _y1, _txt in row)
     columns: list[list[float]] = []
     for sx0, sx1 in seed_spans:
-        for col in columns:
-            overlap = min(col[1], sx1) - max(col[0], sx0)
-            if overlap > 2.0:
-                col[0] = min(col[0], sx0)
-                col[1] = max(col[1], sx1)
-                break
+        if columns and (columns[-1][1] - sx0) > 2.0:
+            if sx1 > columns[-1][1]:
+                columns[-1][1] = sx1
         else:
             columns.append([sx0, sx1])
-    columns.sort(key=lambda col: col[0])
     if len(columns) < 2:
         return []
 
+    col_starts = [c[0] for c in columns]
+    col_centers = [(c[0] + c[1]) / 2.0 for c in columns]
+    n_cols = len(columns)
     start_row, end_row = multi_indices[0], multi_indices[-1]
     grid: list[list[str]] = []
     for row in merged_rows[start_row : end_row + 1]:
-        cells = [""] * len(columns)
+        cells = [""] * n_cols
         for x0, _y0, x1, _y1, txt in row:
-            cx = (x0 + x1) / 2.0
-            overlaps = [max(0.0, min(x1, c1) - max(x0, c0)) for c0, c1 in columns]
-            best_overlap = max(overlaps)
-            if best_overlap > 0:
-                col_idx = overlaps.index(best_overlap)
-            else:
-                col_idx = min(range(len(columns)), key=lambda i: abs(((columns[i][0] + columns[i][1]) / 2.0) - cx))
+            # Binary search first column starting past x0; only neighbors can overlap [x0, x1]
+            pos = bisect_left(col_starts, x1)
+            best_overlap = 0.0
+            col_idx = -1
+            check = pos - 1
+            while check >= 0 and columns[check][1] > x0:
+                ov = min(x1, columns[check][1]) - max(x0, columns[check][0])
+                if ov > best_overlap:
+                    best_overlap = ov
+                    col_idx = check
+                check -= 1
+            if col_idx == -1:
+                cx = (x0 + x1) / 2.0
+                cpos = bisect_left(col_centers, cx)
+                if cpos == 0:
+                    col_idx = 0
+                elif cpos >= n_cols:
+                    col_idx = n_cols - 1
+                else:
+                    col_idx = cpos - 1 if abs(col_centers[cpos - 1] - cx) <= abs(col_centers[cpos] - cx) else cpos
             cells[col_idx] = f"{cells[col_idx]} {txt}".strip() if cells[col_idx] else txt
         if any(cells):
             grid.append(cells)
@@ -424,6 +440,34 @@ def extract_image_text(source: Path, output_name: str) -> Path:
     with output_file(with_extension(output_name, ".txt")) as (output, file):
         file.write("\n".join(lines).encode("utf-8"))
     return output
+
+
+def find_manual_term_spans(text: str, terms: list[str], *, merge_fn=None) -> list[tuple[int, int, str]]:
+    """Locate exact (or whitespace-flexible) occurrences of manual redaction terms in ``text``."""
+    import re
+
+    spans: list[tuple[int, int, str]] = []
+    seen_terms: set[str] = set()
+    for term in terms:
+        if not term or term in seen_terms:
+            continue
+        seen_terms.add(term)
+        matched = False
+        idx = 0
+        t_len = len(term)
+        while (found_at := text.find(term, idx)) != -1:
+            spans.append((found_at, found_at + t_len, "manual"))
+            idx = found_at + t_len
+            matched = True
+        if not matched:
+            parts = term.split()
+            if parts:
+                ws_pattern = r"\s+".join(re.escape(part) for part in parts)
+                for m in re.finditer(ws_pattern, text):
+                    spans.append((m.start(), m.end(), "manual"))
+    if merge_fn is not None:
+        return merge_fn(spans)
+    return spans
 
 
 def extract_image_tables(source: Path, output_name: str, fmt: str) -> Path:
