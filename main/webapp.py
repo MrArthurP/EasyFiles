@@ -53,93 +53,21 @@ _BATCH_EXCLUDED_OPS: frozenset[str] = frozenset({"compare", "excel_compare"})
 _REORDERABLE_OPS: frozenset[str] = frozenset({"merge", "excel_merge", "images_to_pdf"})
 _FILTER_EXT_RE = re.compile(r"\*\.([A-Za-z0-9]+)")
 _SKIP_DIR_PREFIXES = ("$", ".")
-_NON_REPAIRABLE_ERROR_MARKERS: tuple[str, ...] = (
-    "informe a senha",
-    "as senhas não coincidem",
-    "senha incorreta",
-    "senha do pdf",
-    "exige senha",
-    "protegido por senha",
-    "wrong password",
-    "password",
-    "informe um nome",
-    "nome inválido",
-    "selecione ao menos",
-    "exatamente 2",
-    "margens inválidas",
-    "posicione ao menos",
-    "ajuste a área",
-    "não encontrado",
-    "não encontrada",
-    "modo de ocr inválido",
-    "já existe um processo",
-    "pasta inválida",
-    "não pode ser vazio",
-    "remover todas as páginas",
-    "extrair todas",
-    "página inválida",
-    "intervalo inválido",
+from pdf_repair import (  # noqa: E402,F401
+    _NON_REPAIRABLE_ERROR_MARKERS,
+    _is_repairable_pdf_error,
+    _repair_pdf_to_temp,
 )
-
-
-def _is_repairable_pdf_error(operation_id: str | None, paths: list[str], exc: Exception) -> bool:
-    """Return True when a PDF-processing error looks worth offering an automatic repair + retry."""
-    if operation_id == "repair":
-        return False
-    if isinstance(exc, (FileNotFoundError, PermissionError)):
-        return False
-    pdf_exists = False
-    for raw in paths or []:
-        p = Path(str(raw or "").strip())
-        if p.suffix.lower() == ".pdf" and p.is_file():
-            pdf_exists = True
-            break
-    if not pdf_exists:
-        return False
-    msg = str(exc or "").lower()
-    if any(marker in msg for marker in _NON_REPAIRABLE_ERROR_MARKERS):
-        return False
-    return True
-
-
-def _repair_pdf_to_temp(source: Path, dest: Path) -> Path:
-    """Rebuild a PDF into ``dest`` using MuPDF first, falling back to non-strict pypdf copy."""
-    import pymupdf
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    mupdf_error: Exception | None = None
-    try:
-        with operations._open_unlocked(source) as document:
-            data = document.tobytes(garbage=4, clean=True, deflate=True)
-        if data:
-            dest.write_bytes(data)
-            return dest
-    except Exception as exc:
-        mupdf_error = exc
-        msg = str(exc).lower()
-        if "senha" in msg or "password" in msg:
-            raise
-
-    try:
-        from pypdf import PdfReader, PdfWriter
-
-        reader = PdfReader(str(source), strict=False)
-        if getattr(reader, "is_encrypted", False):
-            raise ValueError("o PDF está protegido por senha; desbloqueie-o primeiro")
-        writer = PdfWriter()
-        for page in reader.pages:
-            writer.add_page(page)
-        with dest.open("wb") as fh:
-            writer.write(fh)
-        # Validate the rebuilt file opens cleanly in MuPDF
-        with pymupdf.open(dest) as check_doc:
-            if check_doc.page_count == 0 and len(reader.pages) > 0:
-                raise RuntimeError("o arquivo reparado ficou sem páginas")
-        return dest
-    except Exception as fallback_exc:
-        if mupdf_error is not None and "senha" not in str(fallback_exc).lower():
-            raise mupdf_error from fallback_exc
-        raise
+from picker_helpers import (  # noqa: E402,F401
+    _PDF_RENDER_CACHE_MAX,
+    _format_file_size,
+    _pdf_cache_get,
+    _pdf_cache_put,
+    _pdf_render_cache,
+    _pdf_render_cache_lock,
+    _png_preview_data_url,
+    _windows_drives,
+)
 
 
 def _parse_operation_extensions(operation_id: str) -> tuple[str, str]:
@@ -155,56 +83,6 @@ def _parse_operation_extensions(operation_id: str) -> tuple[str, str]:
             exts.append(ext)
     label = first.split("(", 1)[0].strip() or "Arquivos suportados"
     return label, tuple(exts)
-
-
-_PDF_RENDER_CACHE_MAX = 40
-_pdf_render_cache: "OrderedDict[tuple, dict]" = OrderedDict()
-_pdf_render_cache_lock = threading.Lock()
-
-
-def _pdf_cache_get(key: tuple) -> dict | None:
-    with _pdf_render_cache_lock:
-        hit = _pdf_render_cache.get(key)
-        if hit is not None:
-            _pdf_render_cache.move_to_end(key)
-            return hit
-    return None
-
-
-def _pdf_cache_put(key: tuple, value: dict) -> None:
-    with _pdf_render_cache_lock:
-        _pdf_render_cache[key] = value
-        _pdf_render_cache.move_to_end(key)
-        while len(_pdf_render_cache) > _PDF_RENDER_CACHE_MAX:
-            _pdf_render_cache.popitem(last=False)
-
-
-def _format_file_size(num_bytes: int) -> str:
-    if num_bytes < 1024:
-        return f"{num_bytes} B"
-    if num_bytes < 1024 * 1024:
-        return f"{num_bytes / 1024:.0f} KB"
-    if num_bytes < 1024 * 1024 * 1024:
-        return f"{num_bytes / (1024 * 1024):.1f} MB".replace(".", ",")
-    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB".replace(".", ",")
-
-
-def _windows_drives() -> list[dict[str, str]]:
-    if os.name != "nt":
-        return [{"label": "Raiz (/)", "path": "/", "icon": "hard-drive"}]
-    drives: list[dict[str, str]] = []
-    try:
-        bitmask = ctypes.windll.kernel32.GetLogicalDrives()
-        for idx in range(26):
-            if bitmask & (1 << idx):
-                letter = chr(ord("A") + idx)
-                root = f"{letter}:\\"
-                if os.path.exists(root):
-                    drives.append({"label": f"Unidade ({letter}:)", "path": root, "icon": "hard-drive"})
-    except Exception:
-        if os.path.exists("C:\\"):
-            drives.append({"label": "Unidade (C:)", "path": "C:\\", "icon": "hard-drive"})
-    return drives
 
 
 def _enable_dpi_awareness() -> None:
@@ -2391,17 +2269,6 @@ class WebApi:
         finally:
             with self._lock:
                 self._holds -= 1
-
-
-def _png_preview_data_url(path: Path) -> str:
-    with Image.open(path) as image:
-        rgba = image.convert("RGBA")
-        if max(rgba.size) > 600:
-            rgba.thumbnail((600, 600), Image.LANCZOS)
-        buffer = io.BytesIO()
-        rgba.save(buffer, format="PNG")
-    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
 
 
 class _PickerBridge:

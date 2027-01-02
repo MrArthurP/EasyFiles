@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from easyfiles import ensure_legacy_paths
+from easyfiles.core.paths import ensure_legacy_paths
 
 ensure_legacy_paths()
 
