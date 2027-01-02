@@ -22,7 +22,7 @@ from easyfiles.core.paths import (
 _VERSION_RE = re.compile(r'^\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
 
 
-def read_project_version(fallback: str = "1.6.4") -> str:
+def read_project_version(fallback: str = "1.6.5") -> str:
     """Read the canonical version from pyproject.toml (single source of truth)."""
     if not PYPROJECT_PATH.is_file():
         return fallback

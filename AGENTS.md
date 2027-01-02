@@ -31,7 +31,7 @@ for folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipelin
 ```
 
 Mapeamento dos módulos:
-- `tray_app.py`: ponto de entrada da bandeja do sistema (`pystray` + `webview.start()`).
+- `tray_app.py`: ponto de entrada da bandeja do sistema (`pystray` + `webview.start(..., icon=assets/poppings.ico)` + `SetCurrentProcessExplicitAppUserModelID("Poppings.Desktop")` para ícone correto na barra de tarefas; `make_icon()` com fallback `poppings.png → poppings.ico → ícone RGBA em memória`).
 - `main/`:
   - `splash.py`: splash screen leve 100% stdlib (Win32 User32/GDI32 via `ctypes.WinDLL(...)` **privados** — nunca `ctypes.windll`, pois alterar `.argtypes` no singleton global quebra `SetWindowPos` do `pywebview`/`winforms.py` — `CreateRoundRectRgn` + `DrawIconEx` com `assets/poppings.ico` + `queue` em thread daemon, nunca `tkinter` para evitar `Tcl_AsyncDelete` em thread secundária), usa gradiente com a paleta das ferramentas principais (`indigo`, `teal`, `lime`, `gold`, `pink`, `fuchsia`, `violet` e `silver` no percentual), ativa `SetProcessDPIAware()` antes de medir DPI/tela (evitando salto de resolução/posição quando `webapp.py` carrega), exibida em ~20–75 ms logo em `tray_app.py` (somente fora de `--tray`/`--hidden` e após `_claim_single_instance`) antes de importar `pystray`/`webview`/`webapp`, com barra de progresso gradiente suave (`0–100%` monotônica) e fade-out ao carregar a janela principal (também fecha eventual `pyi_splash`).
   - `catalog.py`: registro central de `CATEGORIES` e `OPERATIONS` (usado pela UI e pelos testes).

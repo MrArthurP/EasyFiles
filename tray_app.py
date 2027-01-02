@@ -13,12 +13,40 @@ for _folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipeli
 
 BASE = Path(getattr(sys, "_MEIPASS", _ROOT))
 _WAKE_EVENT_NAME = "Local\\Poppings_ShowWindow_Event"
+_APP_USER_MODEL_ID = "Poppings.Desktop"
+
+
+def _icon_ico_path() -> Path:
+    return BASE / "assets" / "poppings.ico"
+
+
+def _set_app_user_model_id() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_APP_USER_MODEL_ID)
+    except Exception:
+        pass
 
 
 def make_icon():
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
-    return Image.open(BASE / "assets" / "poppings.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
+    for candidate in (BASE / "assets" / "poppings.png", _icon_ico_path()):
+        try:
+            if candidate.is_file():
+                return Image.open(candidate).convert("RGBA").resize((64, 64), Image.LANCZOS)
+        except OSError:
+            continue
+
+    # Last-resort fallback so a transient temp-dir lock never prevents the tray from starting.
+    img = Image.new("RGBA", (64, 64), (30, 31, 36, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((2, 2, 62, 62), radius=12, outline=(129, 140, 248, 255), width=3)
+    draw.pieslice((12, 14, 52, 50), start=180, end=360, fill=(255, 255, 255, 255))
+    draw.line((32, 32, 32, 49), fill=(255, 255, 255, 255), width=4)
+    draw.arc((24, 44, 34, 54), start=0, end=180, fill=(255, 255, 255, 255), width=4)
+    return img
 
 
 def build_menu(api, categories=None, operations=None):
@@ -91,6 +119,7 @@ def main() -> None:
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:
             pass
+        _set_app_user_model_id()
 
     from app_info import APP_VERSION
     from splash import SplashScreen
@@ -144,7 +173,11 @@ def main() -> None:
             else:
                 splash.close(wait=False)
 
-        webview.start(_startup)  # runs the GUI loop on the main thread until the window is destroyed (Sair)
+        ico_path = _icon_ico_path()
+        webview.start(
+            _startup,
+            icon=str(ico_path) if ico_path.is_file() else None,
+        )  # runs the GUI loop on the main thread until the window is destroyed (Sair)
     finally:
         splash.close(wait=True, timeout=0.8)
         if wake_handle is not None:

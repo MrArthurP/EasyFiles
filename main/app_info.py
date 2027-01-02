@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Poppings"
-_DEFAULT_VERSION = "1.6.4"
+_DEFAULT_VERSION = "1.6.5"
 _PYPROJECT_VERSION_RE = re.compile(r'^\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
 
 
