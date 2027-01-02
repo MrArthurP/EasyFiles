@@ -2,12 +2,35 @@
 
 import os
 import platform
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 APP_NAME = "EasyFiles"
-APP_VERSION = "1.6.3"
+_DEFAULT_VERSION = "1.6.3"
+_PYPROJECT_VERSION_RE = re.compile(r'^\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def _read_app_version() -> str:
+    """Read APP_VERSION from pyproject.toml when running from source (single source of truth)."""
+    roots = [Path(__file__).resolve().parent.parent]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    for root in roots:
+        pyproject = root / "pyproject.toml"
+        if pyproject.is_file():
+            try:
+                match = _PYPROJECT_VERSION_RE.search(pyproject.read_text(encoding="utf-8"))
+                if match:
+                    return match.group(1).strip()
+            except OSError:
+                pass
+    return _DEFAULT_VERSION
+
+
+APP_VERSION = _read_app_version()
 DEFAULT_LAST_UPDATED = "19/12/2026"
 
 

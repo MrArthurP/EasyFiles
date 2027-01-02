@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "easyfiles"
+version = "1.6.3"
+description = "Aplicativo desktop Windows 100% local para manipulação e conversão de PDF, Office, imagens, dados e e-mails."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pypdf>=5.0",
+    "Pillow>=10.0",
+    "reportlab>=4.0",
+    "pystray>=0.19",
+    "pywebview>=5.0",
+    "PyMuPDF>=1.24.3",
+    "pdf2docx>=0.5.8",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "openpyxl>=3.1",
+    "rapidocr>=3.10",
+    "onnxruntime>=1.20",
+    "spacy>=3.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pyinstaller>=6.0",
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.gui-scripts]
+easyfiles = "easyfiles.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "main", "pdf", "word", "powerpoint", "excel", "convert", "pipeline"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "main", "pdf", "word", "powerpoint", "excel", "convert", "pipeline", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
