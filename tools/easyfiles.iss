@@ -2,7 +2,7 @@
 ; Compile via: python tools\build_installer.py
 
 #ifndef AppVersion
-  #define AppVersion "1.6.4"
+  #define AppVersion "1.6.5"
 #endif
 
 [Setup]
@@ -37,6 +37,12 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "autostart"; Description: "Iniciar o Poppings automaticamente na bandeja do Windows"; GroupDescription: "Inicialização:"; Flags: unchecked
 
+[InstallDelete]
+Type: files; Name: "{autodesktop}\EasyFiles.lnk"
+Type: files; Name: "{group}\EasyFiles.lnk"
+Type: files; Name: "{group}\{cm:UninstallProgram,EasyFiles}.lnk"
+Type: files; Name: "{autostartup}\EasyFiles.lnk"
+
 [Files]
 Source: "..\dist\easyfiles.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -47,6 +53,7 @@ Name: "{group}\{cm:UninstallProgram,Poppings}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Poppings"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"; Tasks: desktopicon
 
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "EasyFiles"; Flags: deletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Poppings"; ValueData: """{app}\easyfiles.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
@@ -57,7 +64,7 @@ procedure StopRunningPoppings();
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM easyfiles.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM easyfiles.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 function HasWebView2Runtime(): Boolean;
@@ -89,6 +96,21 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunningPoppings();
   Result := '';
+end;
+
+procedure RefreshIconCache();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\ie4uinit.exe'), '-show', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RefreshIconCache();
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
