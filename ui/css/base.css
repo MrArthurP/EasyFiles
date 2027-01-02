@@ -392,6 +392,11 @@ select {
   gap: 6px;
 }
 
+.navigation-depth:not(:empty) {
+  margin-top: 2px;
+  margin-bottom: 8px;
+}
+
 .navigation-depth span {
   width: 6px;
   height: 6px;
