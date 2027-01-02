@@ -13,7 +13,7 @@ from typing import Callable
 from app_info import APP_VERSION
 
 GITHUB_OWNER = "MrArthurP"
-GITHUB_REPO = "EasyFiles"
+GITHUB_REPO = "Poppings"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 

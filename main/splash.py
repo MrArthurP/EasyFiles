@@ -24,9 +24,13 @@ _BAR_X = (_CARD_W - _BAR_W) // 2
 _BAR_Y = 160
 
 _GRAD_STOPS = (
-    (0.0, (0xE5, 0x48, 0x4D)),  # Poppings PDF red
-    (0.55, (0xEC, 0x48, 0x99)),  # Pipeline pink
-    (1.0, (0x81, 0x8C, 0xF8)),  # Accent indigo
+    (0.00, (0x81, 0x8C, 0xF8)),  # Organizar (indigo)
+    (0.20, (0x2D, 0xD4, 0xBF)),  # Otimizar (teal)
+    (0.40, (0xA3, 0xD9, 0x77)),  # Extrair (lime)
+    (0.58, (0xE2, 0xC0, 0x8D)),  # Segurança (gold)
+    (0.74, (0xEC, 0x48, 0x99)),  # Pipeline (pink)
+    (0.88, (0xE8, 0x79, 0xF9)),  # Converter (fuchsia)
+    (1.00, (0xA7, 0x8B, 0xFA)),  # Editar (violet)
 )
 
 
@@ -53,7 +57,7 @@ _BG_REF = _rgb(0x1E, 0x1F, 0x24)
 _BORDER_REF = _rgb(0x34, 0x36, 0x3E)
 _TRACK_REF = _rgb(0x15, 0x16, 0x1A)
 _TRACK_BORDER_REF = _rgb(0x2C, 0x2E, 0x36)
-_BADGE_BG_REF = _rgb(0xFF, 0xFF, 0xFF)
+_BADGE_BG_REF = _rgb(0x15, 0x16, 0x1A)
 _BADGE_HALO_REF = _rgb(0x28, 0x2A, 0x32)
 _TEXT_REF = _rgb(0xF2, 0xF2, 0xF4)
 _MUTED_REF = _rgb(0x9A, 0x9C, 0xA6)
@@ -276,7 +280,7 @@ class SplashScreen:
 
         # Resolve crisp .ico logo (prefer poppings.ico next to poppings.png)
         h_icon = None
-        icon_size = _s(50)
+        icon_size = _s(54)
         ico_candidates: list[Path] = []
         if self._logo_path is not None:
             ico_candidates.append(self._logo_path.with_suffix(".ico"))
@@ -351,12 +355,9 @@ class SplashScreen:
                 else:
                     gdi32.SetBkMode(mem_dc, TRANSPARENT)
                     gdi32.SelectObject(mem_dc, font_title)
-                    gdi32.SetTextColor(mem_dc, _rgb(0xE5, 0x48, 0x4D))
-                    rc_e = wintypes.RECT(cx - bh, by0, cx, by1)
-                    user32.DrawTextW(mem_dc, "E", -1, ctypes.byref(rc_e), DT_CENTER | DT_VCENTER | DT_SINGLELINE)
-                    gdi32.SetTextColor(mem_dc, _rgb(0x11, 0x12, 0x16))
-                    rc_f = wintypes.RECT(cx, by0, cx + bh, by1)
-                    user32.DrawTextW(mem_dc, "F", -1, ctypes.byref(rc_f), DT_CENTER | DT_VCENTER | DT_SINGLELINE)
+                    gdi32.SetTextColor(mem_dc, _rgb(0x81, 0x8C, 0xF8))
+                    rc_p = wintypes.RECT(cx - bh, by0, cx + bh, by1)
+                    user32.DrawTextW(mem_dc, "P", -1, ctypes.byref(rc_p), DT_CENTER | DT_VCENTER | DT_SINGLELINE)
 
                 # Title & version
                 gdi32.SetBkMode(mem_dc, TRANSPARENT)
