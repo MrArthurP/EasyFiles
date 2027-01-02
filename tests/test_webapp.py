@@ -950,7 +950,7 @@ class OpenResultTests(unittest.TestCase):
 
         import splash
 
-        sp = splash.SplashScreen(logo_path=_ROOT / "assets" / "poppings.png", version="1.6.3", enabled=False)
+        sp = splash.SplashScreen(logo_path=_ROOT / "assets" / "poppings.png", version="1.6.4", enabled=False)
         sp.start(10, "Iniciando…")
         sp.update(150, "Pronto!")
         self.assertEqual(sp._target_pct, 100.0)
