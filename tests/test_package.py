@@ -45,6 +45,30 @@ class PackageStructureTests(unittest.TestCase):
         self.assertTrue(hasattr(app.splash, "SplashScreen"))
         self.assertTrue(hasattr(app.webapp, "WebApi"))
 
+    def test_paths_and_cli_registry_point_to_existing_files(self):
+        from easyfiles import cli
+        from easyfiles.core import paths
+
+        self.assertEqual(paths.PROJECT_ROOT.resolve(), _ROOT.resolve())
+        self.assertTrue(paths.ASSETS_DIR.is_dir())
+        self.assertTrue(paths.UI_DIR.is_dir())
+        self.assertTrue(paths.PYPROJECT_PATH.is_file())
+        self.assertGreaterEqual(len(cli.CLI_SCRIPTS), 30)
+        for cmd, script_path in cli.CLI_SCRIPTS.items():
+            self.assertTrue(script_path.is_file(), f"{cmd}: missing {script_path}")
+
+    def test_webapp_extracted_helpers_remain_reexported(self):
+        import pdf_repair
+        import picker_helpers
+        import webapp
+
+        self.assertIs(webapp._is_repairable_pdf_error, pdf_repair._is_repairable_pdf_error)
+        self.assertIs(webapp._repair_pdf_to_temp, pdf_repair._repair_pdf_to_temp)
+        self.assertIs(webapp._format_file_size, picker_helpers._format_file_size)
+        self.assertIs(webapp._pdf_cache_get, picker_helpers._pdf_cache_get)
+        self.assertIs(webapp._pdf_cache_put, picker_helpers._pdf_cache_put)
+        self.assertEqual(picker_helpers._format_file_size(1536), "2 KB")
+
 
 if __name__ == "__main__":
     unittest.main()
