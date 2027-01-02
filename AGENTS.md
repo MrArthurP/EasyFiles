@@ -1,6 +1,6 @@
-# AGENTS.md — Guia Técnico e de Orientação do EasyFiles para IA
+# AGENTS.md — Guia Técnico e de Orientação do Poppings para IA
 
-Este documento orienta agentes de IA e desenvolvedores sobre a arquitetura, convenções, fluxos internos, restrições técnicas e procedimentos de teste do repositório **EasyFiles**.
+Este documento orienta agentes de IA e desenvolvedores sobre a arquitetura, convenções, fluxos internos, restrições técnicas e procedimentos de teste do repositório **Poppings** (anteriormente *EasyFiles*; pastas de dados `%APPDATA%\EasyFiles` e repositório `MrArthurP/EasyFiles` são mantidos por compatibilidade até migração dedicada).
 
 > **Nota para o usuário final:** instruções de instalação e uso do aplicativo ficam em [`README.md`](README.md).
 >
@@ -33,7 +33,7 @@ for folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipelin
 Mapeamento dos módulos:
 - `tray_app.py`: ponto de entrada da bandeja do sistema (`pystray` + `webview.start()`).
 - `main/`:
-  - `splash.py`: splash screen leve 100% stdlib (Win32 User32/GDI32 via `ctypes.WinDLL(...)` **privados** — nunca `ctypes.windll`, pois alterar `.argtypes` no singleton global quebra `SetWindowPos` do `pywebview`/`winforms.py` — `CreateRoundRectRgn` + `DrawIconEx` com `assets/EF.ico` + `queue` em thread daemon, nunca `tkinter` para evitar `Tcl_AsyncDelete` em thread secundária), ativa `SetProcessDPIAware()` antes de medir DPI/tela (evitando salto de resolução/posição quando `webapp.py` carrega), exibida em ~20–75 ms logo em `tray_app.py` (somente fora de `--tray`/`--hidden` e após `_claim_single_instance`) antes de importar `pystray`/`webview`/`webapp`, com barra de progresso gradiente suave (`0–100%` monotônica) e fade-out ao carregar a janela principal (também fecha eventual `pyi_splash`).
+  - `splash.py`: splash screen leve 100% stdlib (Win32 User32/GDI32 via `ctypes.WinDLL(...)` **privados** — nunca `ctypes.windll`, pois alterar `.argtypes` no singleton global quebra `SetWindowPos` do `pywebview`/`winforms.py` — `CreateRoundRectRgn` + `DrawIconEx` com `assets/poppings.ico` + `queue` em thread daemon, nunca `tkinter` para evitar `Tcl_AsyncDelete` em thread secundária), ativa `SetProcessDPIAware()` antes de medir DPI/tela (evitando salto de resolução/posição quando `webapp.py` carrega), exibida em ~20–75 ms logo em `tray_app.py` (somente fora de `--tray`/`--hidden` e após `_claim_single_instance`) antes de importar `pystray`/`webview`/`webapp`, com barra de progresso gradiente suave (`0–100%` monotônica) e fade-out ao carregar a janela principal (também fecha eventual `pyi_splash`).
   - `catalog.py`: registro central de `CATEGORIES` e `OPERATIONS` (usado pela UI e pelos testes).
   - `webapp.py`: classe `WebApi` (ponte `pywebview.api`), `_PickerBridge` (ponte do seletor em janela separada), criação/redimensionamento/arraste/recorte arredondado/animação da janela WinForms, desativação de zoom do WebView2 (`_disable_webview_zoom`) e servidor HTTP loopback local (`_serve_ui`). Reexporta os helpers extraídos em `pdf_repair.py` e `picker_helpers.py`.
   - `pdf_repair.py`: `_is_repairable_pdf_error()` e `_repair_pdf_to_temp()` (reparo seguro via MuPDF com fallback `pypdf`).
@@ -58,7 +58,7 @@ Mapeamento dos módulos:
 - `pyproject.toml`: metadados PEP 621, **fonte única da versão** (`app_info.py` e `build_installer.py` leem dali), dependências, configuração de `pytest`/`ruff` e entrypoint GUI (`easyfiles = "easyfiles.__main__:main"`).
 - `src/easyfiles/`: pacote Python profissional (**Fase 3A/3B — fachada incremental sobre as pastas existentes**, sem duplicar lógica nem quebrar scripts/CLIs/PyInstaller): `core/` (`paths` como fonte única de `PROJECT_ROOT`/`ASSETS_DIR`/`UI_DIR`, `catalog`, `settings`, `i18n`, `downloads`, `extraction`, `page_ranges`, `text_replace`, `updater`, `app_info`), `formats/` (`pdf`, `pdf_anonymizer`, `word`, `word_viewer`, `powerpoint`, `powerpoint_viewer`, `excel`, `images`, `email`, `text_data`, `references`), `conversions/` (`conversions`, `image_ops`, `formatters`, `previews`, `pdf_docx_polish`, `office_converters`, `data_converters`, `portable_libreoffice`), `pipeline/` (`engine`), `app/` (`splash`, `webapp`) e `cli/` (`python -m easyfiles.cli <comando>`, unificando os scripts CLI existentes).
 - `ui/`: **modular sem bundler** — `index.html`, `picker.html`, `picker.js`, **`styles.css`** (entrypoint com `@import` nativo em ordem de cascata para `ui/css/base.css`, `viewers.css`, `components.css`, `organize_picker.css`, `pipeline.css`; atenção: caminhos relativos dentro de `ui/css/` precisam subir dois níveis, ex.: `url("../../assets/fonts/fa-solid-900.ttf")`), e **`ui/js/`** (`core.js`, `home.js`, `operations.js`, `viewers_pdf.js`, `viewers_media.js`, `pipeline.js`, `settings.js`, `bootstrap.js`, carregados em ordem fixa por `index.html`).
-- `assets/`: `EF.ico`, `EF.png`, `assets/fonts/fa-solid-900.ttf` (Font Awesome 6 Free Solid), `assets/screenshots/` (prints do `README.md`).
+- `assets/`: `poppings.ico`, `poppings.png`, `assets/fonts/fa-solid-900.ttf` (Font Awesome 6 Free Solid), `assets/screenshots/` (prints do `README.md`).
 - `tests/`: suíte `unittest` completa (`test_*.py`, incluindo `test_eml.py`, `test_pipeline.py`, `test_webapp.py`, `test_catalog.py`).
 
 ---

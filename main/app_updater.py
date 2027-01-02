@@ -1,4 +1,4 @@
-"""Check GitHub Releases for newer EasyFiles versions and download the Windows installer."""
+"""Check GitHub Releases for newer Poppings versions and download the Windows installer."""
 
 import json
 import os
@@ -73,7 +73,7 @@ def check_for_update(current_version: str = APP_VERSION, *, timeout: float = 5.0
     request = urllib.request.Request(
         LATEST_RELEASE_API,
         headers={
-            "User-Agent": f"EasyFiles/{current_version}",
+            "User-Agent": f"Poppings/{current_version}",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -118,18 +118,18 @@ def download_installer(
     progress: Callable[[int | None], None] | None = None,
     timeout: float = 60.0,
 ) -> Path:
-    """Download a release installer over HTTPS into the user's temporary EasyFiles folder."""
+    """Download a release installer over HTTPS into the user's temporary Poppings folder."""
     if not str(url).startswith("https://"):
         raise ValueError("URL de atualização inválida.")
-    safe_name = _SAFE_FILENAME_RE.sub("_", filename or "EasyFiles-Setup.exe").strip("._") or "EasyFiles-Setup.exe"
+    safe_name = _SAFE_FILENAME_RE.sub("_", filename or "Poppings-Setup.exe").strip("._") or "Poppings-Setup.exe"
     if not safe_name.lower().endswith(".exe"):
         safe_name += ".exe"
 
-    target_dir = Path(tempfile.gettempdir()) / "EasyFiles"
+    target_dir = Path(tempfile.gettempdir()) / "Poppings"
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / safe_name
 
-    request = urllib.request.Request(url, headers={"User-Agent": f"EasyFiles/{APP_VERSION}"})
+    request = urllib.request.Request(url, headers={"User-Agent": f"Poppings/{APP_VERSION}"})
     with urllib.request.urlopen(request, timeout=timeout) as response, target.open("wb") as out:
         total_raw = response.headers.get("Content-Length")
         total = int(total_raw) if total_raw and total_raw.isdigit() else 0

@@ -1,9 +1,9 @@
-"""Lightweight, zero-dependency Windows splash screen shown while EasyFiles initializes.
+"""Lightweight, zero-dependency Windows splash screen shown while Poppings initializes.
 
 Uses pure Win32 (User32/GDI32 via ctypes) on a dedicated daemon thread so it:
 - Appears in ~20 ms — before pystray, pywebview, Pillow, PyMuPDF, or Office libs load.
 - Never triggers Tkinter's cross-thread ``Tcl_AsyncDelete`` crash on shutdown.
-- Draws the crisp multi-resolution ``assets/EF.ico`` natively via ``DrawIconEx``.
+- Draws the crisp multi-resolution ``assets/poppings.ico`` natively via ``DrawIconEx``.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ _BAR_X = (_CARD_W - _BAR_W) // 2
 _BAR_Y = 160
 
 _GRAD_STOPS = (
-    (0.0, (0xE5, 0x48, 0x4D)),  # EasyFiles PDF red
+    (0.0, (0xE5, 0x48, 0x4D)),  # Poppings PDF red
     (0.55, (0xEC, 0x48, 0x99)),  # Pipeline pink
     (1.0, (0x81, 0x8C, 0xF8)),  # Accent indigo
 )
@@ -77,9 +77,9 @@ class SplashScreen:
         self,
         *,
         logo_path: Path | None = None,
-        title: str = "EasyFiles",
+        title: str = "Poppings",
         version: str = "",
-        initial_message: str = "Iniciando EasyFiles…",
+        initial_message: str = "Iniciando Poppings…",
         enabled: bool = True,
     ) -> None:
         self._logo_path = logo_path
@@ -99,7 +99,7 @@ class SplashScreen:
         self._target_pct = float(max(0, min(100, int(initial_percent))))
         if message is not None:
             self._message = str(message)
-        self._thread = threading.Thread(target=self._run_win32, name="EasyFilesSplash", daemon=True)
+        self._thread = threading.Thread(target=self._run_win32, name="PoppingsSplash", daemon=True)
         self._thread.start()
         self._ready.wait(timeout=1.5)
 
@@ -274,13 +274,13 @@ class SplashScreen:
         font_msg = gdi32.CreateFontW(-_s(11), 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI")
         font_pct = gdi32.CreateFontW(-_s(11), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI")
 
-        # Resolve crisp .ico logo (prefer EF.ico next to EF.png)
+        # Resolve crisp .ico logo (prefer poppings.ico next to poppings.png)
         h_icon = None
         icon_size = _s(50)
         ico_candidates: list[Path] = []
         if self._logo_path is not None:
             ico_candidates.append(self._logo_path.with_suffix(".ico"))
-            ico_candidates.append(self._logo_path.parent / "EF.ico")
+            ico_candidates.append(self._logo_path.parent / "poppings.ico")
         for cand in ico_candidates:
             if cand.is_file():
                 h_icon = user32.LoadImageW(None, str(cand), IMAGE_ICON, icon_size, icon_size, LR_LOADFROMFILE)
@@ -442,7 +442,7 @@ class SplashScreen:
 
         wndproc_cb = WNDPROC(_wndproc)
         h_inst = kernel32.GetModuleHandleW(None)
-        class_name = f"EasyFilesSplash_{threading.get_ident()}"
+        class_name = f"PoppingsSplash_{threading.get_ident()}"
 
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)

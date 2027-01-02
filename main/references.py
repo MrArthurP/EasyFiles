@@ -1032,7 +1032,7 @@ def format_nbib(entries: list[ReferenceEntry]) -> str:
     for e in entries:
         lines: list[str] = []
         lines.append(f"PMID- {e.pmid or (90000000 + e.index)}")
-        lines.append("OWN - EasyFiles")
+        lines.append("OWN - Poppings")
         lines.append(f"TI  - {e.title or e.raw}")
         for au in e.authors:
             lines.append(f"AU  - {au}")

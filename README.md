@@ -1,6 +1,6 @@
-# EasyFiles
+# <img src="assets/poppings.png" width="32" align="absmiddle" alt="Logo Poppings"> Poppings
 
-Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows voltado à **manipulação, conversão, extração, OCR, anonimização e visualização** de arquivos **PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Imagens, Markdown (`.md`), TXT e HTML** — funcionando **100% localmente**, sem enviar seus documentos para a internet.
+Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows — simples, compacto e completo — voltado à **manipulação, conversão, extração, OCR, anonimização e visualização** de arquivos **PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), Imagens, Markdown (`.md`), TXT e HTML**, funcionando **100% localmente**, sem enviar seus documentos para a internet.
 
 > **Para desenvolvedores e agentes de IA:** a documentação técnica interna, regras de arquitetura e convenções de código ficam em [`AGENTS.md`](AGENTS.md).
 
@@ -36,11 +36,11 @@ Aplicativo desktop de bandeja e conjunto de ferramentas locais para Windows volt
 
 Não é necessário instalar Python nem dependências manualmente:
 
-1. Baixe e execute o instalador **`EasyFiles-Setup-1.6.3.exe`** (disponível em `dist\` após o build ou na página de releases).
+1. Baixe e execute o instalador **`Poppings-Setup-1.6.3.exe`** (disponível em `dist\` após o build ou na página de releases).
 2. Siga o assistente em português:
    - Instala por usuário por padrão (sem exigir privilégios de administrador) ou para todos os usuários.
-   - Permite escolher **Criar atalho na Área de Trabalho** e **Iniciar o EasyFiles automaticamente na bandeja do Windows** (`--tray`).
-3. Ao finalizar com **Abrir o EasyFiles agora** marcado — ou ao abrir pelos atalhos do Menu Iniciar / Área de Trabalho — a janela compacta abre diretamente no canto inferior direito da tela e o ícone permanece na área de notificação.
+   - Permite escolher **Criar atalho na Área de Trabalho** e **Iniciar o Poppings automaticamente na bandeja do Windows** (`--tray`).
+3. Ao finalizar com **Abrir o Poppings agora** marcado — ou ao abrir pelos atalhos do Menu Iniciar / Área de Trabalho — a janela compacta abre diretamente no canto inferior direito da tela e o ícone permanece na área de notificação.
 4. Para remover o aplicativo, use **Configurações → Aplicativos instalados** do Windows ou o atalho de desinstalação no Menu Iniciar.
 
 ### Via Python (Código-fonte)
@@ -69,14 +69,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe tray_app.py
 ```
 
-Após iniciar, o ícone do **EasyFiles** aparece na área de notificação do Windows (próximo ao relógio / ícones ocultos):
+Após iniciar, o ícone do **Poppings** aparece na área de notificação do Windows (próximo ao relógio / ícones ocultos):
 - **Clique esquerdo** no ícone da bandeja: abre ou oculta a janela flutuante do app.
 - **Clique direito** no ícone da bandeja: abre o menu rápido de texto com todas as categorias e a opção **Sair**.
-- **Clique direito** no botão minimizar (`—`) no topo da janela: acessa **Informações** e **Fechar EasyFiles**.
+- **Clique direito** no botão minimizar (`—`) no topo da janela: acessa **Informações** e **Fechar Poppings**.
 
 ### Sobre Conversões de Office (`.docx`, `.pptx`, `.xlsx` → `.pdf`)
 Não é obrigatório instalar o Microsoft Office ou o LibreOffice manualmente:
-- Se houver **LibreOffice** ou **Microsoft Office** instalado no computador, o EasyFiles os utiliza silenciosamente em segundo plano.
+- Se houver **LibreOffice** ou **Microsoft Office** instalado no computador, o Poppings os utiliza silenciosamente em segundo plano.
 - Caso não haja nenhum deles na primeira conversão Office → PDF, o aplicativo baixa e extrai uma cópia **portátil** em `%LOCALAPPDATA%\EasyFiles\libreoffice` com barra de progresso (sem instalar programas no Windows).
 - Se desejar preparar essa cópia portátil antes, execute:
   ```powershell
@@ -91,7 +91,7 @@ A tela inicial reúne as **6 áreas principais** em uma janela compacta com cant
 
 | Tela Inicial | Menu PDF | Menu Conversor | Menu Extrair |
 | :---: | :---: | :---: | :---: |
-| ![Tela inicial do EasyFiles](assets/screenshots/01-tela-inicial.png) | ![Menu de operações PDF](assets/screenshots/02-menu-pdf.png) | ![Menu Conversor agrupado por formato de origem](assets/screenshots/03-menu-conversor.png) | ![Menu Extrair tabelas, imagens e texto](assets/screenshots/04-menu-extrair.png) |
+| ![Tela inicial do Poppings](assets/screenshots/01-tela-inicial.png) | ![Menu de operações PDF](assets/screenshots/02-menu-pdf.png) | ![Menu Conversor agrupado por formato de origem](assets/screenshots/03-menu-conversor.png) | ![Menu Extrair tabelas, imagens e texto](assets/screenshots/04-menu-extrair.png) |
 
 Ao concluir qualquer tarefa, todos os resultados são salvos automaticamente na sua pasta **Downloads** (ou na pasta personalizada definida em **Configurações**) sem nunca sobrescrever arquivos existentes (numeração automática em caso de colisão). Na tela final, você pode **Voltar**, **Fechar** ou clicar em **Abrir** para visualizar o resultado imediatamente.
 
@@ -175,7 +175,7 @@ Organizado pelo **arquivo de origem**:
 
 ### Visualizadores Integrados (Ícone de Olho)
 
-Clique no ícone de **Olho (`Visualizar`)** na tela inicial para abrir qualquer arquivo **PDF (`.pdf`)**, **Word (`.docx`)**, **PowerPoint (`.pptx`)**, **Markdown (`.md`)** ou **HTML (`.html`)** diretamente nos visualizadores internos do EasyFiles — mesmo que você não tenha Word, PowerPoint ou leitor Markdown instalados no PC:
+Clique no ícone de **Olho (`Visualizar`)** na tela inicial para abrir qualquer arquivo **PDF (`.pdf`)**, **Word (`.docx`)**, **PowerPoint (`.pptx`)**, **Markdown (`.md`)** ou **HTML (`.html`)** diretamente nos visualizadores internos do Poppings — mesmo que você não tenha Word, PowerPoint ou leitor Markdown instalados no PC:
 
 - **PDF:** navegação por páginas, zoom e arrasto da folha.
 - **Word (`.docx`):** páginas estilizadas com cabeçalho, rodapé, tabelas e imagens.
@@ -192,12 +192,12 @@ Clique no ícone de **Olho (`Visualizar`)** na tela inicial para abrir qualquer 
 ## Histórico, Configurações e Informações
 
 - **Histórico:** acessível pelo botão de relógio no canto superior esquerdo; lista todos os arquivos criados/alterados na sessão atual para reabrir rapidamente (limpo automaticamente ao encerrar o aplicativo).
-- **Configurações:** ative ou desative animações individuais (*Subir a janela*, *Ícones pulando ao abrir*, *Ícones ao passar o mouse*, *Texto digitando*), ajuste o **Tamanho dos ícones** (`48–96 px`) e o **Tamanho do texto** (`11–16 px`) com pré-visualização em tempo real, escolha se **Abrir arquivos via** usa **Apps locais** (com fallback automático para o EasyFiles se o app não existir no PC) ou sempre **EasyFiles**, e altere a **Pasta de downloads**. As alterações pendentes pedem confirmação com **Aplicar** ou **Descartar**.
+- **Configurações:** ative ou desative animações individuais (*Subir a janela*, *Ícones pulando ao abrir*, *Ícones ao passar o mouse*, *Texto digitando*), escolha entre **6 temas de aparência** (*Escuro*, *Claro*, *Cyber*, *Oceano*, *Floresta* e *Âmbar*), ajuste o **Tamanho dos ícones** (`48–96 px`) e o **Tamanho do texto** (`11–16 px`) com pré-visualização em tempo real, escolha se **Abrir arquivos via** usa **Apps locais** (com fallback automático para o Poppings se o app não existir no PC) ou sempre **Poppings**, e altere a **Pasta de downloads**. As alterações pendentes pedem confirmação com **Aplicar** ou **Descartar**.
 - **Informações:** acessível clicando com o botão direito no ícone minimizar (`—`); exibe versão, último commit, quantidade de ferramentas, motor OCR, status do backend Office e pasta de destino.
 
 | Configurações | Histórico da Sessão | Informações do App |
 | :---: | :---: | :---: |
-| ![Tela de Configurações do EasyFiles](assets/screenshots/05-configuracoes.png) | ![Tela de Histórico da sessão](assets/screenshots/06-historico.png) | ![Tela de Informações do aplicativo](assets/screenshots/07-sobre.png) |
+| ![Tela de Configurações do Poppings](assets/screenshots/05-configuracoes.png) | ![Tela de Histórico da sessão](assets/screenshots/06-historico.png) | ![Tela de Informações do aplicativo](assets/screenshots/07-sobre.png) |
 
 ---
 
@@ -261,7 +261,7 @@ Feche qualquer instância aberta do `easyfiles.exe` antes de gerar novamente:
 
 O executável gerado em `dist\easyfiles.exe` empacota todas as dependências (`main`, `pdf`, `word`, `powerpoint`, `convert`, `pipeline`, `ui`, `assets`, `rapidocr`, `onnxruntime`, `spacy`, `thinc` e `pt_core_news_md`) e não exige Python instalado na máquina de destino.
 
-### Gerar o instalador Windows (`dist\EasyFiles-Setup-1.6.3.exe`)
+### Gerar o instalador Windows (`dist\Poppings-Setup-1.6.3.exe`)
 O instalador utiliza o **Inno Setup 6** ([`tools/easyfiles.iss`](tools/easyfiles.iss) + [`tools/build_installer.py`](tools/build_installer.py)):
 
 1. Instale o Inno Setup 6 (uma única vez):

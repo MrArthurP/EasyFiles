@@ -41,7 +41,7 @@ _PIPELINE_DIR = str(BASE / "pipeline")
 if _PIPELINE_DIR not in sys.path:
     sys.path.insert(0, _PIPELINE_DIR)
 import pipeline_engine  # noqa: E402
-WINDOW_TITLE = "EasyFiles"
+WINDOW_TITLE = "Poppings"
 BACKGROUND = "#1E1F24"  # same as --panel in ui/styles.css
 MARGIN = 12  # gap between the window and the screen's work area corner
 _OP_TO_CATEGORY: dict[str, str] = {
@@ -570,7 +570,7 @@ class WebApi:
             self._picker_api = _PickerBridge(self)
 
         win = webview.create_window(
-            "Selecionar arquivos — EasyFiles",
+            "Selecionar arquivos — Poppings",
             url=f"{self._ui_base_url}/picker.html",
             js_api=self._picker_api,
             width=pw,
@@ -1118,7 +1118,7 @@ class WebApi:
         return places
 
     def get_picker_file_types(self) -> list[dict]:
-        """Return every file-type group EasyFiles can process for the explorer filter popover."""
+        """Return every file-type group Poppings can process for the explorer filter popover."""
         return [
             {"id": "pdf", "label": "PDF", "icon": "file-pdf", "color": "#E5484D", "exts": [".pdf"]},
             {"id": "word", "label": "Word", "icon": "file-word", "color": "#3B82F6", "exts": [".docx", ".doc"]},
@@ -1550,7 +1550,7 @@ class WebApi:
         self._record_home_usage("visualizar")
 
     def pick_viewer_file(self) -> str:
-        """Pick a file to open in EasyFiles' built-in viewers."""
+        """Pick a file to open in Poppings' built-in viewers."""
         file_types = (
             "Arquivos visualizáveis (*.pdf;*.docx;*.pptx;*.xlsx;*.xlsm;*.md;*.markdown;*.html;*.htm;*.eml;*.txt;*.csv;*.tsv;*.json;*.jsonl;*.log;*.xml;*.yaml;*.yml;*.ini;*.cfg;*.conf;*.toml)",
             "Documentos PDF (*.pdf)",

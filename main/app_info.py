@@ -1,4 +1,4 @@
-"""Collect runtime and build metadata for the EasyFiles About screen."""
+"""Collect runtime and build metadata for the Poppings About screen."""
 
 import os
 import platform
@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_NAME = "EasyFiles"
+APP_NAME = "Poppings"
 _DEFAULT_VERSION = "1.6.3"
 _PYPROJECT_VERSION_RE = re.compile(r'^\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
 
@@ -60,7 +60,7 @@ def _git_commit_info(root: Path) -> tuple[str, str] | None:
 def _office_backend_status(conversions) -> str:
     try:
         libre = Path(conversions._libreoffice())
-        if "EasyFiles" in libre.parts:
+        if "Poppings" in libre.parts or "EasyFiles" in libre.parts:
             return "LibreOffice portátil pronto"
         return "LibreOffice instalado"
     except RuntimeError:

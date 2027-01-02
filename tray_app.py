@@ -1,4 +1,4 @@
-"""Tray icon app: the notification-area icon opens the EasyFiles window (HTML interface in ui/)."""
+"""Tray icon app: the notification-area icon opens the Poppings window (HTML interface in ui/)."""
 
 import ctypes
 import os
@@ -12,13 +12,13 @@ for _folder in ("main", "pdf", "word", "powerpoint", "excel", "convert", "pipeli
     sys.path.insert(0, str(_ROOT / _folder))
 
 BASE = Path(getattr(sys, "_MEIPASS", _ROOT))
-_WAKE_EVENT_NAME = "Local\\EasyFiles_ShowWindow_Event"
+_WAKE_EVENT_NAME = "Local\\Poppings_ShowWindow_Event"
 
 
 def make_icon():
     from PIL import Image
 
-    return Image.open(BASE / "assets" / "EF.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
+    return Image.open(BASE / "assets" / "poppings.png").convert("RGBA").resize((64, 64), Image.LANCZOS)
 
 
 def build_menu(api, categories=None, operations=None):
@@ -56,7 +56,7 @@ def build_menu(api, categories=None, operations=None):
     category_items = [pystray.MenuItem(category.label, category_menu(category)) for category in categories]
     return pystray.Menu(
         # Clique esquerdo no ícone executa o item padrão; o clique direito abre o menu.
-        pystray.MenuItem("Abrir EasyFiles", lambda icon, item: api.show(None), default=True),
+        pystray.MenuItem("Abrir Poppings", lambda icon, item: api.show(None), default=True),
         pystray.Menu.SEPARATOR,
         *category_items,
         pystray.Menu.SEPARATOR,
@@ -96,13 +96,13 @@ def main() -> None:
     from splash import SplashScreen
 
     splash = SplashScreen(
-        logo_path=BASE / "assets" / "EF.png",
-        title="EasyFiles",
+        logo_path=BASE / "assets" / "poppings.png",
+        title="Poppings",
         version=APP_VERSION,
-        initial_message="Iniciando EasyFiles…",
+        initial_message="Iniciando Poppings…",
         enabled=show_on_start,
     )
-    splash.start(10, "Iniciando EasyFiles…")
+    splash.start(10, "Iniciando Poppings…")
 
     try:
         splash.update(25, "Preparando bandeja do sistema…")
@@ -118,7 +118,7 @@ def main() -> None:
         splash.update(82, "Inicializando janela principal…")
         api = WebApi()
         window = create_window(api)
-        icon = pystray.Icon("EasyFiles", make_icon(), "EasyFiles", build_menu(api, CATEGORIES, OPERATIONS))
+        icon = pystray.Icon("Poppings", make_icon(), "Poppings", build_menu(api, CATEGORIES, OPERATIONS))
         api.set_quit_callback(icon.stop)
         threading.Thread(target=icon.run, daemon=True).start()
 
