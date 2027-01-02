@@ -1,4 +1,4 @@
-; EasyFiles Windows Installer (Inno Setup 6)
+; Poppings Windows Installer (Inno Setup 6)
 ; Compile via: python tools\build_installer.py
 
 #ifndef AppVersion
@@ -7,21 +7,21 @@
 
 [Setup]
 AppId={{8F6D5A92-4F5C-4D7E-A7C2-1F9A5C7E8B10}
-AppName=EasyFiles
+AppName=Poppings
 AppVersion={#AppVersion}
-AppVerName=EasyFiles {#AppVersion}
-AppPublisher=EasyFiles
+AppVerName=Poppings {#AppVersion}
+AppPublisher=Poppings
 AppSupportURL=https://github.com/MrArthurP/EasyFiles
-DefaultDirName={autopf}\EasyFiles
-DefaultGroupName=EasyFiles
+DefaultDirName={autopf}\Poppings
+DefaultGroupName=Poppings
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=EasyFiles-Setup-{#AppVersion}
-SetupIconFile=..\assets\EF.ico
+OutputBaseFilename=Poppings-Setup-{#AppVersion}
+SetupIconFile=..\assets\poppings.ico
 UninstallDisplayIcon={app}\easyfiles.exe
-UninstallDisplayName=EasyFiles {#AppVersion}
+UninstallDisplayName=Poppings {#AppVersion}
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
@@ -35,25 +35,25 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "autostart"; Description: "Iniciar o EasyFiles automaticamente na bandeja do Windows"; GroupDescription: "Inicialização:"; Flags: unchecked
+Name: "autostart"; Description: "Iniciar o Poppings automaticamente na bandeja do Windows"; GroupDescription: "Inicialização:"; Flags: unchecked
 
 [Files]
 Source: "..\dist\easyfiles.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\EasyFiles"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"
-Name: "{group}\{cm:UninstallProgram,EasyFiles}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\EasyFiles"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"; Tasks: desktopicon
+Name: "{group}\Poppings"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"
+Name: "{group}\{cm:UninstallProgram,Poppings}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Poppings"; Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; IconFilename: "{app}\easyfiles.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EasyFiles"; ValueData: """{app}\easyfiles.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Poppings"; ValueData: """{app}\easyfiles.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; Description: "Abrir o EasyFiles agora"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\easyfiles.exe"; Parameters: "--show"; WorkingDir: "{app}"; Description: "Abrir o Poppings agora"; Flags: nowait postinstall skipifsilent
 
 [Code]
-procedure StopRunningEasyFiles();
+procedure StopRunningPoppings();
 var
   ResultCode: Integer;
 begin
@@ -77,7 +77,7 @@ begin
   begin
     SuppressibleMsgBox(
       'Aviso: o Microsoft Edge WebView2 Runtime não foi detectado neste computador.' + #13#10 +
-      'A instalação continuará normalmente, mas o EasyFiles precisa do WebView2 Runtime para abrir a interface.',
+      'A instalação continuará normalmente, mas o Poppings precisa do WebView2 Runtime para abrir a interface.',
       mbInformation,
       MB_OK,
       IDOK
@@ -87,7 +87,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  StopRunningEasyFiles();
+  StopRunningPoppings();
   Result := '';
 end;
 
@@ -95,6 +95,6 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    StopRunningEasyFiles();
+    StopRunningPoppings();
   end;
 end;

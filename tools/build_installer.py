@@ -1,4 +1,4 @@
-"""Build the EasyFiles Windows installer (dist/EasyFiles-Setup-<version>.exe) via Inno Setup."""
+"""Build the Poppings Windows installer (dist/Poppings-Setup-<version>.exe) via Inno Setup."""
 
 import argparse
 import os
@@ -38,7 +38,7 @@ def find_iscc() -> Path:
 
 
 def build_installer(*, rebuild_exe: bool = False) -> Path:
-    """Compile dist/EasyFiles-Setup-<version>.exe and return its path."""
+    """Compile dist/Poppings-Setup-<version>.exe and return its path."""
     exe_path = ROOT / "dist" / "easyfiles.exe"
     if rebuild_exe or not exe_path.is_file():
         spec_path = ROOT / "easyfiles.spec"
@@ -57,14 +57,14 @@ def build_installer(*, rebuild_exe: bool = False) -> Path:
         cwd=str(ROOT),
         check=True,
     )
-    setup_path = ROOT / "dist" / f"EasyFiles-Setup-{APP_VERSION}.exe"
+    setup_path = ROOT / "dist" / f"Poppings-Setup-{APP_VERSION}.exe"
     if not setup_path.is_file():
         raise FileNotFoundError(f"Instalador não encontrado após compilação: {setup_path}")
     return setup_path
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Gera o instalador Windows do EasyFiles.")
+    parser = argparse.ArgumentParser(description="Gera o instalador Windows do Poppings.")
     parser.add_argument(
         "--rebuild-exe",
         action="store_true",
