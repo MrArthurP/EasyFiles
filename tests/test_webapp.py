@@ -1018,15 +1018,15 @@ class OpenResultTests(unittest.TestCase):
 
         payload = {
             "tag_name": "v1.7.0",
-            "html_url": "https://github.com/MrArthurP/EasyFiles/releases/tag/v1.7.0",
+            "html_url": "https://github.com/MrArthurP/Poppings/releases/tag/v1.7.0",
             "assets": [
                 {
                     "name": "easyfiles.exe",
-                    "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/v1.7.0/easyfiles.exe",
+                    "browser_download_url": "https://github.com/MrArthurP/Poppings/releases/download/v1.7.0/easyfiles.exe",
                 },
                 {
                     "name": "EasyFiles-Setup-1.7.0.exe",
-                    "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/v1.7.0/EasyFiles-Setup-1.7.0.exe",
+                    "browser_download_url": "https://github.com/MrArthurP/Poppings/releases/download/v1.7.0/EasyFiles-Setup-1.7.0.exe",
                 },
             ],
         }
@@ -1722,10 +1722,10 @@ class OpenResultTests(unittest.TestCase):
             "name": "EasyFiles",
             "draft": False,
             "prerelease": False,
-            "html_url": "https://github.com/MrArthurP/EasyFiles/releases/tag/update",
+            "html_url": "https://github.com/MrArthurP/Poppings/releases/tag/update",
             "assets": [{
                 "name": "EasyFiles-Setup-1.6.2.exe",
-                "browser_download_url": "https://github.com/MrArthurP/EasyFiles/releases/download/update/EasyFiles-Setup-1.6.2.exe",
+                "browser_download_url": "https://github.com/MrArthurP/Poppings/releases/download/update/EasyFiles-Setup-1.6.2.exe",
             }],
         }).encode("utf-8")
 
