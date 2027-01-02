@@ -1,4 +1,4 @@
-/* EasyFiles interface: screens, navigation and calls to the Python bridge (window.pywebview.api). */
+/* Poppings interface: screens, navigation and calls to the Python bridge (window.pywebview.api). */
 
 // File-type colors (pdf, word, powerpoint, excel) and distinct main-window tool palette.
 const COLORS = {

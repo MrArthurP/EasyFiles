@@ -127,7 +127,7 @@ const UI_I18N = {
     settings_general: "Geral",
     about: "Informações",
     history: "Histórico",
-    quit: "Fechar EasyFiles",
+    quit: "Fechar Poppings",
     apply: "Aplicar",
     discard: "Descartar",
     cancel: "Cancelar",
@@ -193,7 +193,7 @@ const UI_I18N = {
     settings_general: "General",
     about: "Information",
     history: "History",
-    quit: "Quit EasyFiles",
+    quit: "Quit Poppings",
     apply: "Apply",
     discard: "Discard",
     cancel: "Cancel",
@@ -259,7 +259,7 @@ const UI_I18N = {
     settings_general: "General",
     about: "Información",
     history: "Historial",
-    quit: "Cerrar EasyFiles",
+    quit: "Cerrar Poppings",
     apply: "Aplicar",
     discard: "Descartar",
     cancel: "Cancelar",
@@ -588,7 +588,7 @@ function renderCustomViewerRows(values) {
     seg.setAttribute("aria-label", `Abrir ${item.label} via`);
     for (const option of [
       { value: "Apps locais", label: "Local", title: "Abrir pelo aplicativo local" },
-      { value: "EasyFiles", label: "App", title: "Abrir pelo EasyFiles" },
+      { value: "EasyFiles", label: "App", title: "Abrir pelo Poppings" },
     ]) {
       const btn = document.createElement("button");
       btn.type = "button";

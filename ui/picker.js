@@ -1,4 +1,4 @@
-/* EasyFiles standalone file picker window (keeps the main corner window visible). */
+/* Poppings standalone file picker window (keeps the main corner window visible). */
 
 const COLORS = {
   pdf: "#E5484D",

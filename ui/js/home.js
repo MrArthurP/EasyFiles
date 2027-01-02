@@ -323,7 +323,7 @@ function renderMain() {
   if (homeEditMode) {
     setHeader("Organizar Início", "multi", { back: true, depth: 2 });
   } else {
-    setHeader("EasyFiles", "multi", { gear: true, history: true });
+    setHeader("Poppings", "multi", { gear: true, history: true });
   }
   showView("main");
   fit();
