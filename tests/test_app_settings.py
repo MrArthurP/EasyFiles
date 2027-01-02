@@ -106,6 +106,16 @@ class AppSettingsTests(unittest.TestCase):
             app_settings.save({"language": "de"})
             self.assertEqual(app_settings.load()["language"], "es")
 
+    def test_theme_setting_is_validated(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
+            self.assertEqual(app_settings.load()["theme"], "dark")
+            self.assertGreaterEqual(len(app_settings.THEMES), 5)
+            for theme_id in app_settings.THEMES:
+                app_settings.save({"theme": theme_id})
+                self.assertEqual(app_settings.load()["theme"], theme_id)
+            app_settings.save({"theme": "invalido"})
+            self.assertEqual(app_settings.load()["theme"], app_settings.THEMES[-1])
+
     def test_corrupt_file_falls_back_to_defaults(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"APPDATA": temp}):
             path = app_settings.settings_path()
